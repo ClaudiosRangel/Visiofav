@@ -255,6 +255,23 @@ const acabamentoRicoRequestSchema = z.object({
 type AcabamentoRicoRequest = z.infer<typeof acabamentoRicoRequestSchema>
 
 /**
+ * Materiais escolhidos na linha da atividade (vários por atividade, ex.: Cola Branca e Cola Quente).
+ * Informativo no plano (o plano não tem seleção de material gravada); o motor não lê.
+ */
+const materiaisDaLinhaSchema = z
+  .array(
+    z.object({
+      materialId: z.string().uuid(),
+      nome: z.string().max(200).optional().nullable(),
+      tipoParam: z.number().int().min(0).max(4).optional(),
+      param1: z.number().finite().optional().nullable(),
+      param2: z.number().finite().optional().nullable(),
+    }),
+  )
+  .max(20)
+  .optional()
+
+/**
  * Resolve os itens de acabamento rico do request para o formato que o motor
  * (`ItemAcabamentoRico`) espera, buscando o cadastro `AcabamentoGrafico` por id
  * (quando informado) e aplicando overrides do orçamento por cima. Multi-tenant.
@@ -422,7 +439,7 @@ const itemOrcamentoBodySchema = z.object({
     .nullable(),
   // Acabamentos ricos (restricaoAcabamentoId é aceito/persistido; sem efeito nesta task).
   acabamentosRicos: z
-    .array(acabamentoRicoRequestSchema.extend({ restricaoAcabamentoId: z.string().uuid().optional() }))
+    .array(acabamentoRicoRequestSchema.extend({ restricaoAcabamentoId: z.string().uuid().optional(), materiais: materiaisDaLinhaSchema }))
     .optional(),
   // ── Materiais de acabamento com opção de computar no custo (Req 6) ──
   // Lista solta persistida em ItemOrcamentoGrafico.materiaisAcabamento. Quando
@@ -991,7 +1008,7 @@ const planoBodySchema = z.object({
   cores: z.array(corItemSchema).optional().nullable(),
   maquinaId: z.string().uuid().optional().nullable(),
   acabamentosRicos: z
-    .array(acabamentoRicoRequestSchema.extend({ restricaoAcabamentoId: z.string().uuid().optional() }))
+    .array(acabamentoRicoRequestSchema.extend({ restricaoAcabamentoId: z.string().uuid().optional(), materiais: materiaisDaLinhaSchema }))
     .optional(),
   montagemLinhas: z.number().int().min(1).optional().nullable(),
   montagemColunas: z.number().int().min(1).optional().nullable(),
