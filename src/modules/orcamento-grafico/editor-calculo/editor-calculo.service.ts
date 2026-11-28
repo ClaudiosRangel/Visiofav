@@ -109,6 +109,8 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     select: {
       descricao: true, papelId: true, gramatura: true, cores: true, maquinaId: true, acabamentosRicos: true,
       formatoCorteLarguraMm: true, formatoCorteAlturaMm: true, microondulado: true, microSuporteId: true,
+      tipoPlanoId: true, processoImpressao: true, coberturaTintaTexto: true, resultadoCalculo: true,
+      formatoAbertoLarguraMm: true, formatoAbertoAlturaMm: true,
     },
   })
   if (!item) throw new EditorCalculoError(404, 'Item de orçamento não encontrado')
@@ -128,21 +130,38 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     const ids = idsDeAcabamentos(item.acabamentosRicos)
     const classes = await classesDasAtividades(empresaId, ids)
     const cores = Array.isArray(item.cores) ? item.cores : []
+    // Como no sistema de referência: o plano único leva o nome do Tipo de Plano do produto (ex.: CARTUCHO),
+    // o formato aberto (planificação do cálculo) e a impressão "NxM · processo".
+    const tipoPlano = item.tipoPlanoId
+      ? await prisma.tipoPlanoGrafico.findFirst({ where: { id: item.tipoPlanoId, empresaId }, select: { nome: true } })
+      : null
+    const { linha } = await modeloDoItem(empresaId, itemId)
+    const nomePlano = (tipoPlano?.nome ?? linha ?? item.descricao ?? '').trim().slice(0, 60) || 'Plano'
+    const planif = ((item.resultadoCalculo ?? {}) as { planificacao?: { larguraMm?: unknown; alturaMm?: unknown } }).planificacao
+    const abertoL = num(item.formatoAbertoLarguraMm) ?? num(planif?.larguraMm)
+    const abertoA = num(item.formatoAbertoAlturaMm) ?? num(planif?.alturaMm)
     return {
       atividadesProduto: [],
       tipos: [
         {
           planoId: null,
-          nome: (item.descricao ?? '').trim().slice(0, 60) || 'Plano',
+          nome: nomePlano,
           tiragem: null,
           ocorrencias: 1,
-          formatoLarguraMm: null,
-          formatoAlturaMm: null,
+          formatoLarguraMm: abertoL != null && abertoA != null ? Math.round(abertoL * 100) / 100 : null,
+          formatoAlturaMm: abertoL != null && abertoA != null ? Math.round(abertoA * 100) / 100 : null,
           formatoFolhaLarguraMm: num(item.formatoCorteLarguraMm),
           formatoFolhaAlturaMm: num(item.formatoCorteAlturaMm),
           capa: { suporteId: item.papelId, gramatura: num(item.gramatura) },
           impressao: cores.length > 0
-            ? { cores: null, processoImpressao: null, coberturaTinta: null, maquinaId: item.maquinaId, numCores: cores.length, tintas: cores }
+            ? {
+                cores: `${cores.length}x0`,
+                processoImpressao: item.processoImpressao ?? null,
+                coberturaTinta: item.coberturaTintaTexto ?? null,
+                maquinaId: item.maquinaId,
+                numCores: cores.length,
+                tintas: cores,
+              }
             : null,
           // Microondulado do item de plano único (combo "Microondulado" da tela do item).
           micro: item.microSuporteId ? { suporteId: item.microSuporteId } : null,
@@ -478,6 +497,7 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
     select: {
       id: true, descricao: true, quantidade: true, siglaAcabado: true, medidas: true, custoProducao: true, valorTotal: true,
       calculoGraficoId: true, calculoGraficoOrigemId: true,
+      comprimentoMm: true, larguraMm: true, alturaMm: true, acondicionamento: true,
       orcamento: { select: { numero: true, status: true } },
     },
   })
@@ -518,6 +538,15 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
       tiragem: item.quantidade,
       siglaAcabado: item.siglaAcabado,
       medidas: item.medidas,
+      // Linha do Produto, como no sistema de referência: Comp x Larg x Alt e o acondicionamento (ex.: Caixa Padrão).
+      formatoProduto: [item.comprimentoMm, item.larguraMm, item.alturaMm].every((v) => num(v) != null && Number(v) > 0)
+        ? [item.comprimentoMm, item.larguraMm, item.alturaMm].map((v) => String(Number(v)).replace('.', ',')).join('x')
+        : null,
+      acondicionamento: Array.isArray(item.acondicionamento)
+        ? (item.acondicionamento as Array<{ descricao?: unknown }>)
+            .map((a) => (typeof a?.descricao === 'string' ? a.descricao.trim() : ''))
+            .filter((d) => d !== '')
+        : [],
       custoProducao: num(item.custoProducao),
       valorTotal: num(item.valorTotal),
       numeroOrcamento: item.orcamento?.numero ?? null,
