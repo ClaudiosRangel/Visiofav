@@ -7880,6 +7880,33 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     })
     if (!item) return null
 
+    // Item de vários planos salvo antes do resultado agregado existir: monta o agregado dos planos agora
+    // (recalcula os planos quando nenhum tem resultado). Item sem planos continua exigindo o cálculo.
+    if ((!item.resultadoCalculo || typeof item.resultadoCalculo !== 'object') && item.planos.length > 0) {
+      const algumPlanoCalculado = item.planos.some((p) => p.resultadoCalculo && typeof p.resultadoCalculo === 'object')
+      if (algumPlanoCalculado) {
+        await gravarResultadoAgregadoDoItem(itemId, empresaId)
+      } else {
+        try {
+          await reconsolidarItemComPlanos(orcamentoId, itemId, empresaId)
+        } catch (err) {
+          app.log.warn({ err, itemId }, 'relatório: não foi possível recalcular os planos do item')
+        }
+      }
+      const atualizado = await prisma.itemOrcamentoGrafico.findFirst({
+        where: { id: itemId, orcamentoId, empresaId },
+        select: {
+          resultadoCalculo: true,
+          planos: { orderBy: { sequencia: 'asc' }, select: { sequencia: true, resultadoCalculo: true } },
+        },
+      })
+      if (atualizado) {
+        item.resultadoCalculo = atualizado.resultadoCalculo
+        const porSeq = new Map(atualizado.planos.map((p) => [p.sequencia, p.resultadoCalculo]))
+        for (const p of item.planos) if (porSeq.has(p.sequencia)) p.resultadoCalculo = porSeq.get(p.sequencia) ?? null
+      }
+    }
+
     const resultadoItem = item.resultadoCalculo as any
     if (!resultadoItem || typeof resultadoItem !== 'object') return 'SEM_RESULTADO' as const
 
