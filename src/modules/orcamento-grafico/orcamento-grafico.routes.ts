@@ -63,6 +63,7 @@ import { calcularOrcamentoGrafico as calcularMotorTiragem } from './orcamento-gr
 import { recalcularTiragensDoItem } from './hierarquia/tiragens-item.service'
 import { registrarRotasTiragens } from './hierarquia/tiragens-item.routes'
 import { registrarRotasEditor } from './editor-calculo/editor-calculo.routes'
+import { agregarResultadoDosPlanos, ehResultadoAgregado } from './hierarquia/resultado-agregado'
 import {
   calcularFolhas,
   gerarFolhasDoItem,
@@ -7065,6 +7066,52 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     return reconstruirInputBaseDoItem(item, precoItem)
   }
 
+  /**
+   * Item de vários planos (ou com planos do cálculo do Editor): grava no item o resultado montado a partir
+   * dos planos, para a tela do item mostrar custo, preço, margem e a estrutura de custo. Só substitui um
+   * resultado vazio ou um agregado anterior (nunca o resultado do motor de um item com papel próprio).
+   * Falha não interrompe quem chamou.
+   */
+  async function gravarResultadoAgregadoDoItem(itemId: string, empresaId: string, db: DbClient = prisma): Promise<void> {
+    try {
+      const cliente = db as typeof prisma
+      const item = await cliente.itemOrcamentoGrafico.findFirst({
+        where: { id: itemId, empresaId },
+        select: { resultadoCalculo: true, valorTotal: true, quantidade: true },
+      })
+      if (!item) return
+      if (item.resultadoCalculo != null && !ehResultadoAgregado(item.resultadoCalculo)) return
+      const folhas = await cliente.folhaCalculoGrafico.findMany({
+        where: { itemId, empresaId },
+        orderBy: { sequencia: 'asc' },
+        select: { sequencia: true, nome: true, papel: true, resultadoCalculo: true, opcoes: true },
+      }).catch(() => [])
+      const fontes =
+        folhas.length > 0
+          ? folhas
+              .filter((f) => (f.opcoes as { naoCalcular?: unknown } | null)?.naoCalcular !== true)
+              .map((f) => ({ sequencia: f.sequencia, nome: f.papel === 'MICRO' ? `${f.nome} (M)` : f.nome, resultado: (f.resultadoCalculo ?? null) as Record<string, unknown> | null }))
+          : (
+              await cliente.planoCalculoGrafico.findMany({
+                where: { itemId, empresaId },
+                orderBy: { sequencia: 'asc' },
+                select: { sequencia: true, nome: true, resultadoCalculo: true, especificacao: true },
+              })
+            )
+              .filter((p) => (p.especificacao as { somenteExibicao?: unknown } | null)?.somenteExibicao !== true)
+              .map((p) => ({ sequencia: p.sequencia, nome: p.nome, resultado: (p.resultadoCalculo ?? null) as Record<string, unknown> | null }))
+      if (fontes.length === 0) return
+      const agregado = agregarResultadoDosPlanos(fontes, Number(item.valorTotal ?? 0), Number(item.quantidade ?? 0))
+      if (!agregado) return
+      await cliente.itemOrcamentoGrafico.updateMany({
+        where: { id: itemId, empresaId },
+        data: { resultadoCalculo: agregado as Prisma.InputJsonValue },
+      })
+    } catch (err) {
+      app.log.warn({ err, itemId }, 'resultado agregado dos planos não gravado')
+    }
+  }
+
   /** Item puxado de um cálculo existente: o custo fica ancorado no valor real do cálculo de origem. */
   async function itemAncorado(itemId: string, empresaId: string): Promise<boolean> {
     try {
@@ -7114,6 +7161,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
             where: { id: itemId, empresaId },
             data: { custoProducao, valorTotal: valorTotal > 0 ? valorTotal : custoProducao },
           })
+          await gravarResultadoAgregadoDoItem(itemId, empresaId)
           await reconsolidarOrcamento(orcamentoId, empresaId, db)
           return
         }
@@ -7179,6 +7227,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
           valorTotal,
         },
       })
+      await gravarResultadoAgregadoDoItem(itemId, empresaId, db)
     }
     // length === 0 → NÃO altera o caminho legado item-único (Req 5.5).
 
@@ -7318,7 +7367,11 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       quantidadeAtual: item.quantidade,
       calcularNaTiragem,
     })
-    if (linhas !== null) await reconsolidarOrcamento(orcamentoId, empresaId)
+    if (linhas !== null) {
+      // O valor do item pode ter mudado pela tiragem de referência: refaz o resultado agregado com ele.
+      await gravarResultadoAgregadoDoItem(itemId, empresaId)
+      await reconsolidarOrcamento(orcamentoId, empresaId)
+    }
     return linhas
   }
   /**
