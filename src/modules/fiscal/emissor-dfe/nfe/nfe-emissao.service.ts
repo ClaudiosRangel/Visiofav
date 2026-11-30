@@ -26,6 +26,8 @@ import { type EmissaoResponse, type StatusDocumento } from '../tipos'
 import { amarrarPosAutorizacaoNfe } from '../../../financeiro/gerar-titulo-de-documento.service'
 import { mapearRejeicao } from './nfe-rejeicao'
 import { crtDaEmpresa } from '../../reforma-tributaria/reforma-tributaria-config.service'
+import { pendenciasCadastroNFe, sanearDadosNFe } from './nfe-saneamento'
+import { validarNFe } from './nfe-validador'
 
 // === Tipos ===
 
@@ -105,8 +107,21 @@ export class NFeEmissaoService {
     // documento fiscal é CRT 3 — regime normal; CRT 2 é Simples com excesso de sublimite).
     dadosNFe.emitente.crt = await crtDaEmpresa(empresaId)
 
+    // 0. Saneia máscaras/IE "ISENTO" e bloqueia antes de transmitir o que a SEFAZ rejeitaria (cadastro incompleto).
+    const dadosSaneados = sanearDadosNFe(dadosNFe)
+    const pendencias = pendenciasCadastroNFe(dadosSaneados)
+    const errosGerais = validarNFe(dadosSaneados).erros.filter((e) => e.severidade === 'erro')
+    if (pendencias.length > 0 || errosGerais.length > 0) {
+      const lista = [...pendencias.map((p) => p.mensagem), ...errosGerais.map((e) => e.mensagem)]
+      throw new ErroFiscal(
+        CodigoErroFiscal.CAMPOS_OBRIGATORIOS_AUSENTES,
+        `Corrija o cadastro antes de emitir: ${lista.join('; ')}`,
+        { erros: [...pendencias, ...errosGerais.map((e) => ({ campo: e.campo, mensagem: e.mensagem }))] },
+      )
+    }
+
     // 1. Ratear frete/seguro/outras nos itens e calcular tributos (motor tributário)
-    const dadosRateados: DadosNFe = { ...dadosNFe, itens: ratearAcessoriasNFe(dadosNFe) }
+    const dadosRateados: DadosNFe = { ...dadosSaneados, itens: ratearAcessoriasNFe(dadosSaneados) }
     const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId)
     const dadosComTributos: DadosNFe = { ...dadosRateados, itens: itensComTributos }
     // Reforma Tributária: grupo IBS/CBS por item conforme a configuração da empresa (NT 2025.002)

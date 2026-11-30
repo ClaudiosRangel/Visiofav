@@ -19,6 +19,16 @@ import {
 import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
 import { ConferenciaFiscoError } from './conferencia-fisco'
 import { conferenciaFisco, importarArquivoFisco } from './conferencia-fisco.service'
+import {
+  atualizarSolicitacoes,
+  listarSolicitacoes,
+  ReceitaApiError,
+  removerCredencial,
+  salvarCredencial,
+  solicitarNaReceita,
+  statusCredencial,
+  testarCredencial,
+} from './receita-api.service'
 import { ApuracaoError } from './apuracao-ibs-cbs'
 import { fecharApuracao, listarApuracoes, obterApuracao, reabrirApuracao } from './apuracao-ibs-cbs.service'
 
@@ -142,6 +152,82 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof ConferenciaFiscoError) return reply.status(err.statusCode).send({ message: err.message })
       throw err
+    }
+  })
+
+  const tratarReceita = (err: unknown, reply: any) => {
+    if (err instanceof ReceitaApiError || err instanceof ConferenciaFiscoError) return reply.status(err.statusCode).send({ message: err.message })
+    throw err
+  }
+
+  app.get('/fisco/credencial', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    return statusCredencial(user.empresaId)
+  })
+
+  app.put('/fisco/credencial', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores configuram a credencial da Receita' })
+    const b = z
+      .object({
+        clientId: z.string().min(1).max(200),
+        secret: z.string().max(500).nullable().optional(),
+        urlToken: z.string().max(300).nullable().optional(),
+        urlBase: z.string().max(300).nullable().optional(),
+      })
+      .safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })
+    try {
+      return await salvarCredencial(user.empresaId, b.data)
+    } catch (err) {
+      return tratarReceita(err, reply)
+    }
+  })
+
+  app.delete('/fisco/credencial', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores removem a credencial da Receita' })
+    return removerCredencial(user.empresaId)
+  })
+
+  app.post('/fisco/credencial/testar', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    try {
+      return await testarCredencial(user.empresaId)
+    } catch (err) {
+      return tratarReceita(err, reply)
+    }
+  })
+
+  app.get('/fisco/solicitacoes', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    return listarSolicitacoes(user.empresaId)
+  })
+
+  app.post('/fisco/solicitar', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const b = z.object({ tipos: z.array(z.enum(['DEBITO', 'CREDITO'])).min(1).optional() }).safeParse(request.body ?? {})
+    if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })
+    try {
+      return { resultado: await solicitarNaReceita(user.empresaId, user.id, b.data.tipos) }
+    } catch (err) {
+      return tratarReceita(err, reply)
+    }
+  })
+
+  app.post('/fisco/atualizar', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    try {
+      return await atualizarSolicitacoes(user.empresaId)
+    } catch (err) {
+      return tratarReceita(err, reply)
     }
   })
 

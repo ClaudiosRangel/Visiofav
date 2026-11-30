@@ -131,7 +131,7 @@ function criarDadosNFe(): DadosNFe {
       crt: 3,
     },
     destinatario: {
-      cpfCnpj: '98765432000100',
+      cpfCnpj: '98765432000198',
       razaoSocial: 'CLIENTE TESTE LTDA',
       uf: 'SP',
       ie: '987654321',

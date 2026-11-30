@@ -5274,6 +5274,22 @@ async function seedMateriaisFromOPs() {
   )`)
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "apuracao_fisco_cbs_empresa_id_tipo_chave_origem_competencia_key" ON "apuracao_fisco_cbs"("empresa_id", "tipo", "chave", "origem", "competencia")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "apuracao_fisco_cbs_empresa_id_tipo_competencia_idx" ON "apuracao_fisco_cbs"("empresa_id", "tipo", "competencia")`)
+  // Reforma Tributária — solicitações às APIs da apuração assistida da CBS (Fase 5.4).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "solicitacao_fisco_cbs" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "tipo" VARCHAR(10) NOT NULL,
+    "tiquete" VARCHAR(100) NOT NULL,
+    "situacao" VARCHAR(20) NOT NULL,
+    "mensagem" VARCHAR(300),
+    "linhas" INTEGER,
+    "solicitado_por" TEXT,
+    "solicitado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "verificado_em" TIMESTAMP(3),
+    "concluido_em" TIMESTAMP(3),
+    CONSTRAINT "solicitacao_fisco_cbs_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "solicitacao_fisco_cbs_empresa_id_solicitado_em_idx" ON "solicitacao_fisco_cbs"("empresa_id", "solicitado_em")`)
   // Reforma Tributária — apuração mensal de IBS/CBS fechada (Fase 5.2).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_ibs_cbs" (
     "id" TEXT NOT NULL,

@@ -7196,6 +7196,24 @@ model ApuracaoFiscoCbs {
   @@map("apuracao_fisco_cbs")
 }
 
+/// Solicitações às APIs assíncronas da apuração assistida da CBS (tíquete → situação → download/importação).
+model SolicitacaoFiscoCbs {
+  id            String    @id @default(uuid())
+  empresaId     String    @map("empresa_id")
+  tipo          String    @db.VarChar(10) // DEBITO | CREDITO
+  tiquete       String    @db.VarChar(100)
+  situacao      String    @db.VarChar(20) // PENDENTE | EM_PROCESSAMENTO | CONCLUIDA | IMPORTADA | ERRO | EXPIRADA
+  mensagem      String?   @db.VarChar(300)
+  linhas        Int?
+  solicitadoPor String?   @map("solicitado_por")
+  solicitadoEm  DateTime  @default(now()) @map("solicitado_em")
+  verificadoEm  DateTime? @map("verificado_em")
+  concluidoEm   DateTime? @map("concluido_em")
+
+  @@index([empresaId, solicitadoEm])
+  @@map("solicitacao_fisco_cbs")
+}
+
 /// Apuração mensal de IBS/CBS fechada (Fase 5.2). Fotografia dos valores no fechamento; a competência
 /// aberta é calculada na hora a partir dos documentos emitidos e dos créditos das compras.
 model ApuracaoIbsCbs {
