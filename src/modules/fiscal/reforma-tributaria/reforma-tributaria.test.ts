@@ -34,8 +34,8 @@ describe('quando informar o IBS/CBS', () => {
   it('regime normal: 2026 conforme a opção, 2027 sempre', () => {
     const cfg = configPadrao('REAL')
     expect(deveInformarIbsCbs(cfg, 2025)).toBe(false)
-    expect(deveInformarIbsCbs(cfg, 2026)).toBe(true)
-    expect(deveInformarIbsCbs({ ...cfg, informarEm2026: false }, 2026)).toBe(false)
+    expect(deveInformarIbsCbs(cfg, 2026)).toBe(false)
+    expect(deveInformarIbsCbs({ ...cfg, informarEm2026: true }, 2026)).toBe(true)
     expect(deveInformarIbsCbs({ ...cfg, informarEm2026: false }, 2027)).toBe(true)
   })
   it('Simples/MEI: só destaca em 2027 se optou pelo regime regular', () => {

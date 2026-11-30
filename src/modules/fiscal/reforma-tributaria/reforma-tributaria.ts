@@ -129,7 +129,8 @@ export function configPadrao(enquadramento: Enquadramento): ConfigReforma {
   return {
     enquadramento,
     simplesRegular: false,
-    informarEm2026: !ehSimples(enquadramento),
+    // Desligado por padrão: em 2026 o grupo é opcional; liga-se depois de validar em homologação.
+    informarEm2026: false,
     cteCst: '000',
     cteCClassTrib: '000001',
     nfeCst: '000',
