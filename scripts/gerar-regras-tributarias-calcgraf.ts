@@ -1,0 +1,169 @@
+/**
+ * SIMULAÇÃO das regras do motor tributário (RegraTributaria: NCM × CFOP × UF origem × UF destino) a partir do
+ * faturamento real do Calcgraf. SOMENTE LEITURA do SQL Server local; NÃO grava nada no Vizor.
+ *
+ * Uso: npx tsx scripts/gerar-regras-tributarias-calcgraf.ts [--ano 2026] [--banco CalcgrafCartonWega2026] [--uf-origem RJ]
+ * Saída: cartoon/export/regras-tributarias-simulacao.json (fora do git) + resumo no console.
+ *
+ * Regras de montagem (por combinação NCM × CFOP × UF destino):
+ *  - Alíquotas de ICMS/IPI/PIS/Cofins = a mais usada nas notas; outras alíquotas vistas são listadas como "variações"
+ *    (ex.: ICMS 4% de conteúdo importado) para decisão manual.
+ *  - CSTs = cadastro do CFOP no Calcgraf (FatCfop); CST ausente ou incoerente com a alíquota vira pendência.
+ *  - Códigos internos do Calcgraf que não são CFOP oficial (5000, 6000, 6001) ficam de fora.
+ */
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+const arg = (n: string, d: string) => {
+  const i = process.argv.indexOf(`--${n}`)
+  return i >= 0 ? process.argv[i + 1] : d
+}
+const ano = Number(arg('ano', '2026'))
+const banco = arg('banco', 'CalcgrafCartonWega2026')
+const ufOrigem = arg('uf-origem', 'RJ')
+
+const sql = `SET NOCOUNT ON;
+SELECT f.Cfop AS cfop, LEFT(f.Nome, 60) AS nomeCfop, f.CstIcms AS cstIcms, f.SituacaoTribIpi AS cstIpi, f.CstPis AS cstPis,
+  f.CstCofins AS cstCofins, f.IcmsReducaoBase AS redCfop, c.ClassFiscal AS ncm, e.UF AS ufDest,
+  CAST(i.AliqIcms AS decimal(6,2)) AS pIcms, CAST(i.AliqIpi AS decimal(6,2)) AS pIpi, CAST(i.AliqPis AS decimal(6,2)) AS pPis,
+  CAST(i.AliqCofins AS decimal(6,2)) AS pCof, CAST(ISNULL(i.IcmsReducaoBase,0) AS decimal(6,2)) AS red, COUNT(*) AS itens
+FROM DadosFiscaisItens i
+JOIN DadosFiscais d ON d.Codigo = i.CodDadosFiscais
+JOIN FatCfop f ON f.Codigo = i.CodCfop
+LEFT JOIN ClassFiscal c ON c.Codigo = i.CodClassificacaoFiscal
+OUTER APPLY (SELECT TOP 1 x.UF FROM Enderecos x WHERE x.Tabela = 'Nomes' AND x.Codigo = d.CodNomeNota ORDER BY x.flagDefault DESC) e
+WHERE d.Tipo = 'S' AND YEAR(d.DataEmissao) = ${ano}
+GROUP BY f.Cfop, f.Nome, f.CstIcms, f.SituacaoTribIpi, f.CstPis, f.CstCofins, f.IcmsReducaoBase, c.ClassFiscal, e.UF,
+  i.AliqIcms, i.AliqIpi, i.AliqPis, i.AliqCofins, i.IcmsReducaoBase
+FOR JSON PATH`
+
+const dir = mkdtempSync(join(tmpdir(), 'regras-'))
+const sqlFile = join(dir, 'q.sql')
+const outFile = join(dir, 'q.out')
+writeFileSync(sqlFile, sql, 'utf8')
+execFileSync('sqlcmd', ['-S', 'localhost', '-E', '-C', '-d', banco, '-y', '0', '-u', '-i', sqlFile, '-o', outFile], { stdio: 'ignore' })
+const bruto = readFileSync(outFile).toString('utf16le').replace(/^\uFEFF/, '').replace(/\r?\n/g, '')
+type Linha = Record<string, string | number | null>
+const linhas: Linha[] = JSON.parse(bruto.slice(bruto.indexOf('[')))
+
+const so = (v: unknown) => String(v ?? '').replace(/\D/g, '')
+const cst2 = (v: unknown) => {
+  const s = so(v)
+  return s === '' ? null : s.padStart(2, '0').slice(-2)
+}
+const CFOP_INTERNO = new Set(['5000', '6000', '6001'])
+
+interface Agrupado {
+  ncm: string
+  cfop: string
+  nomeCfop: string
+  ufDestino: string
+  cstIcms: string | null
+  cstIpi: string | null
+  cstPis: string | null
+  cstCofins: string | null
+  itens: number
+  icms: Map<number, number>
+  ipi: Map<number, number>
+  pis: Map<number, number>
+  cof: Map<number, number>
+  red: Map<number, number>
+}
+const grupos = new Map<string, Agrupado>()
+const soma = (m: Map<number, number>, k: number, n: number) => m.set(k, (m.get(k) ?? 0) + n)
+
+for (const l of linhas) {
+  const cfop = so(l.cfop)
+  const ncm = so(l.ncm)
+  if (cfop.length !== 4 || CFOP_INTERNO.has(cfop) || ncm.length !== 8) continue
+  const uf = String(l.ufDest ?? '').trim().toUpperCase() || ufOrigem
+  const chave = `${ncm}|${cfop}|${uf}`
+  const g =
+    grupos.get(chave) ??
+    {
+      ncm, cfop, nomeCfop: String(l.nomeCfop ?? '').trim(), ufDestino: uf,
+      cstIcms: cst2(l.cstIcms), cstIpi: cst2(l.cstIpi), cstPis: cst2(l.cstPis), cstCofins: cst2(l.cstCofins),
+      itens: 0, icms: new Map(), ipi: new Map(), pis: new Map(), cof: new Map(), red: new Map(),
+    }
+  const n = Number(l.itens ?? 0)
+  g.itens += n
+  soma(g.icms, Number(l.pIcms ?? 0), n)
+  soma(g.ipi, Number(l.pIpi ?? 0), n)
+  soma(g.pis, Number(l.pPis ?? 0), n)
+  soma(g.cof, Number(l.pCof ?? 0), n)
+  soma(g.red, Number(l.red ?? 0), n)
+  grupos.set(chave, g)
+}
+
+const moda = (m: Map<number, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+const variacoes = (m: Map<number, number>) =>
+  [...m.entries()].length > 1 ? [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => `${v}% (${n})`) : []
+
+const regras = [...grupos.values()].map((g) => {
+  const pIcms = moda(g.icms)
+  const pIpi = moda(g.ipi)
+  const pPis = moda(g.pis)
+  const pCof = moda(g.cof)
+  const red = moda(g.red)
+  const pendencias: string[] = []
+  let cstIcms = g.cstIcms ?? '00'
+  if (pIcms > 0 && ['40', '41', '50', '60'].includes(cstIcms)) pendencias.push(`CST ICMS ${cstIcms} com alíquota ${pIcms}%`)
+  if (pIcms === 0 && cstIcms === '00') {
+    pendencias.push('CST ICMS 00 sem destaque de ICMS (confirmar 40/41/50/90)')
+  }
+  if (red > 0 && cstIcms === '00') cstIcms = '20'
+  if (pIpi > 0 && !g.cstIpi) pendencias.push(`IPI ${pIpi}% sem CST no cadastro do CFOP`)
+  const cstIpi = g.cstIpi ?? (pIpi > 0 ? '50' : null)
+  if ((pPis > 0 || pCof > 0) && !g.cstPis) pendencias.push('PIS/Cofins sem CST no cadastro do CFOP')
+  if (ufOrigem === 'RJ' && g.ufDestino === 'RJ' && pIcms === 20) pendencias.push('FECP do RJ: confirmar se vai 18% + FCP 2% (aguarda XML)')
+  const v = [...variacoes(g.icms).map((x) => `ICMS ${x}`), ...variacoes(g.ipi).map((x) => `IPI ${x}`)]
+  return {
+    ncm: g.ncm,
+    cfop: g.cfop,
+    operacao: g.nomeCfop,
+    ufOrigem,
+    ufDestino: g.ufDestino,
+    regimeTributario: 3,
+    itensNoPeriodo: g.itens,
+    icmsAliquota: pIcms,
+    icmsCst: cstIcms,
+    icmsReducao: red,
+    ipiAliquota: pIpi,
+    ipiCst: cstIpi,
+    pisAliquota: pPis,
+    pisCst: g.cstPis ?? (pPis > 0 ? '01' : '08'),
+    cofinsAliquota: pCof,
+    cofinsCst: g.cstCofins ?? g.cstPis ?? (pCof > 0 ? '01' : '08'),
+    variacoes: v,
+    pendencias,
+  }
+}).sort((a, b) => b.itensNoPeriodo - a.itensNoPeriodo)
+
+mkdirSync(join(process.cwd(), 'cartoon', 'export'), { recursive: true })
+const destino = join(process.cwd(), 'cartoon', 'export', 'regras-tributarias-simulacao.json')
+writeFileSync(destino, JSON.stringify({ ano, ufOrigem, geradoEm: new Date().toISOString(), regras }, null, 2), 'utf8')
+
+const porCfop = new Map<string, { regras: number; itens: number; pend: number }>()
+for (const r of regras) {
+  const x = porCfop.get(r.cfop) ?? { regras: 0, itens: 0, pend: 0 }
+  x.regras++
+  x.itens += r.itensNoPeriodo
+  if (r.pendencias.length) x.pend++
+  porCfop.set(r.cfop, x)
+}
+console.log(`Regras simuladas: ${regras.length} (NCM × CFOP × UF destino), ${ano}, origem ${ufOrigem}`)
+console.log(`Com pendência: ${regras.filter((r) => r.pendencias.length).length} | Com variação de alíquota: ${regras.filter((r) => r.variacoes.length).length}`)
+console.log('CFOP   regras  itens  c/pendência')
+for (const [c, x] of [...porCfop.entries()].sort((a, b) => b[1].itens - a[1].itens)) {
+  console.log(`${c}   ${String(x.regras).padStart(5)} ${String(x.itens).padStart(6)} ${String(x.pend).padStart(8)}`)
+}
+const tiposPend = new Map<string, number>()
+for (const r of regras) for (const p of r.pendencias) {
+  const k = p.replace(/\d+(\.\d+)?%/g, 'X%').replace(/CST ICMS \d+/g, 'CST ICMS NN')
+  tiposPend.set(k, (tiposPend.get(k) ?? 0) + 1)
+}
+console.log('\nPendências (tipo → regras):')
+for (const [k, n] of [...tiposPend.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${n}  ${k}`)
+console.log(`\nArquivo: ${destino}`)

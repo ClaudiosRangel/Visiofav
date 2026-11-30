@@ -29,3 +29,20 @@
 
 ## Fase 4 — NFS-e Nacional
 - [ ] 4.1 Grupo IBS/CBS na NFS-e.
+
+## Fase 5 — Créditos e apuração de IBS/CBS (aprovada em 01/12/2026)
+- [ ] 5.1 Entradas: ler o grupo IBSCBS do XML das notas de compra (importação de XML / conferência de entrada) e registrar
+      o crédito por item (CBS, IBS UF, IBS município), respeitando uso/consumo pessoal (sem crédito).
+- [ ] 5.2 Apuração mensal: débitos (saídas) − créditos (entradas) = a pagar ou saldo a recuperar (LC 214, art. 45);
+      saldo transportado; pedido de ressarcimento (art. 39: 30/60/180 dias).
+- [ ] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
+      split payment, recolhimento do fornecedor ou recolhimento pelo adquirente.
+- [ ] 5.4 Conferência com a apuração assistida do Fisco (divergências entre notas emitidas/recebidas e a pré-apuração).
+- [ ] 5.5 Financeiro: split payment (recebimento líquido do imposto) e conciliação; obrigatório a partir de 2028.
+- [ ] 5.6 Saldo de PIS/Cofins até 2026 transportado para compensar a CBS (art. 378).
+- [ ] 5.7 Notas de débito e de crédito de IBS/CBS (NT 2025.002).
+
+## Fase 0 — Regras por operação (motor tributário)
+- [x] 0.1 Simulação das regras da Wega a partir do faturamento real do Calcgraf (`scripts/gerar-regras-tributarias-calcgraf.ts`).
+- [ ] 0.2 Revisão com a contabilidade das operações marcadas "a confirmar" + FECP do RJ (aguarda XMLs).
+- [ ] 0.3 Gravar em produção (com autorização), sem sobrescrever regra existente.
