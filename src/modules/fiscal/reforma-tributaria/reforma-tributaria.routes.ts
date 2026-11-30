@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { ALIQUOTAS_PADRAO, crtDoEnquadramento, ENQUADRAMENTOS, ROTULO_ENQUADRAMENTO } from './reforma-tributaria'
 import { carregarConfigReforma, ConfigReformaError, salvarConfigReforma } from './reforma-tributaria-config.service'
+import { CreditoIbsCbsError, listarCreditos, marcarSemDireito, sincronizarCreditos } from './creditos-ibs-cbs.service'
 
 const aliquotaSchema = z.object({
   cbs: z.number().min(0).max(100).optional(),
@@ -39,6 +40,42 @@ function resposta(cfg: Awaited<ReturnType<typeof carregarConfigReforma>>) {
 }
 
 export async function reformaTributariaRoutes(app: FastifyInstance) {
+  // ── Créditos de IBS/CBS nas compras (Fase 5.1) ─────────────────────────────
+  app.get('/creditos', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const q = z
+      .object({
+        competencia: z.string().regex(/^\d{4}-\d{2}$/, 'Competência no formato AAAA-MM'),
+        status: z.enum(['INFORMATIVO', 'A_CONFIRMAR', 'LIBERADO', 'SEM_DESTAQUE', 'SEM_DIREITO']).optional(),
+        emitenteCnpj: z.string().max(18).optional(),
+      })
+      .safeParse(request.query)
+    if (!q.success) return reply.status(400).send({ message: q.error.issues.map((i) => i.message).join('; ') })
+    try {
+      // Antes de listar, registra os créditos das notas de compra que ainda não foram lidas.
+      const sinc = await sincronizarCreditos(user.empresaId)
+      return { ...(await listarCreditos(user.empresaId, q.data)), sincronizacao: sinc }
+    } catch (err) {
+      if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  app.patch('/creditos/:id', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const b = z.object({ semDireito: z.boolean(), motivo: z.string().max(200).nullable().optional() }).safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })
+    try {
+      return await marcarSemDireito(user.empresaId, id, b.data.semDireito, b.data.motivo)
+    } catch (err) {
+      if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
   app.get('/configuracao', async (request, reply) => {
     const user = request.user as { empresaId?: string }
     if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })

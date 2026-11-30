@@ -7131,6 +7131,38 @@ model XmlImportado {
   @@map("xml_importado")
 }
 
+// Reforma Tributária — crédito de IBS/CBS por item das notas de compra (LC 214/2025).
+// Gerado a partir do XML guardado em xml_importado. Status: INFORMATIVO (2026), A_CONFIRMAR (2027+, aguarda
+// o pagamento do imposto pelo fornecedor — arts. 47/48), LIBERADO, SEM_DESTAQUE (sem grupo IBSCBS), SEM_DIREITO.
+model CreditoIbsCbs {
+  id             String   @id @default(uuid())
+  empresaId      String   @map("empresa_id")
+  xmlImportadoId String?  @map("xml_importado_id")
+  chaveAcesso    String   @map("chave_acesso") @db.VarChar(44)
+  emitenteCnpj   String   @map("emitente_cnpj") @db.VarChar(14)
+  emitenteRazao  String   @map("emitente_razao") @db.VarChar(200)
+  dataEmissao    DateTime @map("data_emissao")
+  competencia    String   @db.VarChar(7)
+  nItem          Int      @map("n_item")
+  descricao      String   @db.VarChar(200)
+  ncm            String?  @db.VarChar(8)
+  cfop           String?  @db.VarChar(4)
+  cst            String   @db.VarChar(3)
+  cClassTrib     String   @map("c_class_trib") @db.VarChar(6)
+  valorBase      Decimal  @default(0) @map("valor_base") @db.Decimal(15, 2)
+  valorIbsUf     Decimal  @default(0) @map("valor_ibs_uf") @db.Decimal(15, 2)
+  valorIbsMun    Decimal  @default(0) @map("valor_ibs_mun") @db.Decimal(15, 2)
+  valorCbs       Decimal  @default(0) @map("valor_cbs") @db.Decimal(15, 2)
+  status         String   @db.VarChar(20)
+  motivo         String?  @db.VarChar(200)
+  criadoEm       DateTime @default(now()) @map("criado_em")
+  atualizadoEm   DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, chaveAcesso, nItem])
+  @@index([empresaId, competencia])
+  @@map("credito_ibs_cbs")
+}
+
 // ============================================================================
 // MÓDULO FISCAL - AUDITORIA
 // ============================================================================

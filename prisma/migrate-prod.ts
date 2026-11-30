@@ -5216,6 +5216,34 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "cliente" ADD COLUMN IF NOT EXISTS "codigo_calcgraf" INTEGER`)
   // Cliente com diferimento total do ICMS nas vendas internas (NF-e troca CST 00 por 51).
   await prisma.$executeRawUnsafe(`ALTER TABLE "cliente" ADD COLUMN IF NOT EXISTS "icms_diferimento" BOOLEAN NOT NULL DEFAULT FALSE`)
+  // Reforma Tributária — crédito de IBS/CBS por item das notas de compra.
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "credito_ibs_cbs" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "xml_importado_id" TEXT,
+    "chave_acesso" VARCHAR(44) NOT NULL,
+    "emitente_cnpj" VARCHAR(14) NOT NULL,
+    "emitente_razao" VARCHAR(200) NOT NULL,
+    "data_emissao" TIMESTAMP(3) NOT NULL,
+    "competencia" VARCHAR(7) NOT NULL,
+    "n_item" INTEGER NOT NULL,
+    "descricao" VARCHAR(200) NOT NULL,
+    "ncm" VARCHAR(8),
+    "cfop" VARCHAR(4),
+    "cst" VARCHAR(3) NOT NULL,
+    "c_class_trib" VARCHAR(6) NOT NULL,
+    "valor_base" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "valor_ibs_uf" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "valor_ibs_mun" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "valor_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "status" VARCHAR(20) NOT NULL,
+    "motivo" VARCHAR(200),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "credito_ibs_cbs_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_chave_acesso_n_item_key" ON "credito_ibs_cbs"("empresa_id", "chave_acesso", "n_item")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_idx" ON "credito_ibs_cbs"("empresa_id", "competencia")`)
   console.log('✅ Orçamento Repetição: cliente_doc/cliente_codigo/engenharia_completa/engenharia_pendentes em calculo_grafico + tipo em orcamento_grafico + codigo_calcgraf em cliente')
 
   // ── Decomposição real de custo por componente (tabela CalculoSTC do Calcgraf) ──
