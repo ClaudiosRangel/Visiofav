@@ -122,6 +122,8 @@ export interface TributosICMS {
   fcpSTBase?: number
   fcpSTAliquota?: number
   fcpSTValor?: number
+  /** Código de benefício da redução de base / diferimento (cBenefRBC, ex.: RJ818377). */
+  cBenefRBC?: string
   /** CST 51: diferimento */
   percentualDiferimento?: number
   valorIcmsOperacao?: number
@@ -365,7 +367,7 @@ function buildDet(itens: DadosItemNFe[]): string {
 <cEAN>SEM GTIN</cEAN>
 <xProd>${escXml(item.descricao)}</xProd>
 <NCM>${item.ncm}</NCM>
-${item.cest ? `<CEST>${item.cest}</CEST>\n` : ''}<CFOP>${item.cfop}</CFOP>
+${item.cest ? `<CEST>${item.cest}</CEST>\n` : ''}${item.cBenef ? `<cBenef>${escXml(item.cBenef)}</cBenef>\n` : ''}<CFOP>${item.cfop}</CFOP>
 <uCom>${escXml(item.unidade)}</uCom>
 <qCom>${fmtDec(item.quantidade, 4)}</qCom>
 <vUnCom>${fmtDec(item.valorUnitario, 4)}</vUnCom>
@@ -465,7 +467,7 @@ function montarICMSNormal(icms: TributosICMS, cst: string): string {
   }
   const fcp = (comBase: boolean) =>
     temFcp
-      ? `${comBase ? `<vBCFCP>${fmtDec(icms.fcpBase ?? icms.baseCalculo)}</vBCFCP>\n` : ''}<pFCP>${fmtDec(icms.fcpAliquota ?? 0, 4)}</pFCP>\n<vFCP>${fmtDec(icms.fcpValor ?? 0)}</vFCP>\n`
+      ? `${comBase ? `<vBCFCP>${fmtDec(icms.fcpBase ?? icms.baseCalculo)}</vBCFCP>\n` : ''}<pFCP>${fmtDec(icms.fcpAliquota ?? 0)}</pFCP>\n<vFCP>${fmtDec(icms.fcpValor ?? 0)}</vFCP>\n`
       : ''
   const st = () => {
     let s = `<modBCST>4</modBCST>\n`
@@ -495,10 +497,12 @@ function montarICMSNormal(icms: TributosICMS, cst: string): string {
       // Diferimento: valores informados quando há base.
       if (icms.baseCalculo > 0) {
         inner += `<modBC>3</modBC>\n`
-        if (temRed) inner += `<pRedBC>${fmtDec(icms.percentualReducao ?? 0, 4)}</pRedBC>\n`
+        // Como nas notas autorizadas da Wega: pRedBC (mesmo 0) + cBenefRBC quando há código de benefício.
+        if (temRed || icms.cBenefRBC) inner += `<pRedBC>${fmtDec(icms.percentualReducao ?? 0)}</pRedBC>\n`
+        if (icms.cBenefRBC) inner += `<cBenefRBC>${escXml(icms.cBenefRBC)}</cBenefRBC>\n`
         inner += `<vBC>${fmtDec(icms.baseCalculo)}</vBC>\n<pICMS>${fmtDec(icms.aliquota)}</pICMS>\n`
         inner += `<vICMSOp>${fmtDec(icms.valorIcmsOperacao ?? r2((icms.baseCalculo * icms.aliquota) / 100))}</vICMSOp>\n`
-        inner += `<pDif>${fmtDec(icms.percentualDiferimento ?? 100, 4)}</pDif>\n`
+        inner += `<pDif>${fmtDec(icms.percentualDiferimento ?? 100)}</pDif>\n`
         inner += `<vICMSDif>${fmtDec(icms.valorIcmsDiferido ?? 0)}</vICMSDif>\n<vICMS>${fmtDec(icms.valor)}</vICMS>\n`
         inner += fcp(true)
       }

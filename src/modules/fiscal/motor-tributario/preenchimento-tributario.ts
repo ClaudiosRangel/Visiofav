@@ -36,6 +36,10 @@ export interface ItemTributadoPreenchido {
   icmsBase: number
   icmsValor: number
   icmsReducao: number
+  // CST 51: ICMS da operação e parte diferida (icmsValor = destacado = 0 no diferimento total)
+  icmsValorOperacao?: number
+  icmsPercentualDiferimento?: number
+  icmsValorDiferido?: number
   // FCP/FECP sobre a base do ICMS (quando a regra tem alíquota de FCP)
   fcpAliquota?: number
   fcpBase?: number
@@ -141,9 +145,14 @@ export async function preencherCamposTributarios(
     }
   }
 
+  // CST 51 (diferimento total, como nas notas da Wega com cBenefRBC RJ818377): o ICMS da operação fica
+  // diferido — não é destacado (vICMS = 0).
+  const diferido = String(regra.icms.cst ?? '').padStart(2, '0') === '51'
+  const icmsDestacado = diferido ? 0 : icmsValor
+
   // PIS/Cofins: base sem o ICMS destacado (exclusão do ICMS da base — STF, Tema 69), como no
   // faturamento real da Wega: 22.236,00 − 2.668,32 de ICMS → PIS 1,65% = 322,87.
-  const basePisCofins = arredondar2(Math.max(0, baseCalculoBruta - icmsValor))
+  const basePisCofins = arredondar2(Math.max(0, baseCalculoBruta - icmsDestacado))
   const pisBase = basePisCofins
   const pisAliquota = regra.pis.aliquota
   const pisValor = arredondar2(pisBase * pisAliquota / 100)
@@ -173,8 +182,9 @@ export async function preencherCamposTributarios(
     // ICMS
     icmsAliquota,
     icmsBase,
-    icmsValor,
+    icmsValor: icmsDestacado,
     icmsReducao: regra.icms.reducao,
+    ...(diferido ? { icmsValorOperacao: icmsValor, icmsPercentualDiferimento: 100, icmsValorDiferido: icmsValor } : {}),
     ...(fcp ? { fcpAliquota: fcp.aliquota, fcpBase: fcp.base, fcpValor: fcp.valor } : {}),
     ...(st ? { icmsStMva: st.mva, icmsStBase: st.base, icmsStAliquota: st.aliquota, icmsStValor: st.valor } : {}),
     // PIS

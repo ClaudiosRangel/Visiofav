@@ -12,7 +12,8 @@
  *  - Códigos internos do Calcgraf que não são CFOP oficial (5000, 6000, 6001) ficam de fora.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { XMLParser } from 'fast-xml-parser'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -98,6 +99,48 @@ for (const l of linhas) {
 }
 
 const moda = (m: Map<number, number>) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+
+// ---------------------------------------------------------------------------------------------------------
+// XMLs autorizados (fonte de verdade de CST, FCP e cBenef): por CFOP + destaque de ICMS (com/sem alíquota).
+// ---------------------------------------------------------------------------------------------------------
+const pastaXml = arg('xmls', join('cartoon', 'xml-emitidas'))
+interface DoXml { cstIcms: Map<string, number>; cstIpiTrib: Map<string, number>; cstIpiNt: Map<string, number>; cstPis: Map<string, number>; fcp: Map<number, number>; cBenef: Map<string, number> }
+const doXml = new Map<string, DoXml>()
+const contar = <K>(m: Map<K, number>, k: K) => m.set(k, (m.get(k) ?? 0) + 1)
+const modaK = <K>(m: Map<K, number> | undefined): K | undefined => (m ? [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] : undefined)
+if (existsSync(pastaXml)) {
+  const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false })
+  const lista = <T>(v: T | T[] | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])
+  for (const f of readdirSync(pastaXml).filter((x) => x.toLowerCase().endsWith('.xml'))) {
+    const inf = parser.parse(readFileSync(join(pastaXml, f), 'utf8')).nfeProc?.NFe?.infNFe
+    if (!inf || String(inf.ide?.tpNF) !== '1') continue
+    for (const d of lista(inf.det) as any[]) {
+      const ic = d.imposto?.ICMS ?? {}
+      const g = ic[Object.keys(ic)[0]] ?? {}
+      const comIcms = Number(g.pICMS ?? 0) > 0
+      const k = `${d.prod.CFOP}|${comIcms ? 'T' : 'Z'}`
+      const x = doXml.get(k) ?? { cstIcms: new Map(), cstIpiTrib: new Map(), cstIpiNt: new Map(), cstPis: new Map(), fcp: new Map(), cBenef: new Map() }
+      contar(x.cstIcms, String(g.CST))
+      if (d.imposto?.IPI?.IPITrib) contar(x.cstIpiTrib, String(d.imposto.IPI.IPITrib.CST))
+      if (d.imposto?.IPI?.IPINT) contar(x.cstIpiNt, String(d.imposto.IPI.IPINT.CST))
+      const pis = d.imposto?.PIS ?? {}
+      contar(x.cstPis, String(pis[Object.keys(pis)[0]]?.CST))
+      contar(x.fcp, Number(g.pFCP ?? 0))
+      contar(x.cBenef, `${g.CST}:${d.prod.cBenef ?? ''}`)
+      doXml.set(k, x)
+    }
+  }
+}
+const cBenefPorCst = new Map<string, Map<string, number>>()
+for (const x of doXml.values()) {
+  for (const [k, n] of x.cBenef) {
+    const [cst, cod] = k.split(':')
+    if (!cod) continue
+    const m = cBenefPorCst.get(cst) ?? new Map<string, number>()
+    m.set(cod, (m.get(cod) ?? 0) + n)
+    cBenefPorCst.set(cst, m)
+  }
+}
 const variacoes = (m: Map<number, number>) =>
   [...m.entries()].length > 1 ? [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => `${v}% (${n})`) : []
 
@@ -108,16 +151,32 @@ const regras = [...grupos.values()].map((g) => {
   const pCof = moda(g.cof)
   const red = moda(g.red)
   const pendencias: string[] = []
-  let cstIcms = g.cstIcms ?? '00'
-  if (pIcms > 0 && ['40', '41', '50', '60'].includes(cstIcms)) pendencias.push(`CST ICMS ${cstIcms} com alíquota ${pIcms}%`)
-  if (pIcms === 0 && cstIcms === '00') {
-    pendencias.push('CST ICMS 00 sem destaque de ICMS (confirmar 40/41/50/90)')
+  const origem: string[] = []
+  const xml = doXml.get(`${g.cfop}|${pIcms > 0 ? 'T' : 'Z'}`)
+  let cstIcms = modaK(xml?.cstIcms) ?? g.cstIcms ?? '00'
+  if (xml) origem.push('CST pelos XMLs autorizados')
+  if (!xml && pIcms === 0 && cstIcms === '00') {
+    pendencias.push('CST ICMS 00 sem destaque de ICMS e sem XML de exemplo (confirmar 40/41/50/90)')
   }
+  if (pIcms > 0 && ['40', '41', '50', '60'].includes(cstIcms)) pendencias.push(`CST ICMS ${cstIcms} com alíquota ${pIcms}%`)
   if (red > 0 && cstIcms === '00') cstIcms = '20'
-  if (pIpi > 0 && !g.cstIpi) pendencias.push(`IPI ${pIpi}% sem CST no cadastro do CFOP`)
-  const cstIpi = g.cstIpi ?? (pIpi > 0 ? '50' : null)
-  if ((pPis > 0 || pCof > 0) && !g.cstPis) pendencias.push('PIS/Cofins sem CST no cadastro do CFOP')
-  if (ufOrigem === 'RJ' && g.ufDestino === 'RJ' && pIcms === 20) pendencias.push('FECP do RJ: confirmar se vai 18% + FCP 2% (aguarda XML)')
+  // IPI: nos XMLs, alíquota > 0 sai como IPITrib (50); alíquota zero como IPINT (51/53).
+  let cstIpi: string | null
+  let ipiAliq = pIpi
+  if (xml) {
+    const trib = modaK(xml.cstIpiTrib)
+    const nt = modaK(xml.cstIpiNt)
+    cstIpi = pIpi > 0 && trib ? trib : nt ?? trib ?? null
+    if (cstIpi && !['00', '49', '50', '99'].includes(cstIpi)) ipiAliq = 0
+  } else {
+    cstIpi = g.cstIpi ?? (pIpi > 0 ? '50' : null)
+    if (pIpi > 0 && !g.cstIpi) pendencias.push(`IPI ${pIpi}% sem CST no cadastro do CFOP e sem XML de exemplo`)
+  }
+  const cstPisXml = modaK(xml?.cstPis)
+  if ((pPis > 0 || pCof > 0) && !g.cstPis && !cstPisXml) pendencias.push('PIS/Cofins sem CST no cadastro do CFOP')
+  const fcpXml = modaK(xml?.fcp) ?? 0
+  const fcpAliquota = fcpXml > 0 && g.ufDestino === ufOrigem ? fcpXml : null
+  if (!xml && ufOrigem === 'RJ' && g.ufDestino === 'RJ' && pIcms === 20) pendencias.push('FECP do RJ: sem XML de exemplo desta operação')
   const v = [...variacoes(g.icms).map((x) => `ICMS ${x}`), ...variacoes(g.ipi).map((x) => `IPI ${x}`)]
   return {
     ncm: g.ncm,
@@ -130,20 +189,24 @@ const regras = [...grupos.values()].map((g) => {
     icmsAliquota: pIcms,
     icmsCst: cstIcms,
     icmsReducao: red,
-    ipiAliquota: pIpi,
+    fcpAliquota,
+    ipiAliquota: ipiAliq,
     ipiCst: cstIpi,
     pisAliquota: pPis,
-    pisCst: g.cstPis ?? (pPis > 0 ? '01' : '08'),
+    pisCst: cstPisXml ?? g.cstPis ?? (pPis > 0 ? '01' : '08'),
     cofinsAliquota: pCof,
-    cofinsCst: g.cstCofins ?? g.cstPis ?? (pCof > 0 ? '01' : '08'),
+    cofinsCst: cstPisXml ?? g.cstCofins ?? g.cstPis ?? (pCof > 0 ? '01' : '08'),
     variacoes: v,
+    origem,
     pendencias,
   }
 }).sort((a, b) => b.itensNoPeriodo - a.itensNoPeriodo)
 
 mkdirSync(join(process.cwd(), 'cartoon', 'export'), { recursive: true })
 const destino = join(process.cwd(), 'cartoon', 'export', 'regras-tributarias-simulacao.json')
-writeFileSync(destino, JSON.stringify({ ano, ufOrigem, geradoEm: new Date().toISOString(), regras }, null, 2), 'utf8')
+const cBenef = Object.fromEntries([...cBenefPorCst.entries()].map(([cst, m]) => [cst.padStart(2, '0'), modaK(m)]))
+writeFileSync(destino, JSON.stringify({ ano, ufOrigem, geradoEm: new Date().toISOString(), cBenefPorCst: cBenef, regras }, null, 2), 'utf8')
+console.log(`cBenef por CST (dos XMLs): ${JSON.stringify(cBenef)}`)
 
 const porCfop = new Map<string, { regras: number; itens: number; pend: number }>()
 for (const r of regras) {

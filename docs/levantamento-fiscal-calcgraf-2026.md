@@ -53,6 +53,24 @@ Em 2027 o IPI vai a zero (fora da ZFM): nenhum desses produtos está no Imposto 
 - `FisReformaTributaria`: início da etapa 2027 em 01/01/2027; base do ICMS e do ISS **não** inclui IBS/CBS.
 - `TributacaoVenda` (cálculo do orçamento): ainda sem alíquota de CBS cadastrada.
 
+## O que os 183 XMLs autorizados mostraram (01/12/2026)
+Pasta `cartoon/xml-emitidas` (fora do git), produção (tpAmb 1), versão 4.00, 166 normais + 17 devoluções (finNFe 4).
+Script: `npx tsx scripts/analisar-xmls-nfe.ts`.
+- **FECP do RJ vai separado e além dos 20%**: `pICMS=20.00` + `pFCP=2.00` (vFCP = 2% da base). O FCP não soma no vNF.
+- **cBenef obrigatório no produto**: `RJ822377` nos itens com CST 00 (venda, devolução) e `RJ818377` no diferimento (CST 51).
+  Remessas (CST 41) não levam cBenef.
+- **Diferimento (CST 51)** em parte das vendas 5.101 (depende do cliente): `pRedBC=0.00`, `cBenefRBC=RJ818377`, `pDif=100`,
+  `vICMS=0`, FCP cobrado normalmente.
+- **Remessas** (5.920 paletes, 5/6.924 industrialização, 6.915 conserto, 5/6.949): ICMS **CST 41**, IPI **CST 53**, PIS/Cofins **CST 08** —
+  embora o cadastro do CFOP no Calcgraf diga CST 00. Todas levam IBS/CBS (CST 000 / 000001) sobre o valor.
+- **IPI**: `cEnq=999` sempre; 50 (tributado), 53 (aparas, remessas), 51 (impressos 4911 e 6.116).
+- **Devolução de venda** (1.201/2.201, entrada própria): ICMS 00, IPI CST 00, PIS/Cofins CST 50 (PISOutr).
+- **IBS/CBS**: em todas as notas; **sem vNFTot** em 2026; IBSCBSTot com o mesmo formato gerado pelo Vizor.
+  Base = vProd − ICMS (sem FCP) − PIS − Cofins. Ex.: 44.235,00 − 8.847,00 − 583,90 − 2.689,49 = 32.114,61.
+- **Sem infRespTec** (o RJ não está exigindo). `vTotTrib` (Lei 12.741) informado nas vendas.
+- Pagamento: tPag 15 (boleto), 16 (depósito) e 90 (sem pagamento, remessas). Frete: modFrete 0 e 1.
+- Texto fixo em infCpl: exclusão do ICMS da base do PIS/Cofins (RE 574.706/PR).
+
 ## Pendências para fechar a NF-e no Vizor
 1. XMLs autorizados de exemplo (1 por operação acima) — a base não guarda o XML. Necessários para conferir o FECP do RJ
    (pFCP separado ou dentro do pICMS), o cEnq do IPI e os grupos de IBS/CBS como foram aceitos pela SEFAZ.

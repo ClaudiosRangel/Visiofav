@@ -4,7 +4,7 @@
  * (mesma regra do faturamento real da Wega). Itens que já trazem o grupo são mantidos.
  */
 import type { DadosNFe } from '../emissor-dfe/nfe/nfe-xml-builder'
-import { anoBrasilia, calcularIbsCbs, deveInformarIbsCbs } from './reforma-tributaria'
+import { anoBrasilia, calcularIbsCbs, cBenefDoCst, deveInformarIbsCbs } from './reforma-tributaria'
 import { carregarConfigReforma } from './reforma-tributaria-config.service'
 
 /** CSTs de ICMS (regime normal) com ICMS próprio destacado. */
@@ -19,6 +19,16 @@ export async function aplicarReformaNaNFe(empresaId: string, dados: DadosNFe): P
     console.error('[reforma-tributaria] configuração não lida; NF-e sem grupo IBS/CBS', err)
     return dados
   }
+  // Código de benefício fiscal da UF por CST de ICMS (ex.: RJ exige cBenef em todos os itens tributados).
+  for (const item of dados.itens) {
+    if (!item.icms || item.icms.csosn) continue
+    const cst = (item.icms.cst ?? '').trim().padStart(2, '0')
+    const cod = cBenefDoCst(cfg, cst)
+    if (cod && !item.cBenef) item.cBenef = cod
+    // No diferimento (CST 51) a Wega também informa o código no grupo do ICMS (cBenefRBC).
+    if (cod && cst === '51' && !item.icms.cBenefRBC) item.icms.cBenefRBC = cod
+  }
+
   const ano = anoBrasilia(dados.dataEmissao)
   if (!deveInformarIbsCbs(cfg, ano)) return dados
   for (const item of dados.itens) {

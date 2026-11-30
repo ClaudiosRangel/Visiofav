@@ -123,6 +123,18 @@ export interface ConfigReforma {
   pisCofinsPerc: number
   /** Ajustes das alíquotas por ano (vazio = padrão da lei). */
   aliquotas: Record<string, Partial<AliquotasAno>>
+  /**
+   * Código de benefício fiscal (cBenef) por CST de ICMS, exigido por algumas UFs no item da NF-e.
+   * Ex. (RJ, notas da Wega): { "00": "RJ822377", "51": "RJ818377" }. CST sem código não leva cBenef.
+   */
+  cBenefPorCst: Record<string, string>
+}
+
+/** cBenef do item conforme o CST de ICMS (null quando não configurado). Formato: 2 letras da UF + 6 dígitos ou letras. */
+export function cBenefDoCst(cfg: Pick<ConfigReforma, 'cBenefPorCst'>, cst: string | null | undefined): string | null {
+  const k = String(cst ?? '').trim().padStart(2, '0')
+  const v = cfg.cBenefPorCst?.[k]
+  return v && /^[A-Z]{2}[A-Z0-9]{6,8}$/.test(v) ? v : null
 }
 
 export function configPadrao(enquadramento: Enquadramento): ConfigReforma {
@@ -139,6 +151,7 @@ export function configPadrao(enquadramento: Enquadramento): ConfigReforma {
     baseExcluiPisCofins: true,
     pisCofinsPerc: pisCofinsPadrao(enquadramento),
     aliquotas: {},
+    cBenefPorCst: {},
   }
 }
 

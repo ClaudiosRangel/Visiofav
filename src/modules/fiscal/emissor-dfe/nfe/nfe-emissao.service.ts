@@ -256,6 +256,13 @@ export class NFeEmissaoService {
           aliquota: preenchido.icmsAliquota,
           valor: preenchido.icmsValor,
           percentualReducao: preenchido.icmsReducao || undefined,
+          ...(preenchido.icmsValorOperacao != null
+            ? {
+                valorIcmsOperacao: preenchido.icmsValorOperacao,
+                percentualDiferimento: preenchido.icmsPercentualDiferimento,
+                valorIcmsDiferido: preenchido.icmsValorDiferido,
+              }
+            : {}),
           ...(preenchido.fcpValor != null
             ? { fcpAliquota: preenchido.fcpAliquota, fcpBase: preenchido.fcpBase, fcpValor: preenchido.fcpValor }
             : {}),

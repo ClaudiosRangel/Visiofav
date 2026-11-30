@@ -84,6 +84,8 @@ export interface DadosItemDocumento {
   valorOutras?: number
   /** Origem da mercadoria (0 nacional … 8), tag orig do ICMS. */
   origem?: number
+  /** Código de benefício fiscal da UF (cBenef, ex.: RJ822377). Obrigatório em algumas UFs, como o RJ. */
+  cBenef?: string
   /** Número do pedido do cliente (xPed) - truncado em 15 chars */
   xPed?: string
 }

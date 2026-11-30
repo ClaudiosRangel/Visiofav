@@ -16,6 +16,7 @@ import {
 } from './reforma-tributaria'
 
 const CHAVE_ENQ = 'fiscal.enquadramento'
+const CHAVE_CBENEF = 'fiscal.cBenefPorCst'
 const PREFIXO = 'fiscal.rtc.'
 
 const CAMPOS_BOOL = ['simplesRegular', 'informarEm2026', 'baseExcluiIcms', 'baseExcluiPisCofins'] as const
@@ -32,7 +33,7 @@ export async function carregarConfigReforma(empresaId: string): Promise<ConfigRe
   const [empresa, params] = await Promise.all([
     prisma.empresa.findUnique({ where: { id: empresaId }, select: { regimeTributario: true } }),
     prisma.parametro.findMany({
-      where: { empresaId, OR: [{ chave: CHAVE_ENQ }, { chave: { startsWith: PREFIXO } }] },
+      where: { empresaId, OR: [{ chave: CHAVE_ENQ }, { chave: CHAVE_CBENEF }, { chave: { startsWith: PREFIXO } }] },
       select: { chave: true, valor: true },
     }),
   ])
@@ -58,6 +59,15 @@ export async function carregarConfigReforma(empresaId: string): Promise<ConfigRe
       /* ignora ajuste inválido */
     }
   }
+  const cb = mapa.get(CHAVE_CBENEF)
+  if (cb) {
+    try {
+      const obj = JSON.parse(cb) as Record<string, string>
+      if (obj && typeof obj === 'object') cfg.cBenefPorCst = obj
+    } catch {
+      /* ignora */
+    }
+  }
   return cfg
 }
 
@@ -76,9 +86,10 @@ export async function crtDaEmpresa(empresaId: string, regimeTributario?: number 
   }
 }
 
-export interface AtualizacaoConfigReforma extends Partial<Omit<ConfigReforma, 'enquadramento' | 'aliquotas'>> {
+export interface AtualizacaoConfigReforma extends Partial<Omit<ConfigReforma, 'enquadramento' | 'aliquotas' | 'cBenefPorCst'>> {
   enquadramento?: Enquadramento
   aliquotas?: Record<string, Partial<AliquotasAno>> | null
+  cBenefPorCst?: Record<string, string> | null
 }
 
 /** Grava a configuração (só os campos enviados). Mantém `Empresa.regimeTributario` coerente. */
@@ -115,6 +126,18 @@ export async function salvarConfigReforma(empresaId: string, dados: AtualizacaoC
       if (Object.keys(item).length > 0) limpo[ano] = item
     }
     gravar.push([PREFIXO + 'aliquotas', JSON.stringify(limpo)])
+  }
+  if (dados.cBenefPorCst !== undefined) {
+    const limpo: Record<string, string> = {}
+    for (const [cst, cod] of Object.entries(dados.cBenefPorCst ?? {})) {
+      const c = String(cst).trim().padStart(2, '0')
+      const v = String(cod ?? '').trim().toUpperCase()
+      if (!v) continue
+      if (!/^\d{2}$/.test(c)) throw new ConfigReformaError(400, `CST de ICMS inválido: ${cst}`)
+      if (!/^[A-Z]{2}[A-Z0-9]{6,8}$/.test(v)) throw new ConfigReformaError(400, `Código de benefício inválido para o CST ${c}: ${cod}`)
+      limpo[c] = v
+    }
+    gravar.push([CHAVE_CBENEF, JSON.stringify(limpo)])
   }
 
   await prisma.$transaction(async (tx) => {

@@ -26,6 +26,7 @@ const bodySchema = z.object({
   baseExcluiPisCofins: z.boolean().optional(),
   pisCofinsPerc: z.number().min(0).max(100).optional(),
   aliquotas: z.record(z.string().regex(/^20\d{2}$/), aliquotaSchema).nullable().optional(),
+  cBenefPorCst: z.record(z.string().regex(/^\d{1,2}$/), z.string().max(10)).nullable().optional(),
 })
 
 function resposta(cfg: Awaited<ReturnType<typeof carregarConfigReforma>>) {

@@ -53,7 +53,7 @@ describe('ordem e grupos do imposto do item', () => {
 
   it('ICMS 00 com FECP informa pFCP/vFCP e soma no total', () => {
     const xml = so(buildNFeXml(nota([item({ icms: { origem: 0, cst: '00', baseCalculo: 1000, aliquota: 18, valor: 180, fcpAliquota: 2, fcpBase: 1000, fcpValor: 20 } })])))
-    expect(xml).toContain('<ICMS00><orig>0</orig><CST>00</CST><modBC>3</modBC><vBC>1000.00</vBC><pICMS>18.00</pICMS><vICMS>180.00</vICMS><pFCP>2.0000</pFCP><vFCP>20.00</vFCP></ICMS00>')
+    expect(xml).toContain('<ICMS00><orig>0</orig><CST>00</CST><modBC>3</modBC><vBC>1000.00</vBC><pICMS>18.00</pICMS><vICMS>180.00</vICMS><pFCP>2.00</pFCP><vFCP>20.00</vFCP></ICMS00>')
     expect(xml).toContain('<vFCP>20.00</vFCP><vBCST>')
   })
 
