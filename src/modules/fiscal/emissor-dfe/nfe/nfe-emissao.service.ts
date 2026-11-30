@@ -24,6 +24,7 @@ import { certificadoService, type CertificadoParaUso } from '../../certificado/c
 import { type EmissaoResponse, type StatusDocumento } from '../tipos'
 import { amarrarPosAutorizacaoNfe } from '../../../financeiro/gerar-titulo-de-documento.service'
 import { mapearRejeicao } from './nfe-rejeicao'
+import { crtDaEmpresa } from '../../reforma-tributaria/reforma-tributaria-config.service'
 
 // === Tipos ===
 
@@ -98,6 +99,10 @@ export class NFeEmissaoService {
 
     // Verificar se já está em contingência
     const emContingencia = forcarContingencia || this.isEmContingencia(empresaId)
+
+    // CRT pelo enquadramento da empresa (o campo antigo `regimeTributario` usa 2 = Lucro Presumido, que no
+    // documento fiscal é CRT 3 — regime normal; CRT 2 é Simples com excesso de sublimite).
+    dadosNFe.emitente.crt = await crtDaEmpresa(empresaId)
 
     // 1. Calcular tributos nos itens
     const itensComTributos = await this.calcularTributosItens(dadosNFe, empresaId)
@@ -586,6 +591,7 @@ export class NFeEmissaoService {
   private crtToRegimeTributario(crt: number): RegimeTributario {
     switch (crt) {
       case 1: return RegimeTributario.SIMPLES_NACIONAL
+      case 4: return RegimeTributario.SIMPLES_NACIONAL // MEI
       case 2: return RegimeTributario.SIMPLES_NACIONAL_EXCESSO
       case 3: return RegimeTributario.NORMAL
       default: return RegimeTributario.NORMAL

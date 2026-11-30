@@ -16,6 +16,7 @@ import { seedFiscalRoutes } from './seed-fiscal/seed-fiscal.routes'
 import { gnreRoutes } from './gnre/gnre.routes'
 import { importacaoXmlRoutes } from './importacao/importacao-xml.routes'
 import { distribuicaoDfeRoutes } from './distribuicao-dfe/distribuicao-dfe.routes'
+import { reformaTributariaRoutes } from './reforma-tributaria/reforma-tributaria.routes'
 
 export async function fiscalRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
@@ -66,4 +67,7 @@ export async function fiscalRoutes(app: FastifyInstance) {
 
   // Distribuição DFe (verificar/baixar NF-e/CT-e emitidas contra o CNPJ da empresa)
   app.register(distribuicaoDfeRoutes, { prefix: '/distribuicao-dfe' })
+
+  // Enquadramento tributário da empresa + Reforma Tributária (IBS/CBS)
+  app.register(reformaTributariaRoutes, { prefix: '/reforma-tributaria' })
 }

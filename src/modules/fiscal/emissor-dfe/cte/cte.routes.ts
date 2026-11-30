@@ -26,6 +26,8 @@ import { buscarMunicipiosIBGE } from './cte-municipios.routes'
 import { consultarCnpj } from './cte-consulta-cnpj.service'
 import { ErroFiscal, CodigoErroFiscal } from '../../erros'
 import { buildCTeXml, type DadosCTe } from './cte-xml-builder'
+import { aplicarReformaNoCTe } from '../../reforma-tributaria/reforma-tributaria-cte'
+import { crtDaEmpresa } from '../../reforma-tributaria/reforma-tributaria-config.service'
 import { criarSefazClient, type SefazUrlResolver } from '../sefaz/sefaz-client'
 import { obterUrlWebserviceCTe } from '../sefaz/sefaz-urls'
 import { AmbienteSefaz, ServicoSefaz, type SefazConfig } from '../sefaz/tipos'
@@ -1658,6 +1660,7 @@ export async function cteRoutes(app: FastifyInstance) {
         tomadorOutros: body.tomadorOutros,
       }
 
+      await aplicarReformaNoCTe(user.empresaId, dadosCTe)
       const xml = buildCTeXml(dadosCTe)
 
       reply.header('Content-Type', 'application/xml; charset=utf-8')
@@ -1770,7 +1773,7 @@ export async function cteRoutes(app: FastifyInstance) {
           ie: (empresa.inscEstadual || '').replace(/\D/g, ''),
           razaoSocial: empresa.razaoSocial || '',
           nomeFantasia: empresa.nomeFantasia || undefined,
-          CRT: empresa.regimeTributario || 1,
+          CRT: await crtDaEmpresa(user.empresaId, empresa.regimeTributario),
           fone: empresa.telefone || undefined,
           endereco: {
             logradouro: empresa.logradouro || '',

@@ -11,6 +11,7 @@
 import { prisma } from '../../../../lib/prisma'
 import { CodigoErroFiscal, ErroFiscal } from '../../erros'
 import { buildCTeXml, type DadosCTe } from './cte-xml-builder'
+import { aplicarReformaNoCTe } from '../../reforma-tributaria/reforma-tributaria-cte'
 import { validarCTeParaTransmissao } from './cte-validacao.service'
 import { validarXML } from '../xml/xml-validator'
 import { assinarXML } from '../xml/xml-signer'
@@ -130,6 +131,9 @@ export class CTeEmissaoService {
 
     // Verificar contingência
     const emContingencia = forcarContingencia || this.isEmContingencia(empresaId)
+
+    // Reforma Tributária: CRT pelo enquadramento e grupo IBS/CBS conforme a configuração da empresa.
+    await aplicarReformaNoCTe(empresaId, dadosCTe)
 
     // 1. Gerar XML
     const xmlGerado = buildCTeXml(dadosCTe)
@@ -254,6 +258,9 @@ export class CTeEmissaoService {
         { erros: validacaoPrevia.erros }
       )
     }
+
+    // Reforma Tributária: CRT pelo enquadramento e grupo IBS/CBS conforme a configuração da empresa.
+    await aplicarReformaNoCTe(empresaId, dadosCTe)
 
     // 1. Gerar XML
     const xmlGerado = buildCTeXml(dadosCTe)

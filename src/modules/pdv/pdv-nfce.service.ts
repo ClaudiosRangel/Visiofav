@@ -12,6 +12,7 @@
 import { prisma } from '../../lib/prisma'
 import { nfceEmissaoService } from '../fiscal/emissor-dfe/nfce/nfce-emissao.service'
 import { buscarMunicipiosIBGE } from '../fiscal/emissor-dfe/cte/cte-municipios.routes'
+import { crtDaEmpresa } from '../fiscal/reforma-tributaria/reforma-tributaria-config.service'
 
 /** De/para forma de pagamento do PDV → código tPag da NFC-e 4.00. */
 function formaPdvParaTPag(forma: string): string {
@@ -122,7 +123,7 @@ export async function emitirNfceDeVendaPdv(
       razaoSocial: empresa.razaoSocial,
       uf,
       ie: empresa.inscEstadual || undefined,
-      crt: empresa.regimeTributario || 3,
+      crt: await crtDaEmpresa(empresaId, empresa.regimeTributario),
       endereco: {
         logradouro: empresa.logradouro || '',
         numero: empresa.numero || '',

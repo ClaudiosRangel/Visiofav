@@ -5,6 +5,7 @@
 
 import { prisma } from '../../lib/prisma'
 import { nfeEmissaoService } from '../fiscal/emissor-dfe/nfe/nfe-emissao.service'
+import { crtDaEmpresa } from '../fiscal/reforma-tributaria/reforma-tributaria-config.service'
 import { UF_CODES, type DadosNFe, type DadosItemNFe, type DadosEmitenteNFe, type DadosDestinatarioNFe } from '../fiscal/emissor-dfe/nfe/nfe-xml-builder'
 
 function gerarCNF(): string {
@@ -94,7 +95,7 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
     uf: ufEmitente,
     ie: empresa.inscEstadual || undefined,
     nomeFantasia: empresa.nomeFantasia || undefined,
-    crt: empresa.regimeTributario,
+    crt: await crtDaEmpresa(empresaId, empresa.regimeTributario),
     endereco: {
       logradouro: empresa.logradouro || '',
       numero: empresa.numero || '',

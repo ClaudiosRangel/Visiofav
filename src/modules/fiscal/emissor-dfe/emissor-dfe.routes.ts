@@ -51,6 +51,7 @@ import {
 import { ErroFiscal, CodigoErroFiscal } from '../erros'
 import type { DadosNFe } from './nfe/nfe-xml-builder'
 import { mdfeRoutes } from './mdfe/mdfe.routes'
+import { crtDaEmpresa } from '../reforma-tributaria/reforma-tributaria-config.service'
 
 // === Schemas de parâmetros e query ===
 
@@ -131,7 +132,7 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
           razaoSocial: (empresa as any).razaoSocial || (empresa as any).nome || '',
           uf: (empresa as any).uf || '',
           ie: (empresa as any).inscEstadual || '', // campo real é inscEstadual
-          crt: (empresa as any).regimeTributario || 3,
+          crt: await crtDaEmpresa(user.empresaId, (empresa as any).regimeTributario),
           endereco: {
             logradouro: (empresa as any).logradouro || '',
             numero: (empresa as any).numero || '',
@@ -799,7 +800,7 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
           razaoSocial: (empresa as any).razaoSocial || (empresa as any).nome || '',
           uf: ufEmitente,
           ie: (empresa as any).inscEstadual || '', // campo real é inscEstadual
-          crt: (empresa as any).regimeTributario || 3,
+          crt: await crtDaEmpresa(user.empresaId, (empresa as any).regimeTributario),
           endereco: {
             logradouro: (empresa as any).logradouro || '',
             numero: (empresa as any).numero || '',

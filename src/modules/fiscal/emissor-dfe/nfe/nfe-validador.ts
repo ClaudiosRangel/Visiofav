@@ -134,8 +134,8 @@ function validarEmitente(emitente: DadosEmitenteNFe | undefined, erros: ErroVali
     erros.push({ campo: 'emitente.ie', mensagem: `Inscrição Estadual inválida para UF ${emitente.uf}`, severidade: 'aviso' })
   }
 
-  if (![1, 2, 3].includes(emitente.crt)) {
-    erros.push({ campo: 'emitente.crt', mensagem: 'CRT deve ser 1 (SN), 2 (SN Excesso) ou 3 (Normal)', severidade: 'erro' })
+  if (![1, 2, 3, 4].includes(emitente.crt)) {
+    erros.push({ campo: 'emitente.crt', mensagem: 'CRT deve ser 1 (SN), 2 (SN Excesso), 3 (Normal) ou 4 (MEI)', severidade: 'erro' })
   }
 
   if (!emitente.endereco) {

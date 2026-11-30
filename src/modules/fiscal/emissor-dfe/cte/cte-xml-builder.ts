@@ -8,6 +8,9 @@
  * Validates: Requirements 3.1
  */
 
+import type { GrupoIbsCbs } from '../../reforma-tributaria/reforma-tributaria'
+import { CST_COM_VALORES } from '../../reforma-tributaria/reforma-tributaria'
+
 // === Tipos do CT-e ===
 
 export interface DadosCTe {
@@ -158,6 +161,10 @@ export interface DadosImpostosCTe {
   vTotTrib?: number
   /** Informações adicionais de interesse do fisco */
   infAdFisco?: string
+  /** Reforma Tributária (NT 2025.001): grupo IBSCBS. Preenchido pela emissão conforme a configuração da empresa. */
+  ibsCbs?: GrupoIbsCbs | null
+  /** Valor total do documento (obrigatório quando há IBSCBS). */
+  vTotDFe?: number
 }
 
 export interface DadosInfCTeNorm {
@@ -592,7 +599,30 @@ function buildImp(impostos: DadosImpostosCTe): string {
   if (impostos.infAdFisco) {
     xml += `<infAdFisco>${escXml(impostos.infAdFisco)}</infAdFisco>\n`
   }
+  // Reforma Tributária (NT 2025.001): IBSCBS depois de infAdFisco (e de ICMSUFFim), seguido do vTotDFe.
+  if (impostos.ibsCbs) {
+    xml += buildIBSCBSCTe(impostos.ibsCbs)
+    xml += `<vTotDFe>${fmtDec(impostos.vTotDFe ?? 0)}</vTotDFe>\n`
+  }
   xml += '</imp>'
+  return xml
+}
+
+/** Grupo IBSCBS do CT-e (mesma ordem do leiaute: CST, cClassTrib, gIBSCBS{vBC, gIBSUF, gIBSMun, vIBS, gCBS}). */
+export function buildIBSCBSCTe(g: GrupoIbsCbs): string {
+  let xml = '<IBSCBS>\n'
+  xml += `<CST>${g.cst}</CST>\n`
+  xml += `<cClassTrib>${g.cClassTrib}</cClassTrib>\n`
+  if (CST_COM_VALORES.has(g.cst)) {
+    xml += '<gIBSCBS>\n'
+    xml += `<vBC>${fmtDec(g.vBC)}</vBC>\n`
+    xml += `<gIBSUF>\n<pIBSUF>${fmtDec(g.pIBSUF, 4)}</pIBSUF>\n<vIBSUF>${fmtDec(g.vIBSUF)}</vIBSUF>\n</gIBSUF>\n`
+    xml += `<gIBSMun>\n<pIBSMun>${fmtDec(g.pIBSMun, 4)}</pIBSMun>\n<vIBSMun>${fmtDec(g.vIBSMun)}</vIBSMun>\n</gIBSMun>\n`
+    xml += `<vIBS>${fmtDec(g.vIBS)}</vIBS>\n`
+    xml += `<gCBS>\n<pCBS>${fmtDec(g.pCBS, 4)}</pCBS>\n<vCBS>${fmtDec(g.vCBS)}</vCBS>\n</gCBS>\n`
+    xml += '</gIBSCBS>\n'
+  }
+  xml += '</IBSCBS>\n'
   return xml
 }
 
