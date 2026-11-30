@@ -822,6 +822,12 @@ model PedidoVenda {
   // Hand-off comercial (spec orcamento-grafico-handoff-comercial): quando true,
   // a liberação do pedido para o PCP exige AprovacaoAmostra APROVADA.
   exigeAmostra          Boolean         @default(false) @map("exige_amostra")
+  // NF-e: grupo vol (volumes) e vencimentos das duplicatas (dias após a emissão, ex.: "28/35/42").
+  volumeQuantidade      Int?            @map("volume_quantidade")
+  volumeEspecie         String?         @map("volume_especie") @db.VarChar(60)
+  pesoLiquido           Decimal?        @map("peso_liquido") @db.Decimal(12, 3)
+  pesoBruto             Decimal?        @map("peso_bruto") @db.Decimal(12, 3)
+  vencimentos           String?         @db.VarChar(120)
 
   itens            ItemPedidoVenda[]
   vendasEfetivadas VendaEfetivada[]
@@ -4624,6 +4630,9 @@ model OrcamentoGrafico {
   dataOrcamento            DateTime? @map("data_orcamento") // Req 1.1 (Data)
   custoProducaoConsolidado Decimal?  @map("custo_producao_consolidado") @db.Decimal(14, 2) // Req 3.2
   valorTotalConsolidado    Decimal?  @map("valor_total_consolidado") @db.Decimal(14, 2) // Req 3.1
+  // Reforma Tributária (IBS/CBS) aplicada por cima dos itens, quando ligada na empresa: totais e por item.
+  // null = desligada (valores dos itens valem como estão).
+  reformaTributaria        Json?     @map("reforma_tributaria")
   // Fechamento editável (B9 Fase 2): override de margem/CEV por orçamento.
   // null = sem override (comportamento atual). Ex.: {margem:{markup,comissao,...}}.
   fechamentoOverride       Json?     @map("fechamento_override")

@@ -5251,6 +5251,14 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "liberacao_ref" VARCHAR(100)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "conta_pagar_id" TEXT`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_apropriacao_idx" ON "credito_ibs_cbs"("empresa_id", "competencia_apropriacao")`)
+  // NF-e: volumes e vencimentos das duplicatas no pedido de venda.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "volume_quantidade" INTEGER`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "volume_especie" VARCHAR(60)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "peso_liquido" DECIMAL(12,3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "peso_bruto" DECIMAL(12,3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "vencimentos" VARCHAR(120)`)
+  // Reforma Tributária no orçamento gráfico (IBS/CBS no custo e no valor).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "reforma_tributaria" JSONB`)
   // Reforma Tributária — débitos/créditos da apuração assistida da CBS (Fase 5.4).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_fisco_cbs" (
     "id" TEXT NOT NULL,

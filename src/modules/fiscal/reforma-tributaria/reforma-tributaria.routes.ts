@@ -18,6 +18,7 @@ import {
 } from './creditos-ibs-cbs.service'
 import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
 import { ConferenciaFiscoError } from './conferencia-fisco'
+import { reaplicarReformaNosOrcamentosAbertos } from '../../orcamento-grafico/reforma-tributaria-orcamento.service'
 import { conferenciaFisco, importarArquivoFisco } from './conferencia-fisco.service'
 import {
   atualizarSolicitacoes,
@@ -51,6 +52,11 @@ const bodySchema = z.object({
   pisCofinsPerc: z.number().min(0).max(100).optional(),
   aliquotas: z.record(z.string().regex(/^20\d{2}$/), aliquotaSchema).nullable().optional(),
   cBenefPorCst: z.record(z.string().regex(/^\d{1,2}$/), z.string().max(10)).nullable().optional(),
+  orcAplicar: z.boolean().optional(),
+  orcAno: z.number().int().min(2026).max(2040).nullable().optional(),
+  orcRemoverPisCofins: z.boolean().optional(),
+  orcCreditoMateriais: z.boolean().optional(),
+  orcIcmsPerc: z.number().min(0).max(100).optional(),
 })
 
 function resposta(cfg: Awaited<ReturnType<typeof carregarConfigReforma>>) {
@@ -323,7 +329,12 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
       return reply.status(400).send({ message: `Dados inválidos — ${msg}` })
     }
     try {
-      return resposta(await salvarConfigReforma(user.empresaId, parsed.data as never))
+      const cfg = await salvarConfigReforma(user.empresaId, parsed.data as never)
+      // Mudou algo que afeta o preço: refaz a reforma dos orçamentos em aberto.
+      const d = parsed.data as Record<string, unknown>
+      const afetaOrcamento = Object.keys(d).some((k) => k.startsWith('orc') || ['aliquotas', 'pisCofinsPerc', 'baseExcluiIcms', 'enquadramento'].includes(k))
+      if (afetaOrcamento) await reaplicarReformaNosOrcamentosAbertos(user.empresaId)
+      return resposta(cfg)
     } catch (err) {
       if (err instanceof ConfigReformaError) return reply.status(err.statusCode).send({ message: err.message })
       throw err

@@ -15,6 +15,7 @@ import { prisma } from '../../../lib/prisma'
 import { resolverProdutoDoItemGrafico } from './sku-sob-demanda.service'
 import { amostraExigida, type ConfigAmostra } from './amostra.puro'
 import { avaliarGateMargem, type RegraGate } from './gate-margem.puro'
+import { valorDoItemParaPedido } from '../reforma-tributaria-orcamento.service'
 
 export class ConversaoError extends Error {
   constructor(public statusCode: number, message: string, public code?: string) {
@@ -75,7 +76,7 @@ export async function converterOrcamentoEmPedido(
     select: {
       id: true, status: true, clienteId: true, vendedorId: true,
       precoVenda: true, precoUnitario: true, quantidade: true,
-      valorTotalConsolidado: true, observacoes: true,
+      valorTotalConsolidado: true, observacoes: true, reformaTributaria: true,
       produtoId: true, papelDescricao: true,
       // override de amostra (coluna nova)
       exigeAmostra: true,
@@ -168,7 +169,8 @@ export async function converterOrcamentoEmPedido(
         produtoId: null, // itens gráficos usam SKU sob demanda
         descricao: it.descricao ?? it.tipoEmbalagem?.descricao ?? null,
         quantidade: Number(it.quantidade) || 0,
-        valorTotal: Number(it.valorTotal) || 0,
+        // Reforma Tributária aplicada: valor sem o IBS/CBS (a NF-e soma o tributo por fora).
+        valorTotal: valorDoItemParaPedido(orcamento.reformaTributaria, it.id, Number(it.valorTotal) || 0),
       })
     }
   } else {

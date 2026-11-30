@@ -59,6 +59,21 @@ Na aba **Apuração** da mesma tela:
 - Para pedir ressarcimento, informe o valor e o enquadramento no momento do fechamento.
 - Para corrigir algo depois, use **Reabrir**. Só dá para reabrir o último mês fechado.
 
+## Passo 6 — Orçamento com IBS/CBS
+
+Menu **Configurador → Empresa → aba Fiscal**, quadro **"Aplicar a Reforma Tributária no orçamento gráfico"**.
+
+1. Ligue a opção e escolha o **ano de referência** (ex.: 2027).
+2. Deixe ligados "Tirar PIS/Cofins do custo de venda" e "Abater o crédito de IBS/CBS dos materiais".
+3. Clique em **Salvar configuração tributária**. Todos os orçamentos em aberto (Rascunho e Enviado) são refeitos na hora.
+
+No orçamento, aba **Fechamento**, aparece o quadro **Reforma Tributária**: valor sem IBS/CBS, CBS, IBS, crédito dos materiais e o **total com IBS/CBS**, por item e por tiragem. Ao aprovar, o pedido recebe o valor sem IBS/CBS e a nota soma o tributo por fora. Em 2026 o quadro é só informativo.
+
+## Passo 7 — Antes de emitir notas
+
+- Menu **Fiscal → Obrigações → Diagnóstico do cadastro**: lista clientes e produtos com o que falta (IBGE, CEP, NCM, IE…). Corrija os vermelhos; os amarelos são avisos.
+- No **pedido de venda**, aba Observações: informe **volumes** (quantidade, espécie, pesos) e **vencimentos** (ex.: 28/35/42). Sem vencimentos, vale o prazo do orçamento ou 30 dias por parcela.
+
 ## Dúvidas comuns
 
 - **"Receita recusou a credencial"**: gere uma credencial nova no Passo 2 e grave de novo.

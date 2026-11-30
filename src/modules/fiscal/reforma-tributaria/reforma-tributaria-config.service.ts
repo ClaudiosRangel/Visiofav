@@ -19,7 +19,15 @@ const CHAVE_ENQ = 'fiscal.enquadramento'
 const CHAVE_CBENEF = 'fiscal.cBenefPorCst'
 const PREFIXO = 'fiscal.rtc.'
 
-const CAMPOS_BOOL = ['simplesRegular', 'informarEm2026', 'baseExcluiIcms', 'baseExcluiPisCofins'] as const
+const CAMPOS_BOOL = [
+  'simplesRegular',
+  'informarEm2026',
+  'baseExcluiIcms',
+  'baseExcluiPisCofins',
+  'orcAplicar',
+  'orcRemoverPisCofins',
+  'orcCreditoMateriais',
+] as const
 const CAMPOS_TEXTO = ['cteCst', 'cteCClassTrib', 'nfeCst', 'nfeCClassTrib'] as const
 
 export class ConfigReformaError extends Error {
@@ -48,6 +56,10 @@ export async function carregarConfigReforma(empresaId: string): Promise<ConfigRe
     const v = mapa.get(PREFIXO + c)
     if (v && v.trim()) cfg[c] = v.trim()
   }
+  const orcAno = Number(mapa.get(PREFIXO + 'orcAno'))
+  if (Number.isInteger(orcAno) && orcAno >= 2026 && orcAno <= 2040) cfg.orcAno = orcAno
+  const orcIcms = Number(mapa.get(PREFIXO + 'orcIcmsPerc'))
+  if (mapa.has(PREFIXO + 'orcIcmsPerc') && Number.isFinite(orcIcms) && orcIcms >= 0 && orcIcms <= 100) cfg.orcIcmsPerc = orcIcms
   const perc = Number(mapa.get(PREFIXO + 'pisCofinsPerc'))
   if (mapa.has(PREFIXO + 'pisCofinsPerc') && Number.isFinite(perc) && perc >= 0) cfg.pisCofinsPerc = perc
   const al = mapa.get(PREFIXO + 'aliquotas')
@@ -110,6 +122,16 @@ export async function salvarConfigReforma(empresaId: string, dados: AtualizacaoC
   if (typeof dados.pisCofinsPerc === 'number') {
     if (!(dados.pisCofinsPerc >= 0 && dados.pisCofinsPerc <= 100)) throw new ConfigReformaError(400, 'PIS/Cofins deve estar entre 0 e 100')
     gravar.push([PREFIXO + 'pisCofinsPerc', String(dados.pisCofinsPerc)])
+  }
+  if (dados.orcAno !== undefined) {
+    if (dados.orcAno !== null && !(Number.isInteger(dados.orcAno) && dados.orcAno >= 2026 && dados.orcAno <= 2040)) {
+      throw new ConfigReformaError(400, 'Ano do orçamento deve estar entre 2026 e 2040')
+    }
+    gravar.push([PREFIXO + 'orcAno', dados.orcAno === null ? '' : String(dados.orcAno)])
+  }
+  if (typeof dados.orcIcmsPerc === 'number') {
+    if (!(dados.orcIcmsPerc >= 0 && dados.orcIcmsPerc <= 100)) throw new ConfigReformaError(400, 'ICMS do orçamento deve estar entre 0 e 100')
+    gravar.push([PREFIXO + 'orcIcmsPerc', String(dados.orcIcmsPerc)])
   }
   if (dados.aliquotas !== undefined) {
     const limpo: Record<string, Partial<AliquotasAno>> = {}

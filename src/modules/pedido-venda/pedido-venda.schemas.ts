@@ -63,6 +63,17 @@ export const createPedidoVendaSchema = z.object({
   acrescimoGeral: acrescimoGeralSchema.optional(),
   enderecoEntrega: enderecoEntregaSchema.optional(),
   orcamentoOrigemId: z.string().uuid().optional(),
+  // Nota fiscal: volumes (grupo vol) e vencimentos das duplicatas (dias após a emissão, ex.: "28/35/42").
+  volumeQuantidade: z.number().int().min(0).max(999999).nullable().optional(),
+  volumeEspecie: z.string().max(60).nullable().optional(),
+  pesoLiquido: z.number().min(0).max(99999999).nullable().optional(),
+  pesoBruto: z.number().min(0).max(99999999).nullable().optional(),
+  vencimentos: z
+    .string()
+    .max(120)
+    .regex(/^\s*((\d{1,3}\s*[/;, ]\s*)*\d{1,3})?\s*$/, 'Vencimentos: dias separados por barra, ex.: 28/35/42')
+    .nullable()
+    .optional(),
 })
 
 // Edit pedido schema (partial, except itens which when provided must be complete)

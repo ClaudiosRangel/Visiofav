@@ -13,6 +13,7 @@ import {
   DadosItemDocumento,
   DadosTransporte,
   DadosPagamento,
+  DadosCobranca,
 } from '../tipos'
 import type { GrupoIbsCbs } from '../../reforma-tributaria/reforma-tributaria'
 import { buildGrupoIBSCBS, buildIBSCBSTot, somarIbsCbs } from '../../reforma-tributaria/ibs-cbs-xml'
@@ -737,6 +738,30 @@ function buildTransp(transp: DadosTransporte | undefined): string {
   return xml
 }
 
+/**
+ * Grupo cobr (fatura + duplicatas), entre transp e pag. Duplicata: nDup de 3 dígitos (001, 002…),
+ * dVenc AAAA-MM-DD, vDup > 0. Igual às NF-e da Wega (311 de 417 com duplicatas).
+ */
+export function buildCobr(cobr: DadosCobranca | undefined): string {
+  if (!cobr || !cobr.duplicatas?.length) return ''
+  const dia = (d: Date) => {
+    const b = new Date(d.getTime() - 3 * 3600_000)
+    return b.toISOString().slice(0, 10)
+  }
+  let xml = '<cobr>\n<fat>\n'
+  xml += `<nFat>${escXml(String(cobr.numeroFatura).slice(0, 60))}</nFat>\n`
+  xml += `<vOrig>${fmtDec(cobr.valorOriginal)}</vOrig>\n`
+  xml += `<vDesc>${fmtDec(cobr.valorDesconto ?? 0)}</vDesc>\n`
+  xml += `<vLiq>${fmtDec(cobr.valorLiquido)}</vLiq>\n`
+  xml += '</fat>\n'
+  for (const d of cobr.duplicatas.slice(0, 120)) {
+    if (!(d.valor > 0)) continue
+    xml += `<dup>\n<nDup>${escXml(String(d.numero).slice(0, 60))}</nDup>\n<dVenc>${dia(d.vencimento)}</dVenc>\n<vDup>${fmtDec(d.valor)}</vDup>\n</dup>\n`
+  }
+  xml += '</cobr>'
+  return xml
+}
+
 function buildPag(pagamentos: DadosPagamento[] | undefined): string {
   let xml = '<pag>\n'
   if (!pagamentos || pagamentos.length === 0) {
@@ -803,6 +828,7 @@ export function buildNFeXml(dadosEntrada: DadosNFe): string {
     buildDet(dados.itens),
     buildTotal(dados),
     buildTransp(dados.transporte),
+    buildCobr(dados.cobranca),
     buildPag(dados.pagamento),
     buildInfAdic(dados.informacoesAdicionais),
     buildInfRespTec(dados.respTec),

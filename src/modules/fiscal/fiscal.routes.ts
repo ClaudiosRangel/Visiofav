@@ -17,6 +17,7 @@ import { gnreRoutes } from './gnre/gnre.routes'
 import { importacaoXmlRoutes } from './importacao/importacao-xml.routes'
 import { distribuicaoDfeRoutes } from './distribuicao-dfe/distribuicao-dfe.routes'
 import { reformaTributariaRoutes } from './reforma-tributaria/reforma-tributaria.routes'
+import { diagnosticoCadastroRoutes } from './diagnostico/diagnostico-cadastro.routes'
 
 export async function fiscalRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
@@ -70,4 +71,5 @@ export async function fiscalRoutes(app: FastifyInstance) {
 
   // Enquadramento tributário da empresa + Reforma Tributária (IBS/CBS)
   app.register(reformaTributariaRoutes, { prefix: '/reforma-tributaria' })
+  app.register(diagnosticoCadastroRoutes, { prefix: '/diagnostico-cadastro' })
 }

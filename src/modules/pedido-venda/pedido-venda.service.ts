@@ -328,6 +328,7 @@ export class PedidoVendaService {
         dataEntrega: input.dataEntrega ? new Date(input.dataEntrega) : undefined,
         observacao: input.observacao,
         observacaoNota: input.observacaoNota,
+        ...camposNotaDoPedido(input),
         transportadoraId: input.transportadoraId,
         modalidadeFrete: input.modalidadeFrete,
         origemPedido,
@@ -696,6 +697,7 @@ export class PedidoVendaService {
     if (input.dataEntrega !== undefined) updateData.dataEntrega = input.dataEntrega ? new Date(input.dataEntrega) : null
     if (input.observacao !== undefined) updateData.observacao = input.observacao
     if (input.observacaoNota !== undefined) updateData.observacaoNota = input.observacaoNota
+    Object.assign(updateData, camposNotaDoPedido(input))
     if (input.transportadoraId !== undefined) updateData.transportadoraId = input.transportadoraId
     if (input.modalidadeFrete !== undefined) updateData.modalidadeFrete = input.modalidadeFrete
     if (input.origemPedido !== undefined) updateData.origemPedido = input.origemPedido
@@ -773,6 +775,7 @@ export class PedidoVendaService {
 
     if (input.observacao !== undefined) updateData.observacao = input.observacao
     if (input.observacaoNota !== undefined) updateData.observacaoNota = input.observacaoNota
+    Object.assign(updateData, camposNotaDoPedido(input))
     if (input.prioridade !== undefined) updateData.prioridade = input.prioridade
     if (input.dataEntrega !== undefined) updateData.dataEntrega = input.dataEntrega ? new Date(input.dataEntrega) : null
     if (input.transportadoraId !== undefined) updateData.transportadoraId = input.transportadoraId
@@ -1021,3 +1024,20 @@ export class PedidoVendaService {
 }
 
 export const pedidoVendaService = new PedidoVendaService()
+
+/** Campos da nota fiscal no pedido (volumes e vencimentos): só os enviados; null limpa. */
+function camposNotaDoPedido(input: {
+  volumeQuantidade?: number | null
+  volumeEspecie?: string | null
+  pesoLiquido?: number | null
+  pesoBruto?: number | null
+  vencimentos?: string | null
+}) {
+  const d: Record<string, unknown> = {}
+  if (input.volumeQuantidade !== undefined) d.volumeQuantidade = input.volumeQuantidade
+  if (input.volumeEspecie !== undefined) d.volumeEspecie = input.volumeEspecie?.trim() || null
+  if (input.pesoLiquido !== undefined) d.pesoLiquido = input.pesoLiquido
+  if (input.pesoBruto !== undefined) d.pesoBruto = input.pesoBruto
+  if (input.vencimentos !== undefined) d.vencimentos = input.vencimentos?.trim() || null
+  return d
+}

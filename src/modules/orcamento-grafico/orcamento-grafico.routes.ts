@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { guardaSetorOrcamento } from './fluxo-operacao/fluxo-guard'
+import { atualizarReformaDoOrcamento } from './reforma-tributaria-orcamento.service'
 import { exigirEtapasConcluidasParaLiberarPedidoVenda } from './fluxo-operacao/fluxo-pedido.service'
 import { FluxoOperacaoError } from './fluxo-operacao/fluxo-operacao.motor'
 import {
@@ -981,6 +982,8 @@ async function reconsolidarOrcamento(
   })
   // Troca de prazo com o orçamento calculado: a marca cai quando todos os itens forem regravados.
   await reavaliarPrecisaRecalcular(empresaId, orcamentoId, db as never)
+  // Reforma Tributária (IBS/CBS) por cima dos itens, conforme a configuração da empresa.
+  await atualizarReformaDoOrcamento(orcamentoId, empresaId, db)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3081,6 +3084,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // Prazo de pagamento do orçamento (entra nos juros) e marca de recálculo pendente.
     prazoPagamentoId: true,
     prazoPagamento: true,
+    // Reforma Tributária aplicada (IBS/CBS no custo e no valor), quando ligada na empresa.
+    reformaTributaria: true,
     precisaRecalcular: true,
     criadoPorId: true,
     criadoEm: true,
@@ -4487,12 +4492,16 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // Valor total do pedido: single-item usa precoVenda; multi-item usa o
     // valorTotalConsolidado (soma dos itens). Reforço: não aprovar sem preço
     // (evita PedidoVenda com valor 0).
+    // Reforma Tributária aplicada: o pedido recebe o valor SEM o IBS/CBS (a NF-e soma o tributo por fora).
+    const reformaAprov = await atualizarReformaDoOrcamento(id, user.empresaId)
     const valorTotalPedido =
-      orcamento.precoVenda != null
-        ? Number(orcamento.precoVenda)
-        : orcamento.valorTotalConsolidado != null
-          ? Number(orcamento.valorTotalConsolidado)
-          : 0
+      reformaAprov && reformaAprov.totais.valorTotal > 0 && reformaAprov.itens.some((i) => i.aplicado)
+        ? reformaAprov.itens.reduce((s, i) => s + (i.aplicado ? i.valorSemTributo : i.valorAnterior), 0)
+        : orcamento.precoVenda != null
+          ? Number(orcamento.precoVenda)
+          : orcamento.valorTotalConsolidado != null
+            ? Number(orcamento.valorTotalConsolidado)
+            : 0
     const temItens = (orcamento._count?.itens ?? 0) > 0
     if (valorTotalPedido <= 0 && !temItens) {
       return reply.status(400).send({

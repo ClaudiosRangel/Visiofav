@@ -128,6 +128,16 @@ export interface ConfigReforma {
    * Ex. (RJ, notas da Wega): { "00": "RJ822377", "51": "RJ818377" }. CST sem código não leva cBenef.
    */
   cBenefPorCst: Record<string, string>
+  /** Orçamento gráfico: aplicar a Reforma Tributária no custo e no preço (desligado = como hoje). */
+  orcAplicar: boolean
+  /** Ano de referência do orçamento (null = ano corrente). */
+  orcAno: number | null
+  /** De 2027 em diante tira o PIS/Cofins do CEV (os tributos deixam de existir). */
+  orcRemoverPisCofins: boolean
+  /** Abate do custo o crédito de IBS/CBS embutido no material direto comprado. */
+  orcCreditoMateriais: boolean
+  /** ICMS (%) excluído da base do IBS/CBS no orçamento (transição até 2032). */
+  orcIcmsPerc: number
 }
 
 /** cBenef do item conforme o CST de ICMS (null quando não configurado). Formato: 2 letras da UF + 6 dígitos ou letras. */
@@ -152,6 +162,11 @@ export function configPadrao(enquadramento: Enquadramento): ConfigReforma {
     pisCofinsPerc: pisCofinsPadrao(enquadramento),
     aliquotas: {},
     cBenefPorCst: {},
+    orcAplicar: false,
+    orcAno: null,
+    orcRemoverPisCofins: true,
+    orcCreditoMateriais: true,
+    orcIcmsPerc: 0,
   }
 }
 

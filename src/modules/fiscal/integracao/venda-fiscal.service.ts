@@ -9,6 +9,7 @@ import { prisma } from '../../../lib/prisma'
 import { nfeEmissaoService, type EmissaoNFeResult } from '../emissor-dfe/nfe/nfe-emissao.service'
 import { UF_CODES, type DadosNFe, type DadosItemNFe, type DadosEmitenteNFe, type DadosDestinatarioNFe } from '../emissor-dfe/nfe/nfe-xml-builder'
 import type { DadosTransporte } from '../emissor-dfe/tipos'
+import { diasDosVencimentos, diasPadrao, montarCobranca, montarVolumes } from './nfe-cobranca'
 import { buscarMunicipiosIBGE } from '../emissor-dfe/cte/cte-municipios.routes'
 
 /**
@@ -443,9 +444,18 @@ export async function emitirParaVenda(params: {
       }
 
   // Resolver forma/parcelas de pagamento a partir da condição do pedido
-  const pedidoBanco = await prisma.pedidoVenda.findUnique({
-    where: { id: pedidoVenda.id },
-    select: { condicaoPagId: true, tabelaPreco: { select: { condicoes: true } } },
+  const pedidoBanco = await prisma.pedidoVenda.findFirst({
+    where: { id: pedidoVenda.id, empresaId },
+    select: {
+      condicaoPagId: true,
+      tabelaPreco: { select: { condicoes: true } },
+      volumeQuantidade: true,
+      volumeEspecie: true,
+      pesoLiquido: true,
+      pesoBruto: true,
+      vencimentos: true,
+      orcamentoOrigemId: true,
+    },
   })
   const condicao = pedidoBanco?.condicaoPagId
     ? pedidoBanco.tabelaPreco?.condicoes.find((c) => c.id === pedidoBanco.condicaoPagId)
@@ -465,6 +475,33 @@ export async function emitirParaVenda(params: {
     select: { numero: true },
   })
   dadosNFe.nNF = (ultimoDoc?.numero || 0) + 1
+
+  // Volumes (grupo vol) informados no pedido.
+  const volumes = pedidoBanco ? montarVolumes(pedidoBanco) : undefined
+  if (volumes) dadosNFe.transporte = { ...(dadosNFe.transporte ?? { modalidadeFrete: 9 }), volumes }
+
+  // Fatura e duplicatas: dias do pedido → prazo do orçamento de origem → 30 dias por parcela da condição.
+  let dias = diasDosVencimentos(pedidoBanco?.vencimentos)
+  if (dias.length === 0 && pedidoBanco?.orcamentoOrigemId) {
+    try {
+      const orc = await prisma.orcamentoGrafico.findFirst({
+        where: { id: pedidoBanco.orcamentoOrigemId, empresaId },
+        select: { prazoPagamento: true },
+      })
+      dias = diasDosVencimentos(orc?.prazoPagamento)
+    } catch {
+      dias = []
+    }
+  }
+  const tPagAtual = dadosNFe.pagamento?.[0]?.formaPagamento ?? '99'
+  const aPrazo = (condicao?.parcelas ?? 1) > 1 || ['15', '05', '99'].includes(tPagAtual)
+  if (dias.length === 0 && aPrazo && tPagAtual !== '01' && tPagAtual !== '17') dias = diasPadrao(condicao?.parcelas ?? 1)
+  const cobranca = montarCobranca(toNumber(pedidoVenda.valorTotal), dias, String(dadosNFe.nNF), dadosNFe.dataEmissao)
+  if (cobranca) {
+    dadosNFe.cobranca = cobranca
+    // Venda a prazo com duplicata: um detPag com o total (boleto quando a forma não foi informada).
+    dadosNFe.pagamento = [{ formaPagamento: tPagAtual === '99' ? '15' : tPagAtual, valor: cobranca.valorOriginal }]
+  }
 
   // Emitir via nfeEmissaoService
   const resultado = await nfeEmissaoService.emitir({

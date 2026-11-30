@@ -48,7 +48,18 @@ export interface DadosDocumentoFiscal {
   itens: DadosItemDocumento[]
   transporte?: DadosTransporte
   pagamento?: DadosPagamento[]
+  /** Fatura e duplicatas (grupo cobr) — venda a prazo. */
+  cobranca?: DadosCobranca
   informacoesAdicionais?: string
+}
+
+export interface DadosCobranca {
+  /** Número da fatura (nFat). */
+  numeroFatura: string
+  valorOriginal: number
+  valorDesconto?: number
+  valorLiquido: number
+  duplicatas: Array<{ numero: string; vencimento: Date; valor: number }>
 }
 
 export interface DadosEmitente {
