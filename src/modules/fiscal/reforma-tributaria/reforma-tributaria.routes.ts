@@ -7,7 +7,16 @@ import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { ALIQUOTAS_PADRAO, crtDoEnquadramento, ENQUADRAMENTOS, ROTULO_ENQUADRAMENTO } from './reforma-tributaria'
 import { carregarConfigReforma, ConfigReformaError, salvarConfigReforma } from './reforma-tributaria-config.service'
-import { CreditoIbsCbsError, listarCreditos, marcarSemDireito, sincronizarCreditos } from './creditos-ibs-cbs.service'
+import {
+  CreditoIbsCbsError,
+  liberarCreditosDaNota,
+  listarCreditos,
+  listarPendentesDeLiberacao,
+  marcarSemDireito,
+  reverterLiberacao,
+  sincronizarCreditos,
+} from './creditos-ibs-cbs.service'
+import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
 import { ApuracaoError } from './apuracao-ibs-cbs'
 import { fecharApuracao, listarApuracoes, obterApuracao, reabrirApuracao } from './apuracao-ibs-cbs.service'
 
@@ -72,6 +81,48 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })
     try {
       return await marcarSemDireito(user.empresaId, id, b.data.semDireito, b.data.motivo)
+    } catch (err) {
+      if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  // ── Liberação do crédito pela extinção do débito do fornecedor (Fase 5.3) ──
+  app.get('/creditos/pendentes-liberacao', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    return listarPendentesDeLiberacao(user.empresaId)
+  })
+
+  app.post('/creditos/nota/:chave/liberar', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { chave } = z.object({ chave: z.string().regex(/^\d{44}$/) }).parse(request.params)
+    const b = z
+      .object({
+        modo: z.enum(MODOS_LIBERACAO),
+        dataExtincao: z.string().regex(/^\d{4}-\d{2}-\d{2}/, 'Data no formato AAAA-MM-DD'),
+        referencia: z.string().max(100).nullable().optional(),
+        contaPagarId: z.string().uuid().nullable().optional(),
+      })
+      .safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: b.error.issues.map((i) => i.message).join('; ') })
+    try {
+      // Data sem hora = meio-dia de Brasília, para não cair na competência anterior.
+      const data = /T/.test(b.data.dataExtincao) ? new Date(b.data.dataExtincao) : new Date(`${b.data.dataExtincao}T12:00:00-03:00`)
+      return await liberarCreditosDaNota(user.empresaId, chave, { ...b.data, dataExtincao: data })
+    } catch (err) {
+      if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  app.post('/creditos/nota/:chave/reverter', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { chave } = z.object({ chave: z.string().regex(/^\d{44}$/) }).parse(request.params)
+    try {
+      return await reverterLiberacao(user.empresaId, chave)
     } catch (err) {
       if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
       throw err

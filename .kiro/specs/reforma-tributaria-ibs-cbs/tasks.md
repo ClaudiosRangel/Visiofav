@@ -35,7 +35,7 @@
       o crédito por item (CBS, IBS UF, IBS município), respeitando uso/consumo pessoal (sem crédito).
 - [x] 5.2 Apuração mensal: débitos (saídas) − créditos (entradas) = a pagar ou saldo a recuperar (LC 214, art. 45);
       saldo transportado; pedido de ressarcimento (art. 39: 30/60/180 dias).
-- [ ] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
+- [x] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
       split payment, recolhimento do fornecedor ou recolhimento pelo adquirente.
 - [ ] 5.4 Conferência com a apuração assistida do Fisco (divergências entre notas emitidas/recebidas e a pré-apuração).
 - [ ] 5.5 Financeiro: split payment (recebimento líquido do imposto) e conciliação; obrigatório a partir de 2028.

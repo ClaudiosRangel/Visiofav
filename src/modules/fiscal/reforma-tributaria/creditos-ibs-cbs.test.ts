@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { competenciaDe, extrairCreditosDoXml, resumirCreditos, statusInicial } from './creditos-ibs-cbs'
+import { competenciaApropriacao, competenciaDe, extrairCreditosDoXml, numeroDaChave, resumirCreditos, statusInicial, tituloCorrespondeNota } from './creditos-ibs-cbs'
 
 const chave = '33261112345678000190550010000001231000000010'
 function xml(dhEmi: string, comGrupo = true) {
@@ -53,5 +53,22 @@ describe('créditos de IBS/CBS das compras', () => {
     expect(r.valorCbs).toBe(179.2)
     expect(r.porStatus.A_CONFIRMAR).toEqual({ itens: 2, valorIbs: 1.5, valorCbs: 168 })
     expect(r.porStatus.SEM_DIREITO.itens).toBe(1)
+  })
+})
+
+describe('liberação do crédito (Fase 5.3)', () => {
+  it('apropria na competência da extinção, nunca antes da nota', () => {
+    expect(competenciaApropriacao('2027-03', new Date('2027-05-10T12:00:00-03:00'))).toBe('2027-05')
+    expect(competenciaApropriacao('2027-03', new Date('2027-02-10T12:00:00-03:00'))).toBe('2027-03')
+  })
+  it('extrai o nNF da chave', () => {
+    expect(numeroDaChave('33261112345678000190550010000001231000000010')).toBe(123)
+  })
+  it('casa o número do título com a nota', () => {
+    expect(tituloCorrespondeNota('000123', 123)).toBe(true)
+    expect(tituloCorrespondeNota('NF 123/2', 123)).toBe(true)
+    expect(tituloCorrespondeNota('123-1', 123)).toBe(true)
+    expect(tituloCorrespondeNota('1234', 123)).toBe(false)
+    expect(tituloCorrespondeNota(null, 123)).toBe(false)
   })
 })

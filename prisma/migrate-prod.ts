@@ -5244,6 +5244,13 @@ async function seedMateriaisFromOPs() {
   )`)
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_chave_acesso_n_item_key" ON "credito_ibs_cbs"("empresa_id", "chave_acesso", "n_item")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_idx" ON "credito_ibs_cbs"("empresa_id", "competencia")`)
+  // Reforma Tributária — liberação do crédito pela extinção do débito do fornecedor (Fase 5.3).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "liberacao_modo" VARCHAR(30)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "liberado_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "competencia_apropriacao" VARCHAR(7)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "liberacao_ref" VARCHAR(100)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "conta_pagar_id" TEXT`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_apropriacao_idx" ON "credito_ibs_cbs"("empresa_id", "competencia_apropriacao")`)
   // Reforma Tributária — apuração mensal de IBS/CBS fechada (Fase 5.2).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_ibs_cbs" (
     "id" TEXT NOT NULL,

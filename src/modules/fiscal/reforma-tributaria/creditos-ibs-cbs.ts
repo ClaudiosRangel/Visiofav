@@ -103,6 +103,33 @@ export function extrairCreditosDoXml(xml: string): NotaCredito | null {
   }
 }
 
+/**
+ * Modalidades de extinção do débito do fornecedor que liberam o crédito (LC 214, arts. 27 e 47):
+ * pagamento pelo fornecedor, recolhimento na liquidação financeira (split payment), recolhimento pelo
+ * adquirente, compensação com créditos do fornecedor e pagamento por responsável.
+ */
+export const MODOS_LIBERACAO = ['PAGAMENTO_FORNECEDOR', 'SPLIT_PAYMENT', 'RECOLHIMENTO_ADQUIRENTE', 'COMPENSACAO', 'RESPONSAVEL'] as const
+export type ModoLiberacao = (typeof MODOS_LIBERACAO)[number]
+
+/** O crédito é apropriado na competência da extinção do débito, nunca antes da emissão da nota. */
+export function competenciaApropriacao(competenciaNota: string, dataExtincao: Date): string {
+  const c = competenciaDe(dataExtincao)
+  return c < competenciaNota ? competenciaNota : c
+}
+
+/** Número da NF-e (nNF) a partir da chave de acesso. */
+export function numeroDaChave(chave: string): number {
+  return Number(chave.slice(25, 34)) || 0
+}
+
+/** O número do título (ex.: "000123", "123/1", "NF 123-2") corresponde ao nNF da nota? */
+export function tituloCorrespondeNota(numeroDocumento: string | null | undefined, nNF: number): boolean {
+  if (!numeroDocumento || !nNF) return false
+  const principal = numeroDocumento.split(/[/-]/)[0]
+  const digitos = principal.replace(/\D/g, '')
+  return digitos.length > 0 && Number(digitos) === nNF
+}
+
 export interface ResumoCreditos {
   itens: number
   valorBase: number

@@ -7155,10 +7155,17 @@ model CreditoIbsCbs {
   valorCbs       Decimal  @default(0) @map("valor_cbs") @db.Decimal(15, 2)
   status         String   @db.VarChar(20)
   motivo         String?  @db.VarChar(200)
+  /// Fase 5.3 — extinção do débito do fornecedor (LC 214, arts. 27 e 47).
+  liberacaoModo          String?   @map("liberacao_modo") @db.VarChar(30)
+  liberadoEm             DateTime? @map("liberado_em")
+  competenciaApropriacao String?   @map("competencia_apropriacao") @db.VarChar(7)
+  liberacaoRef           String?   @map("liberacao_ref") @db.VarChar(100)
+  contaPagarId           String?   @map("conta_pagar_id")
   criadoEm       DateTime @default(now()) @map("criado_em")
   atualizadoEm   DateTime @updatedAt @map("atualizado_em")
 
   @@unique([empresaId, chaveAcesso, nItem])
+  @@index([empresaId, competenciaApropriacao])
   @@index([empresaId, competencia])
   @@map("credito_ibs_cbs")
 }

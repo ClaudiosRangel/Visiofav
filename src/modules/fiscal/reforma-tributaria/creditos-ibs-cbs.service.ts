@@ -3,7 +3,15 @@
  * distribuição DF-e) e grava o crédito de cada item em credito_ibs_cbs. Idempotente; empresaId explícito.
  */
 import { prisma } from '../../../lib/prisma'
-import { extrairCreditosDoXml, resumirCreditos, type StatusCredito } from './creditos-ibs-cbs'
+import {
+  competenciaApropriacao,
+  extrairCreditosDoXml,
+  numeroDaChave,
+  resumirCreditos,
+  tituloCorrespondeNota,
+  type ModoLiberacao,
+  type StatusCredito,
+} from './creditos-ibs-cbs'
 
 export class CreditoIbsCbsError extends Error {
   constructor(public statusCode: number, message: string) {
@@ -120,5 +128,109 @@ export async function marcarSemDireito(empresaId: string, id: string, semDireito
   return prisma.creditoIbsCbs.update({
     where: { id },
     data: { status, motivo: semDireito ? motivo!.trim().slice(0, 200) : null },
+  })
+}
+
+// ── Fase 5.3 — liberação do crédito pela extinção do débito do fornecedor (LC 214, arts. 27 e 47) ──
+
+async function exigirCompetenciaAberta(empresaId: string, competencia: string) {
+  const fechada = await prisma.apuracaoIbsCbs.findUnique({ where: { empresaId_competencia: { empresaId, competencia } }, select: { id: true } })
+  if (fechada) throw new CreditoIbsCbsError(409, `A apuração de ${competencia} está fechada. Reabra-a ou informe uma data posterior.`)
+}
+
+export interface PedidoLiberacao {
+  modo: ModoLiberacao
+  /** Data da extinção do débito (pagamento, liquidação financeira, recolhimento ou compensação). */
+  dataExtincao: Date
+  referencia?: string | null
+  contaPagarId?: string | null
+}
+
+/** Libera os créditos da nota que aguardam a extinção do débito do fornecedor. */
+export async function liberarCreditosDaNota(empresaId: string, chaveAcesso: string, p: PedidoLiberacao) {
+  if (Number.isNaN(p.dataExtincao.getTime())) throw new CreditoIbsCbsError(400, 'Data da extinção inválida')
+  if (p.dataExtincao.getTime() > Date.now() + 24 * 60 * 60 * 1000) throw new CreditoIbsCbsError(400, 'A data da extinção não pode ser futura')
+  const itens = await prisma.creditoIbsCbs.findMany({ where: { empresaId, chaveAcesso, status: 'A_CONFIRMAR' }, select: { id: true, competencia: true } })
+  if (itens.length === 0) throw new CreditoIbsCbsError(404, 'Nenhum crédito aguardando pagamento nesta nota')
+  if (p.contaPagarId) {
+    const titulo = await prisma.contaPagar.findFirst({ where: { id: p.contaPagarId, empresaId }, select: { id: true } })
+    if (!titulo) throw new CreditoIbsCbsError(404, 'Título a pagar não encontrado')
+  }
+  const comp = competenciaApropriacao(itens[0].competencia, p.dataExtincao)
+  await exigirCompetenciaAberta(empresaId, comp)
+  const r = await prisma.creditoIbsCbs.updateMany({
+    where: { empresaId, chaveAcesso, status: 'A_CONFIRMAR' },
+    data: {
+      status: 'LIBERADO',
+      liberacaoModo: p.modo,
+      liberadoEm: p.dataExtincao,
+      competenciaApropriacao: comp,
+      liberacaoRef: p.referencia?.trim().slice(0, 100) || null,
+      contaPagarId: p.contaPagarId ?? null,
+    },
+  })
+  return { chaveAcesso, itens: r.count, competenciaApropriacao: comp }
+}
+
+/** Desfaz a liberação (volta a aguardar pagamento), se a competência de apropriação estiver aberta. */
+export async function reverterLiberacao(empresaId: string, chaveAcesso: string) {
+  const item = await prisma.creditoIbsCbs.findFirst({
+    where: { empresaId, chaveAcesso, status: 'LIBERADO' },
+    select: { competenciaApropriacao: true, competencia: true },
+  })
+  if (!item) throw new CreditoIbsCbsError(404, 'Nenhum crédito liberado nesta nota')
+  await exigirCompetenciaAberta(empresaId, item.competenciaApropriacao ?? item.competencia)
+  const r = await prisma.creditoIbsCbs.updateMany({
+    where: { empresaId, chaveAcesso, status: 'LIBERADO' },
+    data: { status: 'A_CONFIRMAR', liberacaoModo: null, liberadoEm: null, competenciaApropriacao: null, liberacaoRef: null, contaPagarId: null },
+  })
+  return { chaveAcesso, itens: r.count }
+}
+
+/**
+ * Notas com crédito aguardando pagamento, com os títulos a pagar já quitados do mesmo fornecedor e número.
+ * O título pago é só uma pista: sem split payment, o crédito depende do recolhimento do fornecedor.
+ */
+export async function listarPendentesDeLiberacao(empresaId: string) {
+  const grupos = await prisma.creditoIbsCbs.groupBy({
+    by: ['chaveAcesso', 'emitenteCnpj', 'emitenteRazao', 'dataEmissao', 'competencia'],
+    where: { empresaId, status: 'A_CONFIRMAR' },
+    _sum: { valorIbsUf: true, valorIbsMun: true, valorCbs: true },
+    _count: { _all: true },
+    orderBy: { dataEmissao: 'asc' },
+  })
+  const cnpjs = new Set(grupos.map((g) => g.emitenteCnpj))
+  const fornecedores = cnpjs.size ? await prisma.fornecedor.findMany({ where: { empresaId }, select: { id: true, cnpj: true } }) : []
+  const porCnpj = new Map<string, string[]>()
+  for (const f of fornecedores) {
+    const c = String(f.cnpj ?? '').replace(/\D/g, '')
+    if (cnpjs.has(c)) porCnpj.set(c, [...(porCnpj.get(c) ?? []), f.id])
+  }
+  const ids = [...porCnpj.values()].flat()
+  const titulos = ids.length
+    ? await prisma.contaPagar.findMany({
+        where: { empresaId, fornecedorId: { in: ids }, status: 'PAGA' },
+        select: { id: true, fornecedorId: true, numeroDocumento: true, dataPagamento: true, valorPago: true, valor: true, formaPagamento: true },
+      })
+    : []
+  const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
+  return grupos.map((g) => {
+    const nNF = numeroDaChave(g.chaveAcesso)
+    const doFornecedor = new Set(porCnpj.get(g.emitenteCnpj) ?? [])
+    const pagos = titulos
+      .filter((t) => t.fornecedorId && doFornecedor.has(t.fornecedorId) && tituloCorrespondeNota(t.numeroDocumento, nNF))
+      .map((t) => ({ id: t.id, numeroDocumento: t.numeroDocumento, dataPagamento: t.dataPagamento, valor: Number(t.valorPago ?? t.valor), formaPagamento: t.formaPagamento }))
+    return {
+      chaveAcesso: g.chaveAcesso,
+      numero: nNF,
+      emitenteCnpj: g.emitenteCnpj,
+      emitenteRazao: g.emitenteRazao,
+      dataEmissao: g.dataEmissao,
+      competencia: g.competencia,
+      itens: g._count._all,
+      valorIbs: r2(Number(g._sum.valorIbsUf ?? 0) + Number(g._sum.valorIbsMun ?? 0)),
+      valorCbs: r2(Number(g._sum.valorCbs ?? 0)),
+      titulosPagos: pagos,
+    }
   })
 }

@@ -141,6 +141,22 @@ async function creditosDaCompetencia(empresaId: string, competencia: string) {
       cbs: r2(Number(g._sum.valorCbs ?? 0)),
     }
   }
+  // Crédito liberado entra na competência da extinção do débito do fornecedor (Fase 5.3), que pode ser
+  // posterior à emissão da nota.
+  const lib = await prisma.creditoIbsCbs.aggregate({
+    where: {
+      empresaId,
+      status: 'LIBERADO',
+      OR: [{ competenciaApropriacao: competencia }, { competenciaApropriacao: null, competencia }],
+    },
+    _sum: { valorIbsUf: true, valorIbsMun: true, valorCbs: true },
+    _count: { _all: true },
+  })
+  porStatus.LIBERADO = {
+    itens: lib._count._all,
+    ibs: r2(Number(lib._sum.valorIbsUf ?? 0) + Number(lib._sum.valorIbsMun ?? 0)),
+    cbs: r2(Number(lib._sum.valorCbs ?? 0)),
+  }
   const de = (s: string) => porStatus[s] ?? { itens: 0, ibs: 0, cbs: 0 }
   const ano = Number(competencia.slice(0, 4))
   // Em 2026 os créditos são informativos e entram na simulação; a partir de 2027 só os liberados.
