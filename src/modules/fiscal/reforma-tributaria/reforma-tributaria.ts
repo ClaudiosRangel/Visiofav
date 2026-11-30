@@ -182,6 +182,8 @@ export interface EntradaCalculo {
   valor: number
   /** ICMS destacado no documento. */
   valorIcms?: number
+  /** PIS + Cofins do documento, quando já calculados (NF-e). Sem ele, usa o percentual do regime. */
+  valorPisCofins?: number
   ano: number
   cst: string
   cClassTrib: string
@@ -199,11 +201,16 @@ export function calcularIbsCbs(entrada: EntradaCalculo, cfg: ConfigReforma): Gru
   if (!CST_COM_VALORES.has(cst)) {
     return { cst, cClassTrib, vBC: 0, pIBSUF: 0, vIBSUF: 0, pIBSMun: 0, vIBSMun: 0, vIBS: 0, pCBS: 0, vCBS: 0 }
   }
-  let base = Math.max(0, entrada.valor || 0)
-  if (cfg.baseExcluiIcms) base -= Math.max(0, entrada.valorIcms ?? 0)
-  // PIS/Cofins só existem até 2026.
+  const valor = Math.max(0, entrada.valor || 0)
+  const icms = Math.max(0, entrada.valorIcms ?? 0)
+  let base = valor
+  if (cfg.baseExcluiIcms) base -= icms
+  // PIS/Cofins só existem até 2026. Como no faturamento da Wega (e pela exclusão do ICMS da base do
+  // PIS/Cofins), o PIS/Cofins é calculado sobre o valor sem o ICMS: 22.236 − 2.668,32 ICMS → PIS/Cofins
+  // 1.810,01 → base IBS/CBS 17.757,67 (nota real de 6.101 de 2026).
   if (entrada.ano <= 2026 && cfg.baseExcluiPisCofins && cfg.pisCofinsPerc > 0) {
-    base -= (entrada.valor || 0) * (cfg.pisCofinsPerc / 100)
+    const pisCofins = entrada.valorPisCofins ?? r2(Math.max(0, valor - icms) * (cfg.pisCofinsPerc / 100))
+    base -= Math.max(0, pisCofins)
   }
   const vBC = r2(Math.max(0, base))
   const vIBSUF = r2(vBC * (al.ibsUf / 100))

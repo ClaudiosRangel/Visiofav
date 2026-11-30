@@ -60,13 +60,23 @@ describe('alíquotas e cálculo', () => {
 
   it('frete de R$ 1.000 em 2026, Lucro Real, ICMS de R$ 120', () => {
     const g = calcularIbsCbs({ valor: 1000, valorIcms: 120, ano: 2026, cst: '000', cClassTrib: '000001' }, configPadrao('REAL'))!
-    // base = 1000 − 120 − 92,50 (PIS/Cofins 9,25%) = 787,50
-    expect(g.vBC).toBe(787.5)
-    expect(g.vCBS).toBe(7.09)
-    expect(g.vIBSUF).toBe(0.79)
+    // PIS/Cofins sobre (1000 − 120) × 9,25% = 81,40 → base = 1000 − 120 − 81,40 = 798,60
+    expect(g.vBC).toBe(798.6)
+    expect(g.vCBS).toBe(7.19)
+    expect(g.vIBSUF).toBe(0.8)
     expect(g.vIBSMun).toBe(0)
-    expect(g.vIBS).toBe(0.79)
+    expect(g.vIBS).toBe(0.8)
     expect(valorTotalDocumento(1000, g, 2026)).toBe(1000)
+  })
+
+  it('nota real de 2026 da Wega (6.101): mesma base e mesmos valores do Calcgraf', () => {
+    const cfg = configPadrao('REAL')
+    const g = calcularIbsCbs({ valor: 22236, valorIcms: 2668.32, valorPisCofins: 322.87 + 1487.14, ano: 2026, cst: '000', cClassTrib: '000001' }, cfg)!
+    expect(g.vBC).toBe(17757.67)
+    expect(g.vCBS).toBe(159.82)
+    expect(g.vIBSUF).toBe(17.76)
+    // Sem informar o PIS/Cofins, o percentual do regime chega ao mesmo valor.
+    expect(calcularIbsCbs({ valor: 22236, valorIcms: 2668.32, ano: 2026, cst: '000', cClassTrib: '000001' }, cfg)!.vBC).toBe(17757.67)
   })
 
   it('2027: sem PIS/Cofins na base e tributos somados por fora', () => {
@@ -116,10 +126,10 @@ describe('XML do grupo IBSCBS do CT-e', () => {
     const g = calcularIbsCbs({ valor: 1000, valorIcms: 120, ano: 2026, cst: '000', cClassTrib: '000001' }, configPadrao('REAL'))!
     const xml = buildIBSCBSCTe(g).replace(/\n/g, '')
     expect(xml).toBe(
-      '<IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vBC>787.50</vBC>' +
-        '<gIBSUF><pIBSUF>0.1000</pIBSUF><vIBSUF>0.79</vIBSUF></gIBSUF>' +
+      '<IBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib><gIBSCBS><vBC>798.60</vBC>' +
+        '<gIBSUF><pIBSUF>0.1000</pIBSUF><vIBSUF>0.80</vIBSUF></gIBSUF>' +
         '<gIBSMun><pIBSMun>0.0000</pIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun>' +
-        '<vIBS>0.79</vIBS><gCBS><pCBS>0.9000</pCBS><vCBS>7.09</vCBS></gCBS></gIBSCBS></IBSCBS>',
+        '<vIBS>0.80</vIBS><gCBS><pCBS>0.9000</pCBS><vCBS>7.19</vCBS></gCBS></gIBSCBS></IBSCBS>',
     )
   })
   it('CST sem valores não leva gIBSCBS', () => {
