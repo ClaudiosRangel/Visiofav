@@ -42,7 +42,7 @@ export interface OpcoesApuracao {
   incluirHomologacao?: boolean
 }
 
-async function documentosDaCompetencia(empresaId: string, competencia: string, opcoes: OpcoesApuracao) {
+export async function documentosDaCompetencia(empresaId: string, competencia: string, opcoes: OpcoesApuracao) {
   const { inicio, fim } = intervaloCompetencia(competencia)
   const empresa = await prisma.empresa.findUnique({ where: { id: empresaId }, select: { cnpj: true } })
   if (!empresa) throw new ApuracaoError(404, 'Empresa não encontrada')

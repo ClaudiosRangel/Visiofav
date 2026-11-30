@@ -5251,6 +5251,29 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "liberacao_ref" VARCHAR(100)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "credito_ibs_cbs" ADD COLUMN IF NOT EXISTS "conta_pagar_id" TEXT`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_apropriacao_idx" ON "credito_ibs_cbs"("empresa_id", "competencia_apropriacao")`)
+  // Reforma Tributária — débitos/créditos da apuração assistida da CBS (Fase 5.4).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_fisco_cbs" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "tipo" VARCHAR(10) NOT NULL,
+    "competencia" VARCHAR(7) NOT NULL,
+    "chave" VARCHAR(100) NOT NULL,
+    "origem" INTEGER NOT NULL DEFAULT 0,
+    "documento" INTEGER NOT NULL DEFAULT 0,
+    "emissao" TIMESTAMP(3),
+    "atualizacao" TIMESTAMP(3),
+    "apurado" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "saldo" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "realizado" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "a_apropriar" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "suspenso" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "perdido" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "excedente" DECIMAL(18,2) NOT NULL DEFAULT 0,
+    "importado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "apuracao_fisco_cbs_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "apuracao_fisco_cbs_empresa_id_tipo_chave_origem_competencia_key" ON "apuracao_fisco_cbs"("empresa_id", "tipo", "chave", "origem", "competencia")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "apuracao_fisco_cbs_empresa_id_tipo_competencia_idx" ON "apuracao_fisco_cbs"("empresa_id", "tipo", "competencia")`)
   // Reforma Tributária — apuração mensal de IBS/CBS fechada (Fase 5.2).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_ibs_cbs" (
     "id" TEXT NOT NULL,

@@ -37,7 +37,7 @@
       saldo transportado; pedido de ressarcimento (art. 39: 30/60/180 dias).
 - [x] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
       split payment, recolhimento do fornecedor ou recolhimento pelo adquirente.
-- [ ] 5.4 Conferência com a apuração assistida do Fisco (divergências entre notas emitidas/recebidas e a pré-apuração).
+- [x] 5.4 Conferência com a apuração assistida do Fisco (divergências entre notas emitidas/recebidas e a pré-apuração).
 - [ ] 5.5 Financeiro: split payment (recebimento líquido do imposto) e conciliação; obrigatório a partir de 2028.
 - [ ] 5.6 Saldo de PIS/Cofins até 2026 transportado para compensar a CBS (art. 378).
 - [ ] 5.7 Notas de débito e de crédito de IBS/CBS (NT 2025.002).

@@ -17,6 +17,8 @@ import {
   sincronizarCreditos,
 } from './creditos-ibs-cbs.service'
 import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
+import { ConferenciaFiscoError } from './conferencia-fisco'
+import { conferenciaFisco, importarArquivoFisco } from './conferencia-fisco.service'
 import { ApuracaoError } from './apuracao-ibs-cbs'
 import { fecharApuracao, listarApuracoes, obterApuracao, reabrirApuracao } from './apuracao-ibs-cbs.service'
 
@@ -125,6 +127,32 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
       return await reverterLiberacao(user.empresaId, chave)
     } catch (err) {
       if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  // ── Conferência com a apuração assistida da CBS (Fase 5.4) ──────────────
+  app.post('/fisco/importar', { bodyLimit: 30 * 1024 * 1024 }, async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const b = z.object({ conteudo: z.union([z.string().min(2), z.record(z.string(), z.unknown())]) }).safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: 'Envie o conteúdo do arquivo JSON da Receita' })
+    try {
+      return await importarArquivoFisco(user.empresaId, b.data.conteudo)
+    } catch (err) {
+      if (err instanceof ConferenciaFiscoError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  app.get('/conferencia/:competencia', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
+    try {
+      return await conferenciaFisco(user.empresaId, competencia)
+    } catch (err) {
+      if (err instanceof ConferenciaFiscoError || err instanceof ApuracaoError) return reply.status(err.statusCode).send({ message: err.message })
       throw err
     }
   })

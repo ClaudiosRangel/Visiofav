@@ -7170,6 +7170,32 @@ model CreditoIbsCbs {
   @@map("credito_ibs_cbs")
 }
 
+/// Débitos e créditos de CBS da apuração assistida da Receita Federal (Fase 5.4), importados dos arquivos
+/// JSON das APIs v2. Consultas incrementais: cada arquivo atualiza a linha (empresa, tipo, chave, origem, PA).
+model ApuracaoFiscoCbs {
+  id          String    @id @default(uuid())
+  empresaId   String    @map("empresa_id")
+  tipo        String    @db.VarChar(10) // DEBITO | CREDITO
+  competencia String    @db.VarChar(7)
+  chave       String    @db.VarChar(100)
+  origem      Int       @default(0)
+  documento   Int       @default(0)
+  emissao     DateTime?
+  atualizacao DateTime?
+  apurado     Decimal   @default(0) @db.Decimal(18, 2)
+  saldo       Decimal   @default(0) @db.Decimal(18, 2)
+  realizado   Decimal   @default(0) @db.Decimal(18, 2)
+  aApropriar  Decimal   @default(0) @map("a_apropriar") @db.Decimal(18, 2)
+  suspenso    Decimal   @default(0) @db.Decimal(18, 2)
+  perdido     Decimal   @default(0) @db.Decimal(18, 2)
+  excedente   Decimal   @default(0) @db.Decimal(18, 2)
+  importadoEm DateTime  @default(now()) @map("importado_em")
+
+  @@unique([empresaId, tipo, chave, origem, competencia])
+  @@index([empresaId, tipo, competencia])
+  @@map("apuracao_fisco_cbs")
+}
+
 /// Apuração mensal de IBS/CBS fechada (Fase 5.2). Fotografia dos valores no fechamento; a competência
 /// aberta é calculada na hora a partir dos documentos emitidos e dos créditos das compras.
 model ApuracaoIbsCbs {
