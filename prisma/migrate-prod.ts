@@ -5244,6 +5244,40 @@ async function seedMateriaisFromOPs() {
   )`)
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_chave_acesso_n_item_key" ON "credito_ibs_cbs"("empresa_id", "chave_acesso", "n_item")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "credito_ibs_cbs_empresa_id_competencia_idx" ON "credito_ibs_cbs"("empresa_id", "competencia")`)
+  // Reforma Tributária — apuração mensal de IBS/CBS fechada (Fase 5.2).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "apuracao_ibs_cbs" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "competencia" VARCHAR(7) NOT NULL,
+    "status" VARCHAR(20) NOT NULL DEFAULT 'FECHADA',
+    "informativo" BOOLEAN NOT NULL DEFAULT FALSE,
+    "documentos" INTEGER NOT NULL DEFAULT 0,
+    "debito_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "debito_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "estorno_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "estorno_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "credito_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "credito_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_anterior_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_anterior_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "a_pagar_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "a_pagar_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_credor_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_credor_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "ressarcimento_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "ressarcimento_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_transportar_ibs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "saldo_transportar_cbs" DECIMAL(15,2) NOT NULL DEFAULT 0,
+    "ressarcimento_enquadramento" VARCHAR(20),
+    "ressarcimento_data" TIMESTAMP(3),
+    "ressarcimento_limite" TIMESTAMP(3),
+    "fechado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "fechado_por" TEXT,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "apuracao_ibs_cbs_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "apuracao_ibs_cbs_empresa_id_competencia_key" ON "apuracao_ibs_cbs"("empresa_id", "competencia")`)
   console.log('✅ Orçamento Repetição: cliente_doc/cliente_codigo/engenharia_completa/engenharia_pendentes em calculo_grafico + tipo em orcamento_grafico + codigo_calcgraf em cliente')
 
   // ── Decomposição real de custo por componente (tabela CalculoSTC do Calcgraf) ──

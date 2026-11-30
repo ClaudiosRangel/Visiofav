@@ -7163,6 +7163,43 @@ model CreditoIbsCbs {
   @@map("credito_ibs_cbs")
 }
 
+/// Apuração mensal de IBS/CBS fechada (Fase 5.2). Fotografia dos valores no fechamento; a competência
+/// aberta é calculada na hora a partir dos documentos emitidos e dos créditos das compras.
+model ApuracaoIbsCbs {
+  id                     String    @id @default(uuid())
+  empresaId              String    @map("empresa_id")
+  competencia            String    @db.VarChar(7)
+  status                 String    @default("FECHADA") @db.VarChar(20) // FECHADA | REABERTA
+  informativo            Boolean   @default(false)
+  documentos             Int       @default(0)
+  debitoIbs              Decimal   @default(0) @map("debito_ibs") @db.Decimal(15, 2)
+  debitoCbs              Decimal   @default(0) @map("debito_cbs") @db.Decimal(15, 2)
+  estornoIbs             Decimal   @default(0) @map("estorno_ibs") @db.Decimal(15, 2)
+  estornoCbs             Decimal   @default(0) @map("estorno_cbs") @db.Decimal(15, 2)
+  creditoIbs             Decimal   @default(0) @map("credito_ibs") @db.Decimal(15, 2)
+  creditoCbs             Decimal   @default(0) @map("credito_cbs") @db.Decimal(15, 2)
+  saldoAnteriorIbs       Decimal   @default(0) @map("saldo_anterior_ibs") @db.Decimal(15, 2)
+  saldoAnteriorCbs       Decimal   @default(0) @map("saldo_anterior_cbs") @db.Decimal(15, 2)
+  aPagarIbs              Decimal   @default(0) @map("a_pagar_ibs") @db.Decimal(15, 2)
+  aPagarCbs              Decimal   @default(0) @map("a_pagar_cbs") @db.Decimal(15, 2)
+  saldoCredorIbs         Decimal   @default(0) @map("saldo_credor_ibs") @db.Decimal(15, 2)
+  saldoCredorCbs         Decimal   @default(0) @map("saldo_credor_cbs") @db.Decimal(15, 2)
+  ressarcimentoIbs       Decimal   @default(0) @map("ressarcimento_ibs") @db.Decimal(15, 2)
+  ressarcimentoCbs       Decimal   @default(0) @map("ressarcimento_cbs") @db.Decimal(15, 2)
+  saldoTransportarIbs    Decimal   @default(0) @map("saldo_transportar_ibs") @db.Decimal(15, 2)
+  saldoTransportarCbs    Decimal   @default(0) @map("saldo_transportar_cbs") @db.Decimal(15, 2)
+  ressarcimentoEnquadr   String?   @map("ressarcimento_enquadramento") @db.VarChar(20)
+  ressarcimentoData      DateTime? @map("ressarcimento_data")
+  ressarcimentoLimite    DateTime? @map("ressarcimento_limite")
+  fechadoEm              DateTime  @default(now()) @map("fechado_em")
+  fechadoPor             String?   @map("fechado_por")
+  criadoEm               DateTime  @default(now()) @map("criado_em")
+  atualizadoEm           DateTime  @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, competencia])
+  @@map("apuracao_ibs_cbs")
+}
+
 // ============================================================================
 // MÓDULO FISCAL - AUDITORIA
 // ============================================================================

@@ -8,6 +8,8 @@ import { prisma } from '../../../lib/prisma'
 import { ALIQUOTAS_PADRAO, crtDoEnquadramento, ENQUADRAMENTOS, ROTULO_ENQUADRAMENTO } from './reforma-tributaria'
 import { carregarConfigReforma, ConfigReformaError, salvarConfigReforma } from './reforma-tributaria-config.service'
 import { CreditoIbsCbsError, listarCreditos, marcarSemDireito, sincronizarCreditos } from './creditos-ibs-cbs.service'
+import { ApuracaoError } from './apuracao-ibs-cbs'
+import { fecharApuracao, listarApuracoes, obterApuracao, reabrirApuracao } from './apuracao-ibs-cbs.service'
 
 const aliquotaSchema = z.object({
   cbs: z.number().min(0).max(100).optional(),
@@ -73,6 +75,67 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof CreditoIbsCbsError) return reply.status(err.statusCode).send({ message: err.message })
       throw err
+    }
+  })
+
+  // ── Apuração mensal de IBS/CBS (Fase 5.2) ───────────────────────────────
+  const tratarApuracao = (err: unknown, reply: any) => {
+    if (err instanceof ApuracaoError) return reply.status(err.statusCode).send({ message: err.message })
+    throw err
+  }
+  const exigirAdmin = async (userId: string) => {
+    const u = await prisma.usuario.findUnique({ where: { id: userId }, select: { perfil: true } })
+    return !!u && ['ADMIN', 'SUPER_ADMIN'].includes(u.perfil)
+  }
+
+  app.get('/apuracoes', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    return listarApuracoes(user.empresaId)
+  })
+
+  app.get('/apuracao/:competencia', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
+    const q = z.object({ incluirHomologacao: z.enum(['true', 'false']).optional() }).parse(request.query)
+    try {
+      return await obterApuracao(user.empresaId, competencia, { incluirHomologacao: q.incluirHomologacao === 'true' })
+    } catch (err) {
+      return tratarApuracao(err, reply)
+    }
+  })
+
+  app.post('/apuracao/:competencia/fechar', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores fecham a apuração' })
+    const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
+    const b = z
+      .object({
+        ressarcimento: z.object({ ibs: z.number().min(0), cbs: z.number().min(0) }).optional(),
+        enquadramento: z.enum(['CONFORMIDADE', 'ART40', 'DEMAIS']).optional(),
+      })
+      .safeParse(request.body ?? {})
+    if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })
+    try {
+      await fecharApuracao(user.empresaId, competencia, user.id, b.data)
+      return await obterApuracao(user.empresaId, competencia)
+    } catch (err) {
+      return tratarApuracao(err, reply)
+    }
+  })
+
+  app.post('/apuracao/:competencia/reabrir', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores reabrem a apuração' })
+    const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
+    try {
+      await reabrirApuracao(user.empresaId, competencia)
+      return await obterApuracao(user.empresaId, competencia)
+    } catch (err) {
+      return tratarApuracao(err, reply)
     }
   })
 

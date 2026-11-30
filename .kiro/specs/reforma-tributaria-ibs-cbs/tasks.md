@@ -31,9 +31,9 @@
 - [ ] 4.1 Grupo IBS/CBS na NFS-e.
 
 ## Fase 5 — Créditos e apuração de IBS/CBS (aprovada em 01/12/2026)
-- [ ] 5.1 Entradas: ler o grupo IBSCBS do XML das notas de compra (importação de XML / conferência de entrada) e registrar
+- [x] 5.1 Entradas: ler o grupo IBSCBS do XML das notas de compra (importação de XML / conferência de entrada) e registrar
       o crédito por item (CBS, IBS UF, IBS município), respeitando uso/consumo pessoal (sem crédito).
-- [ ] 5.2 Apuração mensal: débitos (saídas) − créditos (entradas) = a pagar ou saldo a recuperar (LC 214, art. 45);
+- [x] 5.2 Apuração mensal: débitos (saídas) − créditos (entradas) = a pagar ou saldo a recuperar (LC 214, art. 45);
       saldo transportado; pedido de ressarcimento (art. 39: 30/60/180 dias).
 - [ ] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
       split payment, recolhimento do fornecedor ou recolhimento pelo adquirente.
