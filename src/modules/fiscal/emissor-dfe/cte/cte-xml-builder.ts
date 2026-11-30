@@ -9,7 +9,7 @@
  */
 
 import type { GrupoIbsCbs } from '../../reforma-tributaria/reforma-tributaria'
-import { CST_COM_VALORES } from '../../reforma-tributaria/reforma-tributaria'
+import { buildGrupoIBSCBS } from '../../reforma-tributaria/ibs-cbs-xml'
 
 // === Tipos do CT-e ===
 
@@ -608,22 +608,9 @@ function buildImp(impostos: DadosImpostosCTe): string {
   return xml
 }
 
-/** Grupo IBSCBS do CT-e (mesma ordem do leiaute: CST, cClassTrib, gIBSCBS{vBC, gIBSUF, gIBSMun, vIBS, gCBS}). */
+/** Grupo IBSCBS do CT-e (mesma estrutura do item da NF-e). */
 export function buildIBSCBSCTe(g: GrupoIbsCbs): string {
-  let xml = '<IBSCBS>\n'
-  xml += `<CST>${g.cst}</CST>\n`
-  xml += `<cClassTrib>${g.cClassTrib}</cClassTrib>\n`
-  if (CST_COM_VALORES.has(g.cst)) {
-    xml += '<gIBSCBS>\n'
-    xml += `<vBC>${fmtDec(g.vBC)}</vBC>\n`
-    xml += `<gIBSUF>\n<pIBSUF>${fmtDec(g.pIBSUF, 4)}</pIBSUF>\n<vIBSUF>${fmtDec(g.vIBSUF)}</vIBSUF>\n</gIBSUF>\n`
-    xml += `<gIBSMun>\n<pIBSMun>${fmtDec(g.pIBSMun, 4)}</pIBSMun>\n<vIBSMun>${fmtDec(g.vIBSMun)}</vIBSMun>\n</gIBSMun>\n`
-    xml += `<vIBS>${fmtDec(g.vIBS)}</vIBS>\n`
-    xml += `<gCBS>\n<pCBS>${fmtDec(g.pCBS, 4)}</pCBS>\n<vCBS>${fmtDec(g.vCBS)}</vCBS>\n</gCBS>\n`
-    xml += '</gIBSCBS>\n'
-  }
-  xml += '</IBSCBS>\n'
-  return xml
+  return buildGrupoIBSCBS(g)
 }
 
 function buildICMSCTe(icms: DadosImpostosCTe['icms']): string {

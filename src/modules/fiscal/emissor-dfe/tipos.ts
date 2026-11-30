@@ -78,6 +78,12 @@ export interface DadosItemDocumento {
   valorUnitario: number
   valorTotal: number
   valorDesconto?: number
+  /** Frete, seguro e outras despesas do item (rateio do total da nota). Os totais da NF-e somam os itens. */
+  valorFrete?: number
+  valorSeguro?: number
+  valorOutras?: number
+  /** Origem da mercadoria (0 nacional … 8), tag orig do ICMS. */
+  origem?: number
   /** Número do pedido do cliente (xPed) - truncado em 15 chars */
   xPed?: string
 }

@@ -7,6 +7,8 @@
 
 import { NivelFallback, RegimeTributario } from './tipos'
 import { motorTributarioService, ResultadoBuscaRegra } from './motor-tributario.service'
+import { calcularFCP } from './calculo-fcp'
+import { calcularICMSSTCompleto } from './calculo-icms-st'
 
 // === Interfaces de entrada e saída ===
 
@@ -34,6 +36,15 @@ export interface ItemTributadoPreenchido {
   icmsBase: number
   icmsValor: number
   icmsReducao: number
+  // FCP/FECP sobre a base do ICMS (quando a regra tem alíquota de FCP)
+  fcpAliquota?: number
+  fcpBase?: number
+  fcpValor?: number
+  // ICMS-ST (quando a regra tem MVA e alíquota interna)
+  icmsStMva?: number
+  icmsStBase?: number
+  icmsStAliquota?: number
+  icmsStValor?: number
   // PIS
   pisAliquota: number
   pisBase: number
@@ -107,13 +118,38 @@ export async function preencherCamposTributarios(
   const icmsAliquota = regra.icms.aliquota
   const icmsValor = arredondar2(icmsBase * icmsAliquota / 100)
 
-  // PIS - mesma base bruta (sem redução ICMS)
-  const pisBase = arredondar2(baseCalculoBruta)
+  // FCP/FECP: mesma base do ICMS.
+  const fcpAliquota = regra.fcp?.aliquota ?? 0
+  const fcp = fcpAliquota > 0 && icmsBase > 0 ? calcularFCP(icmsBase, fcpAliquota) : null
+
+  // ICMS-ST por MVA (base = (valor + IPI) × (1 + MVA); ST = base × alíquota interna − ICMS próprio).
+  let st: { base: number; aliquota: number; valor: number; mva: number } | null = null
+  if (regra.icmsSt && regra.icmsSt.aliquotaInterna > 0 && (regra.icmsSt.mva > 0 || (regra.icmsSt.mvaAjustado ?? 0) > 0)) {
+    const ipiPrevio = arredondar2((dados.valorProduto + dados.valorFrete + dados.valorSeguro + dados.valorOutras) * regra.ipi.aliquota / 100)
+    const r = calcularICMSSTCompleto({
+      valorOperacao: baseCalculoBruta + ipiPrevio,
+      aliquotaInterna: regra.icmsSt.aliquotaInterna,
+      icmsProprio: icmsValor,
+      mva: regra.icmsSt.mva,
+      mvaAjustado: regra.icmsSt.mvaAjustado,
+    })
+    st = {
+      base: r.baseST,
+      aliquota: r.aliquotaInterna,
+      valor: r.valorICMSST,
+      mva: (regra.icmsSt.mvaAjustado ?? 0) > 0 ? (regra.icmsSt.mvaAjustado as number) : regra.icmsSt.mva,
+    }
+  }
+
+  // PIS/Cofins: base sem o ICMS destacado (exclusão do ICMS da base — STF, Tema 69), como no
+  // faturamento real da Wega: 22.236,00 − 2.668,32 de ICMS → PIS 1,65% = 322,87.
+  const basePisCofins = arredondar2(Math.max(0, baseCalculoBruta - icmsValor))
+  const pisBase = basePisCofins
   const pisAliquota = regra.pis.aliquota
   const pisValor = arredondar2(pisBase * pisAliquota / 100)
 
-  // COFINS - mesma base bruta
-  const cofinsBase = arredondar2(baseCalculoBruta)
+  // COFINS - mesma base do PIS
+  const cofinsBase = basePisCofins
   const cofinsAliquota = regra.cofins.aliquota
   const cofinsValor = arredondar2(cofinsBase * cofinsAliquota / 100)
 
@@ -139,6 +175,8 @@ export async function preencherCamposTributarios(
     icmsBase,
     icmsValor,
     icmsReducao: regra.icms.reducao,
+    ...(fcp ? { fcpAliquota: fcp.aliquota, fcpBase: fcp.base, fcpValor: fcp.valor } : {}),
+    ...(st ? { icmsStMva: st.mva, icmsStBase: st.base, icmsStAliquota: st.aliquota, icmsStValor: st.valor } : {}),
     // PIS
     pisAliquota,
     pisBase,

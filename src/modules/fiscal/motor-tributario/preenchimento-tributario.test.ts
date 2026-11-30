@@ -125,29 +125,29 @@ describe('preencherCamposTributarios', () => {
     expect(resultado.icmsReducao).toBe(30)
   })
 
-  it('deve calcular PIS sobre a base bruta (sem redução ICMS)', async () => {
+  it('deve calcular PIS sobre a base sem o ICMS destacado (Tema 69 do STF)', async () => {
     mockBuscarRegra.mockResolvedValueOnce(criarResultadoRegra())
     const dados = criarDadosItem()
-    // Base PIS = 1050, Alíquota = 1.65% → Valor = 17.33 (arredondado)
+    // Base bruta 1050 − ICMS 126 = 924; PIS 1,65% → 15,25 (arredondado)
 
     const resultado = await preencherCamposTributarios(dados)
 
-    expect(resultado.pisBase).toBe(1050)
+    expect(resultado.pisBase).toBe(924)
     expect(resultado.pisAliquota).toBe(1.65)
-    expect(resultado.pisValor).toBe(17.33)
+    expect(resultado.pisValor).toBe(15.25)
     expect(resultado.pisCst).toBe('01')
   })
 
-  it('deve calcular COFINS sobre a base bruta', async () => {
+  it('deve calcular COFINS sobre a mesma base do PIS', async () => {
     mockBuscarRegra.mockResolvedValueOnce(criarResultadoRegra())
     const dados = criarDadosItem()
-    // Base COFINS = 1050, Alíquota = 7.6% → Valor = 79.80
+    // Base 924, Alíquota 7,6% → 70,22
 
     const resultado = await preencherCamposTributarios(dados)
 
-    expect(resultado.cofinsBase).toBe(1050)
+    expect(resultado.cofinsBase).toBe(924)
     expect(resultado.cofinsAliquota).toBe(7.6)
-    expect(resultado.cofinsValor).toBe(79.8)
+    expect(resultado.cofinsValor).toBe(70.22)
     expect(resultado.cofinsCst).toBe('01')
   })
 
@@ -234,11 +234,11 @@ describe('preencherCamposTributarios', () => {
       valorOutras: 0,
       valorDesconto: 0,
     })
-    // PIS = 333.33 × 1.65% = 5.499945 → arredonda para 5.50
+    // ICMS 12% = 40,00; PIS = (333,33 − 40,00) × 1,65% = 4,839945 → arredonda para 4,84
 
     const resultado = await preencherCamposTributarios(dados)
 
-    expect(resultado.pisValor).toBe(5.5)
+    expect(resultado.pisValor).toBe(4.84)
   })
 
   it('deve retornar todos os valores zerados quando alíquotas da regra são zero', async () => {

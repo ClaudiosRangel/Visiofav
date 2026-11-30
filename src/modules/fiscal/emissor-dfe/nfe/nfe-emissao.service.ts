@@ -14,7 +14,8 @@ import { CodigoErroFiscal, ErroFiscal } from '../../erros'
 import { motorTributarioService } from '../../motor-tributario/motor-tributario.service'
 import { preencherCamposTributarios } from '../../motor-tributario/preenchimento-tributario'
 import { RegimeTributario } from '../../motor-tributario/tipos'
-import { buildNFeXml, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
+import { buildNFeXml, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
+import { aplicarReformaNaNFe } from '../../reforma-tributaria/reforma-tributaria-nfe'
 import { validarXML } from '../xml/xml-validator'
 import { assinarXML } from '../xml/xml-signer'
 import { criarSefazClient, type SefazUrlResolver } from '../sefaz/sefaz-client'
@@ -104,9 +105,12 @@ export class NFeEmissaoService {
     // documento fiscal é CRT 3 — regime normal; CRT 2 é Simples com excesso de sublimite).
     dadosNFe.emitente.crt = await crtDaEmpresa(empresaId)
 
-    // 1. Calcular tributos nos itens
-    const itensComTributos = await this.calcularTributosItens(dadosNFe, empresaId)
-    const dadosComTributos: DadosNFe = { ...dadosNFe, itens: itensComTributos }
+    // 1. Ratear frete/seguro/outras nos itens e calcular tributos (motor tributário)
+    const dadosRateados: DadosNFe = { ...dadosNFe, itens: ratearAcessoriasNFe(dadosNFe) }
+    const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId)
+    const dadosComTributos: DadosNFe = { ...dadosRateados, itens: itensComTributos }
+    // Reforma Tributária: grupo IBS/CBS por item conforme a configuração da empresa (NT 2025.002)
+    await aplicarReformaNaNFe(empresaId, dadosComTributos)
 
     // 2. Gerar XML
     const xmlGerado = buildNFeXml(dadosComTributos)
@@ -232,23 +236,32 @@ export class NFeEmissaoService {
         regimeTributario,
         empresaId,
         valorProduto: item.valorTotal,
-        valorFrete: 0, // Rateado depois nos totais
-        valorSeguro: 0,
-        valorOutras: 0,
+        // Frete/seguro/outras já rateados nos itens (ratearAcessoriasNFe): entram na base do ICMS/PIS/IPI.
+        valorFrete: item.valorFrete || 0,
+        valorSeguro: item.valorSeguro || 0,
+        valorOutras: item.valorOutras || 0,
         valorDesconto: item.valorDesconto || 0,
         quantidade: item.quantidade,
       })
 
+      const temSt = (preenchido.icmsStBase ?? 0) > 0
       const itemComTributos: DadosItemNFe = {
         ...item,
         icms: {
-          origem: 0,
+          origem: item.origem ?? 0,
           // Regime Normal usa CST (2 díg.); Simples usa CSOSN (3 díg.) em campo próprio
           cst: preenchido.icmsCst || preenchido.icmsCsosn || '00',
           csosn: preenchido.icmsCsosn || undefined,
           baseCalculo: preenchido.icmsBase,
           aliquota: preenchido.icmsAliquota,
           valor: preenchido.icmsValor,
+          percentualReducao: preenchido.icmsReducao || undefined,
+          ...(preenchido.fcpValor != null
+            ? { fcpAliquota: preenchido.fcpAliquota, fcpBase: preenchido.fcpBase, fcpValor: preenchido.fcpValor }
+            : {}),
+          ...(temSt
+            ? { mvaST: preenchido.icmsStMva, baseCalcST: preenchido.icmsStBase, aliquotaST: preenchido.icmsStAliquota, valorST: preenchido.icmsStValor }
+            : {}),
         },
         pis: {
           cst: preenchido.pisCst,

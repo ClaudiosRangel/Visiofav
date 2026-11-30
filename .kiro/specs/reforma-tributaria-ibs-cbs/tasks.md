@@ -11,10 +11,14 @@
 - [ ] 1.6 Homologar um CT-e com IBS/CBS (ambiente 2) antes de usar em produção; conferir CST/cClassTrib com a contabilidade.
 - [ ] 1.7 DACTE: exibir IBS/CBS.
 
-## Fase 2 — NF-e para 2027
-- [ ] 2.1 Corrigir defeitos atuais do XML da NF-e (cEnq do IPI, totais vBC/vBCST/vFCP, ICMSUFDest, ICMS10/20/51/70).
-- [ ] 2.2 cClassTrib/CST IBS-CBS por produto/NCM/natureza de operação (padrão da empresa como fallback).
-- [ ] 2.3 Grupo IBSCBS por item + IBSCBSTot; vNF com IBS/CBS por fora a partir de 2027; PIS/Cofins fora em 2027.
+## Fase 2 — NF-e para 2026 e 2027
+- [x] 2.1 Corrigir defeitos do XML da NF-e: ordem ICMS→IPI→PIS→COFINS, cEnq no IPI (padrão 999), totais = soma dos itens
+      (vBC só de itens com ICMS destacado, vFCP, vBCST, vFCPST, DIFAL), rateio de frete/seguro/outras nos itens,
+      ICMS 00/10/20/30/51/70/90 completos (FCP/FECP, pRedBC, ST com MVA, diferimento), grupo ICMSUFDest.
+- [x] 2.1b Motor: PIS/Cofins sobre a base sem o ICMS (como o faturamento real da Wega); FCP e ICMS-ST da regra.
+- [ ] 2.2 cClassTrib/CST IBS-CBS por produto/NCM/natureza de operação (hoje: padrão da empresa para todos os itens).
+- [x] 2.3 Grupo IBSCBS por item + IBSCBSTot + vNFTot (2027+) — `aplicarReformaNaNFe`, mesma base do Calcgraf.
+- [ ] 2.3b NFC-e e PDV com IBS/CBS (serviço próprio `nfce-emissao.service`).
 - [ ] 2.4 DANFE da reforma (NT 2026.010). Devolução por item e notas de débito/crédito.
 - [ ] 2.5 Homologação ponta a ponta.
 

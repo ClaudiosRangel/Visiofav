@@ -10,7 +10,13 @@ import { carregarConfigReforma } from './reforma-tributaria-config.service'
 const CST_ICMS_DESTACADO = new Set(['00', '20', '90'])
 
 export async function aplicarReformaNoCTe(empresaId: string, dados: DadosCTe, dataEmissao: Date = new Date()): Promise<DadosCTe> {
-  const cfg = await carregarConfigReforma(empresaId)
+  let cfg: Awaited<ReturnType<typeof carregarConfigReforma>>
+  try {
+    cfg = await carregarConfigReforma(empresaId)
+  } catch (err) {
+    console.error('[reforma-tributaria] configuração não lida; CT-e sem grupo IBS/CBS', err)
+    return dados
+  }
   dados.emitente.CRT = crtDoEnquadramento(cfg.enquadramento)
 
   const imp = dados.impostos

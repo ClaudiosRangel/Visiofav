@@ -14,6 +14,8 @@ import {
   DadosTransporte,
   DadosPagamento,
 } from '../tipos'
+import type { GrupoIbsCbs } from '../../reforma-tributaria/reforma-tributaria'
+import { buildGrupoIBSCBS, buildIBSCBSTot, somarIbsCbs } from '../../reforma-tributaria/ibs-cbs-xml'
 
 // === Tipos auxiliares para o builder ===
 
@@ -91,6 +93,10 @@ export interface DadosItemNFe extends DadosItemDocumento {
   pis?: TributosPISCOFINS
   cofins?: TributosPISCOFINS
   ipi?: TributosIPI
+  /** Partilha do ICMS para consumidor final não contribuinte de outra UF (DIFAL). */
+  icmsUfDest?: TributosICMSUFDest
+  /** Reforma Tributária (NT 2025.002): grupo IBSCBS do item. */
+  ibsCbs?: GrupoIbsCbs | null
 }
 
 export interface TributosICMS {
@@ -102,9 +108,34 @@ export interface TributosICMS {
   baseCalculo: number
   aliquota: number
   valor: number
+  /** % de redução da base (CST 20, 51, 70, 90). */
+  percentualReducao?: number
+  /** FCP (Fundo de Combate à Pobreza / FECP) sobre a base do ICMS. */
+  fcpBase?: number
+  fcpAliquota?: number
+  fcpValor?: number
+  /** ICMS-ST */
+  mvaST?: number
   baseCalcST?: number
   aliquotaST?: number
   valorST?: number
+  fcpSTBase?: number
+  fcpSTAliquota?: number
+  fcpSTValor?: number
+  /** CST 51: diferimento */
+  percentualDiferimento?: number
+  valorIcmsOperacao?: number
+  valorIcmsDiferido?: number
+}
+
+export interface TributosICMSUFDest {
+  vBCUFDest: number
+  pFCPUFDest: number
+  pICMSUFDest: number
+  pICMSInter: number
+  vFCPUFDest: number
+  vICMSUFDest: number
+  vICMSUFRemet: number
 }
 
 export interface TributosPISCOFINS {
@@ -119,6 +150,8 @@ export interface TributosIPI {
   baseCalculo: number
   aliquota: number
   valor: number
+  /** Código de enquadramento legal do IPI (3 dígitos). Obrigatório no leiaute; padrão 999. */
+  cEnq?: string
 }
 
 // === Tabela de códigos UF IBGE ===
@@ -341,21 +374,66 @@ ${item.cest ? `<CEST>${item.cest}</CEST>\n` : ''}<CFOP>${item.cfop}</CFOP>
 <uTrib>${escXml(item.unidade)}</uTrib>
 <qTrib>${fmtDec(item.quantidade, 4)}</qTrib>
 <vUnTrib>${fmtDec(item.valorUnitario, 4)}</vUnTrib>
-${item.valorDesconto ? `<vDesc>${fmtDec(item.valorDesconto)}</vDesc>\n` : ''}<indTot>1</indTot>
+${item.valorFrete ? `<vFrete>${fmtDec(item.valorFrete)}</vFrete>\n` : ''}${item.valorSeguro ? `<vSeg>${fmtDec(item.valorSeguro)}</vSeg>\n` : ''}${item.valorDesconto ? `<vDesc>${fmtDec(item.valorDesconto)}</vDesc>\n` : ''}${item.valorOutras ? `<vOutro>${fmtDec(item.valorOutras)}</vOutro>\n` : ''}<indTot>1</indTot>
 ${item.xPed ? `<xPed>${escXml(item.xPed)}</xPed>\n` : ''}</prod>
 ${buildImposto(item)}
 </det>`
   }).join('\n')
 }
 
+const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
+
+/**
+ * Rateia frete, seguro e outras despesas do total da nota entre os itens, proporcional ao valor do produto
+ * (o último item recebe a sobra de arredondamento). A SEFAZ exige que o total da nota seja a soma dos itens.
+ * Itens que já têm o valor informado não são alterados. Função pura.
+ */
+export function ratearAcessoriasNFe(dados: DadosNFe): DadosItemNFe[] {
+  const itens = dados.itens.map((i) => ({ ...i }))
+  const ratear = (total: number | undefined, campo: 'valorFrete' | 'valorSeguro' | 'valorOutras') => {
+    const t = r2(total ?? 0)
+    if (t <= 0 || itens.some((i) => (i[campo] ?? 0) > 0)) return
+    const soma = itens.reduce((s, i) => s + (i.valorTotal || 0), 0)
+    if (soma <= 0) return
+    let distribuido = 0
+    itens.forEach((i, idx) => {
+      const v = idx === itens.length - 1 ? r2(t - distribuido) : r2((t * (i.valorTotal || 0)) / soma)
+      i[campo] = v
+      distribuido = r2(distribuido + v)
+    })
+  }
+  ratear(dados.valorFrete, 'valorFrete')
+  ratear(dados.valorSeguro, 'valorSeguro')
+  ratear(dados.valorOutras, 'valorOutras')
+  return itens
+}
+
+/** Ordem do leiaute: ICMS, IPI, (II), PIS, COFINS, ICMSUFDest, IBSCBS. */
 function buildImposto(item: DadosItemNFe): string {
   let xml = '<imposto>\n'
   xml += buildICMS(item.icms)
+  if (item.ipi) xml += buildIPI(item.ipi)
   xml += buildPIS(item.pis)
   xml += buildCOFINS(item.cofins)
-  if (item.ipi) xml += buildIPI(item.ipi)
+  if (item.icmsUfDest) xml += buildICMSUFDest(item.icmsUfDest)
+  if (item.ibsCbs) xml += buildGrupoIBSCBS(item.ibsCbs)
   xml += '</imposto>'
   return xml
+}
+
+function buildICMSUFDest(d: TributosICMSUFDest): string {
+  return `<ICMSUFDest>
+<vBCUFDest>${fmtDec(d.vBCUFDest)}</vBCUFDest>
+<vBCFCPUFDest>${fmtDec(d.vBCUFDest)}</vBCFCPUFDest>
+<pFCPUFDest>${fmtDec(d.pFCPUFDest, 4)}</pFCPUFDest>
+<pICMSUFDest>${fmtDec(d.pICMSUFDest, 4)}</pICMSUFDest>
+<pICMSInter>${fmtDec(d.pICMSInter)}</pICMSInter>
+<pICMSInterPart>100.0000</pICMSInterPart>
+<vFCPUFDest>${fmtDec(d.vFCPUFDest)}</vFCPUFDest>
+<vICMSUFDest>${fmtDec(d.vICMSUFDest)}</vICMSUFDest>
+<vICMSUFRemet>${fmtDec(d.vICMSUFRemet)}</vICMSUFRemet>
+</ICMSUFDest>
+`
 }
 
 function buildICMS(icms: TributosICMS | undefined): string {
@@ -372,29 +450,71 @@ function buildICMS(icms: TributosICMS | undefined): string {
 
   const cst = codigoLimpo.padStart(2, '0')
   const tag = getICMSTag(cst)
+  return `<ICMS>\n<${tag}>\n${montarICMSNormal(icms, cst)}</${tag}>\n</ICMS>\n`
+}
+
+/** Campos de cada grupo de ICMS do regime normal, na ordem do leiaute 4.00. */
+function montarICMSNormal(icms: TributosICMS, cst: string): string {
+  const temFcp = (icms.fcpAliquota ?? 0) > 0
+  const temRed = (icms.percentualReducao ?? 0) > 0
+  const proprio = (comRed: boolean) => {
+    let s = `<modBC>3</modBC>\n`
+    if (comRed) s += `<pRedBC>${fmtDec(icms.percentualReducao ?? 0, 4)}</pRedBC>\n`
+    s += `<vBC>${fmtDec(icms.baseCalculo)}</vBC>\n<pICMS>${fmtDec(icms.aliquota)}</pICMS>\n<vICMS>${fmtDec(icms.valor)}</vICMS>\n`
+    return s
+  }
+  const fcp = (comBase: boolean) =>
+    temFcp
+      ? `${comBase ? `<vBCFCP>${fmtDec(icms.fcpBase ?? icms.baseCalculo)}</vBCFCP>\n` : ''}<pFCP>${fmtDec(icms.fcpAliquota ?? 0, 4)}</pFCP>\n<vFCP>${fmtDec(icms.fcpValor ?? 0)}</vFCP>\n`
+      : ''
+  const st = () => {
+    let s = `<modBCST>4</modBCST>\n`
+    if ((icms.mvaST ?? 0) > 0) s += `<pMVAST>${fmtDec(icms.mvaST ?? 0, 4)}</pMVAST>\n`
+    s += `<vBCST>${fmtDec(icms.baseCalcST ?? 0)}</vBCST>\n<pICMSST>${fmtDec(icms.aliquotaST ?? 0)}</pICMSST>\n<vICMSST>${fmtDec(icms.valorST ?? 0)}</vICMSST>\n`
+    if ((icms.fcpSTAliquota ?? 0) > 0) {
+      s += `<vBCFCPST>${fmtDec(icms.fcpSTBase ?? icms.baseCalcST ?? 0)}</vBCFCPST>\n<pFCPST>${fmtDec(icms.fcpSTAliquota ?? 0, 4)}</pFCPST>\n<vFCPST>${fmtDec(icms.fcpSTValor ?? 0)}</vFCPST>\n`
+    }
+    return s
+  }
 
   let inner = `<orig>${icms.origem}</orig>\n<CST>${cst}</CST>\n`
-
-  if (['00', '20', '90'].includes(cst)) {
-    inner += `<modBC>3</modBC>\n`
-    inner += `<vBC>${fmtDec(icms.baseCalculo)}</vBC>\n`
-    inner += `<pICMS>${fmtDec(icms.aliquota)}</pICMS>\n`
-    inner += `<vICMS>${fmtDec(icms.valor)}</vICMS>\n`
+  switch (cst) {
+    case '00':
+      inner += proprio(false) + fcp(false)
+      break
+    case '10':
+      inner += proprio(false) + fcp(true) + st()
+      break
+    case '20':
+      inner += proprio(true) + fcp(true)
+      break
+    case '30':
+      inner += st()
+      break
+    case '51':
+      // Diferimento: valores informados quando há base.
+      if (icms.baseCalculo > 0) {
+        inner += `<modBC>3</modBC>\n`
+        if (temRed) inner += `<pRedBC>${fmtDec(icms.percentualReducao ?? 0, 4)}</pRedBC>\n`
+        inner += `<vBC>${fmtDec(icms.baseCalculo)}</vBC>\n<pICMS>${fmtDec(icms.aliquota)}</pICMS>\n`
+        inner += `<vICMSOp>${fmtDec(icms.valorIcmsOperacao ?? r2((icms.baseCalculo * icms.aliquota) / 100))}</vICMSOp>\n`
+        inner += `<pDif>${fmtDec(icms.percentualDiferimento ?? 100, 4)}</pDif>\n`
+        inner += `<vICMSDif>${fmtDec(icms.valorIcmsDiferido ?? 0)}</vICMSDif>\n<vICMS>${fmtDec(icms.valor)}</vICMS>\n`
+        inner += fcp(true)
+      }
+      break
+    case '70':
+      inner += proprio(true) + fcp(true) + st()
+      break
+    case '90':
+      if (icms.baseCalculo > 0) inner += proprio(temRed) + fcp(true)
+      if ((icms.baseCalcST ?? 0) > 0) inner += st()
+      break
+    default:
+      // 40, 41, 50, 60: só origem e CST.
+      break
   }
-
-  if (['10', '30', '70'].includes(cst) && icms.baseCalcST) {
-    inner += `<modBCST>4</modBCST>\n`
-    inner += `<vBCST>${fmtDec(icms.baseCalcST)}</vBCST>\n`
-    inner += `<pICMSST>${fmtDec(icms.aliquotaST || 0)}</pICMSST>\n`
-    inner += `<vICMSST>${fmtDec(icms.valorST || 0)}</vICMSST>\n`
-  }
-
-  if (['40', '41', '50', '60'].includes(cst)) {
-    // Isento/Não tributado/Suspenso/Cobrado anteriormente
-    // Apenas origem e CST
-  }
-
-  return `<ICMS>\n<${tag}>\n${inner}</${tag}>\n</ICMS>\n`
+  return inner
 }
 
 /**
@@ -473,60 +593,102 @@ function buildCOFINS(cofins: TributosPISCOFINS | undefined): string {
   return `<COFINS>\n<COFINSOutr>\n<CST>${cst}</CST>\n<vBC>${fmtDec(cofins.baseCalculo)}</vBC>\n<pCOFINS>${fmtDec(cofins.aliquota, 4)}</pCOFINS>\n<vCOFINS>${fmtDec(cofins.valor)}</vCOFINS>\n</COFINSOutr>\n</COFINS>\n`
 }
 
+/** CSTs de IPI não tributados (grupo IPINT). 00, 49, 50 e 99 vão em IPITrib. */
+const CST_IPI_NT = ['01', '02', '03', '04', '05', '51', '52', '53', '54', '55']
+
 function buildIPI(ipi: TributosIPI): string {
   const cst = ipi.cst.padStart(2, '0')
-  if (['01', '02', '03', '04', '05', '51', '52', '53', '54', '55'].includes(cst)) {
-    return `<IPI>\n<IPINT>\n<CST>${cst}</CST>\n</IPINT>\n</IPI>\n`
+  // cEnq é obrigatório no grupo IPI (999 = tributação normal / sem enquadramento específico).
+  const cEnq = /^\d{3}$/.test(ipi.cEnq ?? '') ? ipi.cEnq : '999'
+  if (CST_IPI_NT.includes(cst)) {
+    return `<IPI>\n<cEnq>${cEnq}</cEnq>\n<IPINT>\n<CST>${cst}</CST>\n</IPINT>\n</IPI>\n`
   }
-  return `<IPI>\n<IPITrib>\n<CST>${cst}</CST>\n<vBC>${fmtDec(ipi.baseCalculo)}</vBC>\n<pIPI>${fmtDec(ipi.aliquota)}</pIPI>\n<vIPI>${fmtDec(ipi.valor)}</vIPI>\n</IPITrib>\n</IPI>\n`
+  return `<IPI>\n<cEnq>${cEnq}</cEnq>\n<IPITrib>\n<CST>${cst}</CST>\n<vBC>${fmtDec(ipi.baseCalculo)}</vBC>\n<pIPI>${fmtDec(ipi.aliquota)}</pIPI>\n<vIPI>${fmtDec(ipi.valor)}</vIPI>\n</IPITrib>\n</IPI>\n`
+}
+
+/** CSTs/CSOSN de ICMS cuja base entra no total vBC (há ICMS próprio destacado). */
+const CST_COM_BC = new Set(['00', '10', '20', '51', '70', '90', '900'])
+
+export interface TotaisNFe {
+  vBC: number; vICMS: number; vFCP: number; vBCST: number; vST: number; vFCPST: number
+  vFCPUFDest: number; vICMSUFDest: number; vICMSUFRemet: number
+  vProd: number; vFrete: number; vSeg: number; vDesc: number; vIPI: number; vPIS: number; vCOFINS: number; vOutro: number
+  vNF: number
+}
+
+/** Totais da nota = soma dos itens (regras de validação W da SEFAZ). Função pura. */
+export function calcularTotaisNFe(itens: DadosItemNFe[]): TotaisNFe {
+  const t: TotaisNFe = {
+    vBC: 0, vICMS: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPUFDest: 0, vICMSUFDest: 0, vICMSUFRemet: 0,
+    vProd: 0, vFrete: 0, vSeg: 0, vDesc: 0, vIPI: 0, vPIS: 0, vCOFINS: 0, vOutro: 0, vNF: 0,
+  }
+  for (const item of itens) {
+    t.vProd += item.valorTotal
+    t.vDesc += item.valorDesconto || 0
+    t.vFrete += item.valorFrete || 0
+    t.vSeg += item.valorSeguro || 0
+    t.vOutro += item.valorOutras || 0
+    const icms = item.icms
+    if (icms) {
+      const codigo = (icms.csosn || icms.cst || '').trim()
+      const cst = codigo.length === 3 ? codigo : codigo.padStart(2, '0')
+      if (CST_COM_BC.has(cst) && icms.baseCalculo > 0) {
+        t.vBC += icms.baseCalculo
+        t.vICMS += icms.valor
+      }
+      t.vFCP += icms.fcpValor || 0
+      t.vBCST += icms.baseCalcST || 0
+      t.vST += icms.valorST || 0
+      t.vFCPST += icms.fcpSTValor || 0
+    }
+    if (item.icmsUfDest) {
+      t.vFCPUFDest += item.icmsUfDest.vFCPUFDest
+      t.vICMSUFDest += item.icmsUfDest.vICMSUFDest
+      t.vICMSUFRemet += item.icmsUfDest.vICMSUFRemet
+    }
+    if (item.ipi && !CST_IPI_NT.includes(item.ipi.cst.padStart(2, '0'))) t.vIPI += item.ipi.valor
+    if (item.pis) t.vPIS += item.pis.valor
+    if (item.cofins) t.vCOFINS += item.cofins.valor
+  }
+  for (const k of Object.keys(t) as Array<keyof TotaisNFe>) t[k] = r2(t[k])
+  // vNF = vProd − vDesc + vST + vFCPST + vFrete + vSeg + vOutro + vII + vIPI (+ vIPIDevol)
+  t.vNF = r2(t.vProd - t.vDesc + t.vST + t.vFCPST + t.vFrete + t.vSeg + t.vOutro + t.vIPI)
+  return t
 }
 
 function buildTotal(dados: DadosNFe): string {
-  let vProd = 0, vDesc = 0, vICMS = 0, vST = 0, vIPI = 0, vPIS = 0, vCOFINS = 0
-
-  for (const item of dados.itens) {
-    vProd += item.valorTotal
-    vDesc += item.valorDesconto || 0
-    if (item.icms) {
-      vICMS += item.icms.valor
-      vST += item.icms.valorST || 0
-    }
-    if (item.ipi) vIPI += item.ipi.valor
-    if (item.pis) vPIS += item.pis.valor
-    if (item.cofins) vCOFINS += item.cofins.valor
-  }
-
-  const vFrete = dados.valorFrete || 0
-  const vSeg = dados.valorSeguro || 0
-  const vOutro = dados.valorOutras || 0
-  const vNF = vProd - vDesc + vST + vFrete + vSeg + vOutro + vIPI
+  const t = calcularTotaisNFe(dados.itens)
+  const totIbs = somarIbsCbs(dados.itens.map((i) => i.ibsCbs))
+  // vNFTot (valor total com IBS/CBS) só a partir da cobrança efetiva (2027).
+  const anoEmissao = new Date(dados.dataEmissao.getTime() - 3 * 60 * 60 * 1000).getUTCFullYear()
+  const vNFTot = totIbs && anoEmissao >= 2027 ? r2(t.vNF + totIbs.vIBS + totIbs.vCBS) : null
 
   return `<total>
 <ICMSTot>
-<vBC>${fmtDec(vProd)}</vBC>
-<vICMS>${fmtDec(vICMS)}</vICMS>
+<vBC>${fmtDec(t.vBC)}</vBC>
+<vICMS>${fmtDec(t.vICMS)}</vICMS>
 <vICMSDeson>0.00</vICMSDeson>
-<vFCPUFDest>0.00</vFCPUFDest>
-<vICMSUFDest>0.00</vICMSUFDest>
-<vICMSUFRemet>0.00</vICMSUFRemet>
-<vFCP>0.00</vFCP>
-<vBCST>0.00</vBCST>
-<vST>${fmtDec(vST)}</vST>
-<vFCPST>0.00</vFCPST>
+<vFCPUFDest>${fmtDec(t.vFCPUFDest)}</vFCPUFDest>
+<vICMSUFDest>${fmtDec(t.vICMSUFDest)}</vICMSUFDest>
+<vICMSUFRemet>${fmtDec(t.vICMSUFRemet)}</vICMSUFRemet>
+<vFCP>${fmtDec(t.vFCP)}</vFCP>
+<vBCST>${fmtDec(t.vBCST)}</vBCST>
+<vST>${fmtDec(t.vST)}</vST>
+<vFCPST>${fmtDec(t.vFCPST)}</vFCPST>
 <vFCPSTRet>0.00</vFCPSTRet>
-<vProd>${fmtDec(vProd)}</vProd>
-<vFrete>${fmtDec(vFrete)}</vFrete>
-<vSeg>${fmtDec(vSeg)}</vSeg>
-<vDesc>${fmtDec(vDesc)}</vDesc>
+<vProd>${fmtDec(t.vProd)}</vProd>
+<vFrete>${fmtDec(t.vFrete)}</vFrete>
+<vSeg>${fmtDec(t.vSeg)}</vSeg>
+<vDesc>${fmtDec(t.vDesc)}</vDesc>
 <vII>0.00</vII>
-<vIPI>${fmtDec(vIPI)}</vIPI>
+<vIPI>${fmtDec(t.vIPI)}</vIPI>
 <vIPIDevol>0.00</vIPIDevol>
-<vPIS>${fmtDec(vPIS)}</vPIS>
-<vCOFINS>${fmtDec(vCOFINS)}</vCOFINS>
-<vOutro>${fmtDec(vOutro)}</vOutro>
-<vNF>${fmtDec(vNF)}</vNF>
+<vPIS>${fmtDec(t.vPIS)}</vPIS>
+<vCOFINS>${fmtDec(t.vCOFINS)}</vCOFINS>
+<vOutro>${fmtDec(t.vOutro)}</vOutro>
+<vNF>${fmtDec(t.vNF)}</vNF>
 </ICMSTot>
-</total>`
+${totIbs ? buildIBSCBSTot(totIbs) : ''}${vNFTot != null ? `<vNFTot>${fmtDec(vNFTot)}</vNFTot>\n` : ''}</total>`
 }
 
 function buildTransp(transp: DadosTransporte | undefined): string {
@@ -613,7 +775,9 @@ function buildInfRespTec(respTec: DadosRespTec | undefined): string {
  * @param dados - Dados completos da NF-e
  * @returns XML string com namespace http://www.portalfiscal.inf.br/nfe
  */
-export function buildNFeXml(dados: DadosNFe): string {
+export function buildNFeXml(dadosEntrada: DadosNFe): string {
+  // Frete/seguro/outras do total vão para os itens (o total da nota é a soma dos itens).
+  const dados: DadosNFe = { ...dadosEntrada, itens: ratearAcessoriasNFe(dadosEntrada) }
   // Gera chave de acesso
   const chaveAcesso = gerarChaveAcesso({
     cUF: dados.cUF,
