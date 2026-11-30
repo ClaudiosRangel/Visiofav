@@ -431,6 +431,10 @@ model Cliente {
   contasReceber        ContaReceber[]
   contratosArmazenagem ContratoArmazenagem[] @relation("ContratosArmazenagemCliente")
 
+  // Cliente com diferimento total do ICMS nas vendas internas (ex.: RJ, Decreto 46.543/2018): a emissão
+  // troca o CST 00 por 51 (vICMS = 0, cBenefRBC). Definido pela contabilidade cliente a cliente.
+  icmsDiferimento Boolean @default(false) @map("icms_diferimento")
+
   @@unique([empresaId, cpfCnpj])
   @@map("cliente")
 }

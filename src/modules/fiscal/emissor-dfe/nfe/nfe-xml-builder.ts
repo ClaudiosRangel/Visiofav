@@ -71,6 +71,8 @@ export interface DadosEmitenteNFe extends DadosEmitente {
 export interface DadosDestinatarioNFe extends DadosDestinatario {
   endereco?: EnderecoNFe
   indIEDest?: number // 1=Contribuinte, 2=Isento, 9=Não contribuinte
+  /** Cliente com diferimento total do ICMS nas vendas internas (cadastro do cliente). Não vai para o XML. */
+  diferimentoIcms?: boolean
 }
 
 export interface EnderecoNFe {

@@ -109,6 +109,8 @@ export interface ClienteComEndereco {
   codigoMunicipio?: string | null
   uf?: string | null
   cep?: string | null
+  /** Diferimento total do ICMS nas vendas internas (cadastro do cliente). */
+  icmsDiferimento?: boolean | null
 }
 
 // === Funções auxiliares ===
@@ -199,6 +201,7 @@ export function montarDadosNFe(params: {
     uf: destUf,
     ie: cliente.inscEstadual || undefined,
     indIEDest: cliente.inscEstadual ? 1 : 9,
+    diferimentoIcms: cliente.icmsDiferimento === true,
     endereco: enderecoEntrega
       ? {
           logradouro: enderecoEntrega.logradouro || '',
@@ -397,6 +400,7 @@ export async function emitirParaVenda(params: {
       codigoMunicipio: true,
       uf: true,
       cep: true,
+      icmsDiferimento: true,
     },
   })
 

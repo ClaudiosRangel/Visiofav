@@ -5214,6 +5214,8 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "tipo" VARCHAR(12) NOT NULL DEFAULT 'NOVO'`)
   // Código do cliente no Calcgraf (de-para por CNPJ) — busca + fallback no puxar cálculo.
   await prisma.$executeRawUnsafe(`ALTER TABLE "cliente" ADD COLUMN IF NOT EXISTS "codigo_calcgraf" INTEGER`)
+  // Cliente com diferimento total do ICMS nas vendas internas (NF-e troca CST 00 por 51).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "cliente" ADD COLUMN IF NOT EXISTS "icms_diferimento" BOOLEAN NOT NULL DEFAULT FALSE`)
   console.log('✅ Orçamento Repetição: cliente_doc/cliente_codigo/engenharia_completa/engenharia_pendentes em calculo_grafico + tipo em orcamento_grafico + codigo_calcgraf em cliente')
 
   // ── Decomposição real de custo por componente (tabela CalculoSTC do Calcgraf) ──

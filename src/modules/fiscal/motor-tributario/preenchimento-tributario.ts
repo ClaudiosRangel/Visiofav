@@ -25,6 +25,8 @@ export interface DadosItemParaPreenchimento {
   valorOutras: number
   valorDesconto: number
   quantidade: number
+  /** Cliente com diferimento total do ICMS: em venda interna, CST 00 vira 51 (vICMS = 0). */
+  diferimentoIcms?: boolean
 }
 
 export interface ItemTributadoPreenchido {
@@ -147,7 +149,11 @@ export async function preencherCamposTributarios(
 
   // CST 51 (diferimento total, como nas notas da Wega com cBenefRBC RJ818377): o ICMS da operação fica
   // diferido — não é destacado (vICMS = 0).
-  const diferido = String(regra.icms.cst ?? '').padStart(2, '0') === '51'
+  const cstRegra = String(regra.icms.cst ?? '').padStart(2, '0')
+  // Diferimento pela regra (CST 51) ou pelo cliente (marcação no cadastro), só em operação interna tributada.
+  const diferidoPeloCliente =
+    dados.diferimentoIcms === true && cstRegra === '00' && dados.ufOrigem === dados.ufDestino && icmsValor > 0
+  const diferido = cstRegra === '51' || diferidoPeloCliente
   const icmsDestacado = diferido ? 0 : icmsValor
 
   // PIS/Cofins: base sem o ICMS destacado (exclusão do ICMS da base — STF, Tema 69), como no
@@ -173,7 +179,7 @@ export async function preencherCamposTributarios(
   const itemPreenchido: ItemTributadoPreenchido = {
     // CST/CSOSN - usar CST para regimes normais, CSOSN para Simples Nacional
     icmsCst: dados.regimeTributario === RegimeTributario.NORMAL
-      ? regra.icms.cst || undefined
+      ? (diferidoPeloCliente ? '51' : regra.icms.cst || undefined)
       : undefined,
     icmsCsosn: (dados.regimeTributario === RegimeTributario.SIMPLES_NACIONAL ||
       dados.regimeTributario === RegimeTributario.SIMPLES_NACIONAL_EXCESSO)

@@ -79,6 +79,8 @@ export async function clienteRoutes(app: FastifyInstance) {
       // Observação do cliente (paridade) — exibida como alerta no orçamento e
       // impressa na proposta. Texto livre, até 1000 caracteres.
       observacao: z.string().max(1000).optional().nullable(),
+      // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
+      icmsDiferimento: z.boolean().optional(),
     })
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(
@@ -129,6 +131,8 @@ export async function clienteRoutes(app: FastifyInstance) {
       // Observação do cliente (paridade) — exibida como alerta no orçamento e
       // impressa na proposta. Texto livre, até 1000 caracteres.
       observacao: z.string().max(1000).optional().nullable(),
+      // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
+      icmsDiferimento: z.boolean().optional(),
     })
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(

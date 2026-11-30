@@ -273,3 +273,40 @@ describe('preencherCamposTributarios', () => {
     expect(resultado.icmsValor).toBe(63)
   })
 })
+
+describe('diferimento e FECP (paridade com as NF-e da Wega)', () => {
+  beforeEach(() => mockBuscarRegra.mockReset())
+
+  it('cliente com diferimento em venda interna: CST 51, ICMS diferido e PIS sobre o valor cheio', async () => {
+    const r = criarResultadoRegra()
+    r.regra.icms.aliquota = 20
+    mockBuscarRegra.mockResolvedValueOnce(r)
+    const res = await preencherCamposTributarios(
+      criarDadosItem({ ufOrigem: 'RJ', ufDestino: 'RJ', valorProduto: 1000, valorFrete: 0, valorSeguro: 0, valorOutras: 0, valorDesconto: 0, diferimentoIcms: true }),
+    )
+    expect(res.icmsCst).toBe('51')
+    expect(res.icmsValor).toBe(0)
+    expect(res.icmsValorOperacao).toBe(200)
+    expect(res.icmsValorDiferido).toBe(200)
+    expect(res.pisBase).toBe(1000)
+  })
+
+  it('a marcação do cliente não vale em venda interestadual', async () => {
+    mockBuscarRegra.mockResolvedValueOnce(criarResultadoRegra())
+    const res = await preencherCamposTributarios(criarDadosItem({ diferimentoIcms: true }))
+    expect(res.icmsCst).toBe('00')
+    expect(res.icmsValor).toBeGreaterThan(0)
+  })
+
+  it('FECP do RJ: 2% sobre a base do ICMS, separado dos 20%', async () => {
+    const r = criarResultadoRegra()
+    r.regra.icms.aliquota = 20
+    ;(r.regra as Record<string, unknown>).fcp = { aliquota: 2 }
+    mockBuscarRegra.mockResolvedValueOnce(r)
+    const res = await preencherCamposTributarios(
+      criarDadosItem({ ufOrigem: 'RJ', ufDestino: 'RJ', valorProduto: 12096, valorFrete: 0, valorSeguro: 0, valorOutras: 0, valorDesconto: 0 }),
+    )
+    expect(res.icmsValor).toBe(2419.2)
+    expect(res.fcpValor).toBe(241.92)
+  })
+})

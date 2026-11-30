@@ -242,6 +242,7 @@ export class NFeEmissaoService {
         valorOutras: item.valorOutras || 0,
         valorDesconto: item.valorDesconto || 0,
         quantidade: item.quantidade,
+        diferimentoIcms: dadosNFe.destinatario?.diferimentoIcms === true,
       })
 
       const temSt = (preenchido.icmsStBase ?? 0) > 0
