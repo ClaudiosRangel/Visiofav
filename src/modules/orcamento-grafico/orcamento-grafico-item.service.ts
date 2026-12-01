@@ -28,6 +28,7 @@ import { prisma } from '../../lib/prisma'
 import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
 import { chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
+import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
   type ParamsOrcamento,
@@ -367,6 +368,9 @@ export async function montarAcabamentosRicos(
         tempoFixoHoras: it.tempoFixoHoras,
         tempoVarHoras: it.tempoVarHoras,
         fatorOperacao: it.fatorOperacao,
+        // Centro da atividade: usado depois para a produção por faixa de tiragem e a velocidade em
+        // metros (cortadeira). O motor ignora este campo.
+        centroProducaoId: (cad as { centroProducaoId?: string | null } | undefined)?.centroProducaoId ?? null,
       }
       // Req 7.4 — restrição selecionada sobrepõe acerto/operação no CT.
       if (it.restricaoAcabamentoId) {
@@ -758,7 +762,52 @@ export async function montarParamsDoItem(
     }
   }
 
+  await ajustarProducaoDasMaquinas(empresaId, params, maquina)
+
   return params
+}
+
+/**
+ * Produção/hora como no sistema de referência (ver `producao-maquina.ts`): faixas por tiragem na
+ * impressão e nas atividades por hora de máquina, e cortadeira em metros por hora. Só age quando o
+ * centro tem faixas cadastradas ou velocidade em METROS_HORA; senão nada muda (não-regressão).
+ */
+async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcamento, maquina: any): Promise<void> {
+  const aprov = Number(params.aproveitamentoManual)
+  const folhas = aprov > 0 && params.quantidade > 0 ? Math.ceil(params.quantidade / aprov) : null
+  const comprimentoFolhaMm = Number(params.maquinaImpressao.formatoAltura) || null
+
+  // Impressão: faixa pela quantidade de folhas.
+  const faixasImp = lerFaixas((maquina as { producaoPorTiragem?: unknown }).producaoPorTiragem)
+  if (faixasImp.length > 0 && folhas) {
+    const v = producaoPorFaixa(faixasImp, folhas)
+    if (v) params.maquinaImpressao.velocidade = v
+  }
+
+  const acabs = (params.acabamentos ?? []) as Array<Record<string, unknown>>
+  const ids = [...new Set(acabs.map((a) => a.centroProducaoId).filter((x): x is string => typeof x === 'string' && x !== ''))]
+  if (ids.length === 0) return
+  const centros = await prisma.centroProducao.findMany({
+    where: { empresaId, id: { in: ids } },
+    select: { id: true, unidadeVelocidade: true, producaoPorTiragem: true },
+  })
+  const porId = new Map(centros.map((c) => [c.id, c]))
+  for (const a of acabs) {
+    if (a.naturezaCusto !== 'HORA_MAQUINA' || typeof a.centroProducaoId !== 'string') continue
+    const c = porId.get(a.centroProducaoId)
+    if (!c) continue
+    const porProduto = a.unidadeBase === 'PRODUTO'
+    const faixas = lerFaixas(c.producaoPorTiragem)
+    const chave = porProduto ? params.quantidade : folhas
+    if (faixas.length > 0 && chave) {
+      const v = producaoPorFaixa(faixas, chave)
+      if (v) a.producaoHora = v
+    }
+    if (c.unidadeVelocidade === 'METROS_HORA' && !porProduto) {
+      const fph = folhasPorHoraDeMetros(Number(a.producaoHora), comprimentoFolhaMm)
+      if (fph) a.producaoHora = fph
+    }
+  }
 }
 
 /**

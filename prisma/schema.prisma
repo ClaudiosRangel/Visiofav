@@ -3069,6 +3069,9 @@ model CentroProducao {
   // Preço da matriz (chapa) de impressão desta máquina — 1 chapa por cor no Material Direto
   // do orçamento quando o item não informa a matriz (paridade: KBA R$ 35,20/chapa).
   precoMatriz            Decimal? @map("preco_matriz") @db.Decimal(14, 4)
+  // Produção/hora por faixa de tiragem [{ tiragem, producaoHora }] — interpolada no orçamento
+  // (paridade: AFT70 27.000/h até 90.000 peças, 40.000/h até 200.000). Vazio = produção fixa.
+  producaoPorTiragem     Json?    @map("producao_por_tiragem")
   posicao         Int            @default(0)
   status          Boolean        @default(true)
   // Quando false, o centro nÃ£o Ã© listado no painel de ProgramaÃ§Ã£o (nem

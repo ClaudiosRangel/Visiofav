@@ -2942,6 +2942,10 @@ async function main() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "disponivel_quadro_producao" BOOLEAN NOT NULL DEFAULT true`)
   // Trava de produção simultânea por máquina (default false = uma OP por vez).
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "permite_producao_simultanea" BOOLEAN NOT NULL DEFAULT false`)
+  // Colunas do orçamento usadas pelo client Prisma no seed de centros logo abaixo (o update devolve
+  // todas as colunas do model; sem elas o seed falhava no 1º deploy). Repetidas mais adiante; idempotente.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "preco_matriz" DECIMAL(14,4)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "producao_por_tiragem" JSONB`)
   console.log('✅ centro_producao: campos velocidade, unidade_velocidade, formato_folha_largura, formato_folha_altura, pinca_mm, disponivel_programacao, disponivel_quadro_producao adicionados')
 
   // =========================================================================
@@ -4855,6 +4859,8 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "fator_operacao_impressao" DECIMAL(8,4)`)
   // Preço da matriz (chapa) de impressão da máquina — 1 chapa por cor no MD do orçamento.
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "preco_matriz" DECIMAL(14,4)`)
+  // Produção/hora por faixa de tiragem (interpolada no orçamento).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "producao_por_tiragem" JSONB`)
 
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "suporte_grafico" (
     "id" TEXT PRIMARY KEY,
