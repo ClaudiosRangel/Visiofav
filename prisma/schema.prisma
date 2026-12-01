@@ -3066,6 +3066,9 @@ model CentroProducao {
   // folhas puras. Multiplica as folhas no tempo variÃ¡vel (nÃ£o no acerto).
   // Ausente/null â†’ fator 1 (comportamento legado). Calibrado 15.086 = 3,826.
   fatorOperacaoImpressao Decimal? @map("fator_operacao_impressao") @db.Decimal(8, 4)
+  // Preço da matriz (chapa) de impressão desta máquina — 1 chapa por cor no Material Direto
+  // do orçamento quando o item não informa a matriz (paridade: KBA R$ 35,20/chapa).
+  precoMatriz            Decimal? @map("preco_matriz") @db.Decimal(14, 4)
   posicao         Int            @default(0)
   status          Boolean        @default(true)
   // Quando false, o centro nÃ£o Ã© listado no painel de ProgramaÃ§Ã£o (nem

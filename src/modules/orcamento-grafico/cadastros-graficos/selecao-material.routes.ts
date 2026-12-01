@@ -3,11 +3,8 @@ import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { authenticate } from '../../../middleware/authenticate'
-import {
-  calcularSelecaoMaterial,
-  type NaturezaSelecaoMaterial,
-  type UnidadeCustoMaterial,
-} from './material-selecao.service'
+import { calcularSelecaoMaterial } from './material-selecao.service'
+import { areaImpressaDoItem, naturezaDoMaterial, unidadeDoMaterial } from './recalculo-selecoes.service'
 import { somarCustoPlanos } from './custo-plano.service'
 import { refletirSelecoesNoJson } from './selecao-material-json'
 
@@ -71,24 +68,7 @@ const n = (v: unknown): number | null => {
   return Number.isFinite(x) ? x : null
 }
 
-function naturezaDoMaterial(tipoMaterial: string | null): NaturezaSelecaoMaterial {
-  if (tipoMaterial === 'COLA') return 'COLA'
-  if (tipoMaterial === 'ACONDICIONAMENTO') return 'CAIXA'
-  if (tipoMaterial === 'REVESTIMENTO_KG') return 'VERNIZ'
-  return 'OUTRO'
-}
 
-function unidadeDoMaterial(u: string | null): UnidadeCustoMaterial {
-  return u === 'KG' || u === 'M2' || u === 'UN' || u === 'M' ? u : 'UN'
-}
-
-/** Área impressa (m²) = peso do papel ÷ gramatura (= folhas × formato). 0 quando indisponível. */
-function areaImpressaDoItem(resultado: unknown, gramatura: unknown): number {
-  const r = resultado as { papel?: { pesoKg?: unknown } } | null
-  const peso = Number(r?.papel?.pesoKg)
-  const gram = Number(gramatura)
-  return Number.isFinite(peso) && peso > 0 && Number.isFinite(gram) && gram > 0 ? (peso * 1000) / gram : 0
-}
 
 function paraResposta(s: {
   id: string

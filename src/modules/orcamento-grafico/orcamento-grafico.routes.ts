@@ -81,6 +81,7 @@ import {
   type MaterialAcabamentoVinculo,
 } from './calculo-grafico/materiais-computados.service'
 import { converterOrcamentoEmPedido, ConversaoError } from './handoff-comercial/converter-orcamento.service'
+import { recalcularSelecoesDoItem } from './cadastros-graficos/recalculo-selecoes.service'
 import { obterConfigTemplate, TemplatePropostaError } from './template-proposta.service'
 import { enriquecerCnpj } from '../prospeccao/provider'
 import { verificarPermissaoComercial } from './permissoes-comercial.routes'
@@ -622,6 +623,9 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     tabelaMargemId: body.tabelaMargemId ?? null,
     // Req 10 (Task 19) — matriz entra no MD como custo fixo (via itensDiversos no service).
     matriz: body.matriz ?? undefined,
+    // Acondicionamento + conteúdo por volume → custo das caixas no MD (paridade).
+    acondicionamento: (body.acondicionamento ?? null) as ItemOrcamentoInput['acondicionamento'],
+    conteudoVolume: body.conteudoVolume ?? null,
     // Req 11 (Task 19) — modo de tinta (COBERTURA = legado; CONSUMO_DIRETO = direto no MD).
     // Se CONSUMO_DIRETO vier com consumo/preço 0 (ex.: item migrado sem consumo
     // direto informado), trata como COBERTURA — senão o motor zeraria a tinta.
@@ -667,6 +671,31 @@ function fechamentoDoResultado(
   }
 }
 
+/**
+ * Refaz o consumo das seleções de material do item com o resultado do cálculo (área/tiragem atuais)
+ * e coloca o Json atualizado em `body.materiaisAcabamento` (sem o campo no body, parte do gravado).
+ * Item puxado de cálculo continua sem somar no preço (âncora).
+ */
+async function recalcularMateriaisDoItem(
+  empresaId: string,
+  itemId: string,
+  body: ItemOrcamentoBody,
+  resultado: ResultadoOrcamento,
+): Promise<void> {
+  const atual = await prisma.itemOrcamentoGrafico.findFirst({
+    where: { id: itemId, empresaId },
+    select: { materiaisAcabamento: true, calculoGraficoOrigemId: true },
+  })
+  if (!atual) return
+  const novo = await recalcularSelecoesDoItem(empresaId, itemId, resultado, {
+    gramatura: body.gramatura,
+    quantidade: body.quantidade,
+    itemPuxado: !!atual.calculoGraficoOrigemId,
+    materiaisJson: body.materiaisAcabamento !== undefined ? body.materiaisAcabamento : atual.materiaisAcabamento,
+  })
+  if (Array.isArray(novo)) body.materiaisAcabamento = novo as ItemOrcamentoBody['materiaisAcabamento']
+}
+
 /** Campos persistidos de um item (reaproveitado por POST /:id/itens e PUT). */
 /**
  * Preenche no `body` o formato de corte (folha real) e o aproveitamento manual
@@ -677,13 +706,26 @@ function fechamentoDoResultado(
 async function preservarEngenhariaDoItem(body: ItemOrcamentoBody, itemId: string): Promise<void> {
   try {
     const rows = await prisma.$queryRawUnsafe<
-      Array<{ formato_corte_largura_mm: unknown; formato_corte_altura_mm: unknown; aproveitamento_manual: unknown }>
+      Array<{
+        formato_corte_largura_mm: unknown
+        formato_corte_altura_mm: unknown
+        aproveitamento_manual: unknown
+        acondicionamento: unknown
+        conteudo_volume: unknown
+      }>
     >(
-      `SELECT formato_corte_largura_mm, formato_corte_altura_mm, aproveitamento_manual FROM item_orcamento_grafico WHERE id = $1`,
+      `SELECT formato_corte_largura_mm, formato_corte_altura_mm, aproveitamento_manual, acondicionamento, conteudo_volume FROM item_orcamento_grafico WHERE id = $1`,
       itemId,
     )
     const p = rows[0]
     if (!p) return
+    // Acondicionamento/conteúdo por volume (entram no custo das caixas): ausentes no body = mantém os gravados.
+    if (body.acondicionamento === undefined && Array.isArray(p.acondicionamento)) {
+      body.acondicionamento = p.acondicionamento as ItemOrcamentoBody['acondicionamento']
+    }
+    if (body.conteudoVolume === undefined && p.conteudo_volume != null && Number(p.conteudo_volume) >= 1) {
+      body.conteudoVolume = Number(p.conteudo_volume)
+    }
     if (body.formatoCorteLarguraMm == null && p.formato_corte_largura_mm != null) {
       body.formatoCorteLarguraMm = Number(p.formato_corte_largura_mm)
     }
@@ -6158,6 +6200,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     aplicarMateriaisComputadosAoResultado(
       resultado,
       somarMateriaisComputados(body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined),
+      body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined,
     )
 
     // Item + cálculo próprio na MESMA transação (paridade: item criado do zero já nasce
@@ -6670,12 +6713,16 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // motor sobrescrever o valor fiel do Calcgraf).
     await ancorarCustoCalcgraf(user.empresaId, itemId, resultado)
 
+    // Consumo dos materiais escolhidos refeito com a área/tiragem deste cálculo (não fica congelado).
+    await recalcularMateriaisDoItem(user.empresaId, itemId, body, resultado)
+
     // Req 6.3/6.6 — soma ADITIVA dos materiais computados POR CIMA, DEPOIS da
     // ancoragem: NÃO substitui a âncora (valor de origem); apenas adiciona o
     // delta dos materiais ao MD/custo de produção/preço. Delta 0 = não-regressão.
     aplicarMateriaisComputadosAoResultado(
       resultado,
       somarMateriaisComputados(body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined),
+      body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined,
     )
 
     const item = await prisma.itemOrcamentoGrafico.update({
@@ -6802,11 +6849,15 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // prévia de edição (StepRevisao) e o valor persistido batem com o Calcgraf.
     await ancorarCustoCalcgraf(user.empresaId, itemId, resultado)
 
+    // Consumo dos materiais escolhidos refeito com a área/tiragem deste cálculo (não fica congelado).
+    await recalcularMateriaisDoItem(user.empresaId, itemId, body, resultado)
+
     // Req 6.3/6.6 — soma ADITIVA dos materiais computados DEPOIS da ancoragem
     // (não substitui a âncora; só adiciona o delta). Delta 0 = não-regressão.
     aplicarMateriaisComputadosAoResultado(
       resultado,
       somarMateriaisComputados(body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined),
+      body.materiaisAcabamento as MaterialAcabamentoVinculo[] | null | undefined,
     )
 
     const fech = fechamentoDoResultado(resultado, body.margemSelecionada)
@@ -6815,6 +6866,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { id: itemId },
       data: {
         resultadoCalculo: resultado as any,
+        ...(Array.isArray(body.materiaisAcabamento) ? { materiaisAcabamento: body.materiaisAcabamento as any } : {}),
         margemSelecionada: fech.margemSelecionada,
         custoProducao: fech.custoProducao,
         valorTotal: fech.valorTotal,

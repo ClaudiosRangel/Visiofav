@@ -4853,6 +4853,8 @@ async function seedMateriaisFromOPs() {
   // Fator de folhas-equivalentes na operação de impressão (paridade Calcgraf —
   // calibração golden 15.086). Ausente/null → fator 1 (comportamento legado).
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "fator_operacao_impressao" DECIMAL(8,4)`)
+  // Preço da matriz (chapa) de impressão da máquina — 1 chapa por cor no MD do orçamento.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "preco_matriz" DECIMAL(14,4)`)
 
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "suporte_grafico" (
     "id" TEXT PRIMARY KEY,

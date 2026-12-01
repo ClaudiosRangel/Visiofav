@@ -56,6 +56,9 @@ export interface SaidaSelecaoMaterial {
 
 const MOTIVO_TIPOS_INFORMATIVOS = 'funcionamento exato a verificar'
 
+/** Consumo de cola por metro de linha (g/m) — padrão observado em todos os cálculos de cola da base. */
+export const CONSUMO_COLA_G_POR_M = 0.3
+
 /** Arredonda a 4 casas (mesma estratégia Math.round dos módulos de consumo). */
 function arred4(n: number): number {
   return Math.round(n * 10000) / 10000
@@ -159,8 +162,16 @@ export function calcularSelecaoMaterial(entrada: EntradaSelecaoMaterial): SaidaS
     case 4:
       return montar(arred4(p1.valor * tir.valor), 'UN', true, true)
 
-    case 2:
-    case 3: {
+    case 3:
+      // Linha de cola (param1 = largura/comprimento da linha em mm por peça), material em KG:
+      // kg = tiragem × param1/1000 (m) × consumo por metro. Paridade: todos os cálculos de
+      // Cola Branca da base usam 0,3 g/m (cálculo 15654: 120.000 × 0,145 m × 0,0003 = 5,22 kg).
+      if (entrada.unidadeCusto === 'KG' && p1.valor > 0) {
+        const kg = arred4(tir.valor * (p1.valor / 1000) * (CONSUMO_COLA_G_POR_M / 1000))
+        return montar(kg, 'KG', true, true)
+      }
+    // falls through
+    case 2: {
       const motivo = [MOTIVO_TIPOS_INFORMATIVOS, ...motivos].join('; ')
       return {
         consumo: null,

@@ -27,6 +27,7 @@
 import { prisma } from '../../lib/prisma'
 import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
+import { chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import {
   calcularOrcamentoGrafico,
   type ParamsOrcamento,
@@ -128,6 +129,14 @@ export interface ItemOrcamentoInput {
    * idêntico ao legado (não-regressão).
    */
   matriz?: { quantidade: number; precoUnitario: number }
+
+  /**
+   * Acondicionamento escolhido no item (ex.: Caixa Padrão) + conteúdo por volume. Com os dois,
+   * o custo entra no MD: caixas = arredonda para cima (tiragem ÷ conteúdo) × preço do material
+   * de acondicionamento do cadastro (mesmo nome). Paridade: cálculo 15654 (286 caixas × 7,70).
+   */
+  acondicionamento?: Array<{ descricao?: string | null }> | null
+  conteudoVolume?: number | null
 
   /**
    * Modo de cálculo da tinta (Req 11 — Task 19).
@@ -318,7 +327,10 @@ export async function montarAcabamentosRicos(
   const resolvidos: any[] = []
   for (const it of itens) {
     const cad = it.acabamentoId ? porId.get(it.acabamentoId) : undefined
-    const natureza = it.naturezaCusto ?? (cad?.naturezaCusto as string | undefined) ?? 'HORA_MAQUINA'
+    // A natureza vem do cadastro da atividade (fonte de verdade); o valor gravado no item é só
+    // fallback. Assim, corrigir o cadastro (ex.: Laminação passou de material para hora de
+    // máquina) vale para os itens já gravados, que guardam uma cópia antiga da natureza.
+    const natureza = (cad?.naturezaCusto as string | undefined) ?? it.naturezaCusto ?? 'HORA_MAQUINA'
     const nome = it.nome ?? cad?.nome ?? 'Acabamento'
 
     if (natureza === 'MATERIAL_KG') {
@@ -359,11 +371,17 @@ export async function montarAcabamentosRicos(
       // Req 7.4 — restrição selecionada sobrepõe acerto/operação no CT.
       if (it.restricaoAcabamentoId) {
         const r = restricaoPorId.get(it.restricaoAcabamentoId)
+        // Só sobrepõe quando a restrição tem tempo próprio (> 0). As restrições importadas
+        // vêm com tempo 0 (no sistema de referência a restrição não leva tempo): sobrepor
+        // com 0 zerava o custo da máquina (AFT70/Bobst no orçamento 33).
         if (r) {
           const acertoMin = Number(r.tempoAcertoMin)
-          acab.tempoPrimeiroAcertoMin = acertoMin
-          acab.tempoPorAcertoMin = acertoMin
-          acab.tempoVarHoras = Number(r.tempoOperacaoMin) / 60
+          const operacaoMin = Number(r.tempoOperacaoMin)
+          if (acertoMin > 0) {
+            acab.tempoPrimeiroAcertoMin = acertoMin
+            acab.tempoPorAcertoMin = acertoMin
+          }
+          if (operacaoMin > 0) acab.tempoVarHoras = operacaoMin / 60
         }
       }
       resolvidos.push(acab)
@@ -570,6 +588,37 @@ export async function montarParamsDoItem(
       descricao: 'Matriz de Impressão',
       valor: input.matriz.quantidade * input.matriz.precoUnitario,
     })
+  } else {
+    // Sem matriz informada: 1 chapa por cor × preço da matriz cadastrado na máquina (quando houver).
+    const precoMatriz = Number((maquina as { precoMatriz?: unknown }).precoMatriz ?? 0)
+    const chapas = chapasDeMatriz(input.cores)
+    if (precoMatriz > 0 && chapas > 0) {
+      itensDiversosCombinados.push({
+        descricao: `Matriz de Impressão (${chapas} chapa${chapas > 1 ? 's' : ''})`,
+        valor: Math.round(chapas * precoMatriz * 100) / 100,
+      })
+    }
+  }
+  // Acondicionamento (ex.: Caixa Padrão): caixas × preço do material de acondicionamento do cadastro.
+  const volumes = quantidadeVolumes(input.quantidade, input.conteudoVolume)
+  const nomesAcond = (input.acondicionamento ?? [])
+    .map((a) => (typeof a?.descricao === 'string' ? a.descricao.trim() : ''))
+    .filter((d) => d !== '')
+  if (volumes > 0 && nomesAcond.length > 0) {
+    const materiais = await prisma.materialAcabamento.findMany({
+      where: { empresaId, ativo: true, tipoMaterial: 'ACONDICIONAMENTO' },
+      select: { nome: true, valorReferencia: true },
+    })
+    const porNome = new Map(materiais.map((m) => [normalizarNome(m.nome), Number(m.valorReferencia ?? 0)]))
+    for (const nome of nomesAcond) {
+      const preco = porNome.get(normalizarNome(nome)) ?? 0
+      if (preco > 0) {
+        itensDiversosCombinados.push({
+          descricao: `${nome} (${volumes} un)`,
+          valor: Math.round(volumes * preco * 100) / 100,
+        })
+      }
+    }
   }
   if (tintaConsumoDireto) {
     itensDiversosCombinados.push({
@@ -722,7 +771,16 @@ export async function calcularItem(
   input: ItemOrcamentoInput,
 ): Promise<ResultadoOrcamento> {
   const params = await montarParamsDoItem(empresaId, input)
-  return calcularOrcamentoGrafico(params)
+  const resultado = calcularOrcamentoGrafico(params)
+  // Detalhe (só exibição) dos itens fixos que o motor somou no MD: matriz, acondicionamento,
+  // itens diversos. O total já está em `materialDireto`; aqui só fica a lista para a tela.
+  if (params.itensDiversos && params.itensDiversos.length > 0) {
+    ;(resultado as unknown as Record<string, unknown>).itensDiversosDetalhe = params.itensDiversos.map((i) => ({
+      descricao: i.descricao,
+      valor: Math.round(Number(i.valor) * 100) / 100,
+    }))
+  }
+  return resultado
 }
 
 // ============================================================================

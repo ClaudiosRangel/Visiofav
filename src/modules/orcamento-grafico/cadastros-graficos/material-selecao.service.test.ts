@@ -107,7 +107,15 @@ describe('calcularSelecaoMaterial — tipoParam 4 (proporcional à tiragem)', ()
 })
 
 describe('calcularSelecaoMaterial — informativos 2 e 3', () => {
-  it.each([2, 3])('tipoParam %i nunca altera custo', (t) => {
+  it('tipoParam 3 em KG (linha de cola): tiragem × mm/1000 × 0,3 g/m — caso 15654 = 5,22 kg', () => {
+    const r = calcularSelecaoMaterial(base({ tipoParam: 3, param1: 145, tiragem: 120000, unidadeCusto: 'KG', precoUnitario: 29.15 }))
+    expect(r.consumo).toBe(5.22)
+    expect(r.custo).toBeCloseTo(152.163, 3)
+    expect(r.aplicaNoPreco).toBe(true)
+    expect(r.situacaoParametro).toBe('VALIDADO')
+  })
+
+  it.each([2, 3])('tipoParam %i fora do caso de cola em KG nunca altera custo', (t) => {
     const r = calcularSelecaoMaterial(base({ tipoParam: t, param1: 5, precoUnitario: 99 }))
     expect(r.custo).toBe(0)
     expect(r.consumo).toBeNull()

@@ -89,10 +89,23 @@ export interface ResultadoComCusto {
 export function aplicarMateriaisComputadosAoResultado<T extends ResultadoComCusto>(
   resultado: T,
   delta: number,
+  materiais?: MaterialAcabamentoVinculo[] | null,
 ): T {
   if (!Number.isFinite(delta) || delta <= 0) return resultado
 
   const arred2 = (n: number) => Math.round(n * 100) / 100
+
+  // Detalhe para a tela (só exibição): cada material somado no MD, com quantidade e preço.
+  if (materiais && materiais.length > 0) {
+    ;(resultado as unknown as Record<string, unknown>).materiaisComputados = materiais
+      .filter((m) => m?.computarCusto === true)
+      .map((m) => {
+        const quantidade = normalizarNaoNegativo(m.quantidade)
+        const valorUnitario = normalizarNaoNegativo(m.valorUnitario)
+        return { nome: String(m.nome ?? 'Material'), quantidade, valorUnitario, subtotal: arred2(quantidade * valorUnitario) }
+      })
+      .filter((m) => m.subtotal > 0)
+  }
 
   const custoTotalAtual = Number(resultado.custoTotal ?? resultado.custoProducao ?? 0)
   const precoAtual = Number(resultado.precoVenda ?? 0)
