@@ -24,7 +24,8 @@ export type TipoEvento =
   | '210220'  // Desconhecimento da Operação
   | '210240'  // Operação Não Realizada
 
-export type Finalidade = 1 | 2 | 3 | 4
+/** 1 normal, 2 complementar, 3 ajuste, 4 devolução, 5 nota de crédito, 6 nota de débito (NT 2025.002). */
+export type Finalidade = 1 | 2 | 3 | 4 | 5 | 6
 // 1=Normal, 2=Complementar, 3=Ajuste, 4=Devolução
 
 export type TipoOperacao = 0 | 1

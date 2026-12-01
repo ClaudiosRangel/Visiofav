@@ -101,6 +101,8 @@ export interface EntradaApuracao {
   saldoAnterior: Valores
   /** Ressarcimento solicitado nesta competência (limitado ao saldo a recuperar). */
   ressarcimento?: Valores
+  /** Saldo credor de PIS/Cofins (até 2026) usado para pagar CBS nesta competência (LC 214, art. 378). */
+  compensacaoPisCofins?: number
 }
 
 export interface ResultadoTributo {
@@ -115,6 +117,8 @@ export interface ResultadoTributo {
   ressarcimento: number
   /** Saldo credor que segue para a próxima competência. */
   saldoTransportar: number
+  /** CBS: parte do valor a pagar compensada com saldo de PIS/Cofins até 2026 (art. 378). IBS: sempre 0. */
+  compensacaoPisCofins?: number
 }
 
 export interface ResultadoApuracao {
@@ -158,7 +162,21 @@ export function calcularApuracao(e: EntradaApuracao): ResultadoApuracao {
   const cbs = apurarTributo(e.debitos.cbs, e.estornos.cbs, e.creditos.cbs, e.saldoAnterior.cbs, ress.cbs, informativo)
   if (r2(ress.ibs) > ibs.saldoCredor) throw new ApuracaoError(400, `Ressarcimento de IBS maior que o saldo a recuperar (${ibs.saldoCredor.toFixed(2)})`)
   if (r2(ress.cbs) > cbs.saldoCredor) throw new ApuracaoError(400, `Ressarcimento de CBS maior que o saldo a recuperar (${cbs.saldoCredor.toFixed(2)})`)
+  // Saldo credor de PIS/Cofins até 2026 compensa só a CBS a pagar (art. 378); nunca o IBS.
+  const comp = r2(Math.max(0, e.compensacaoPisCofins ?? 0))
+  if (comp > 0) {
+    if (informativo) throw new ApuracaoError(400, 'O saldo de PIS/Cofins só compensa CBS a partir de 2027')
+    if (comp > cbs.aPagar) throw new ApuracaoError(400, `Compensação de PIS/Cofins maior que a CBS a pagar (${cbs.aPagar.toFixed(2)})`)
+  }
+  cbs.compensacaoPisCofins = comp
+  cbs.aPagar = r2(cbs.aPagar - comp)
+  ibs.compensacaoPisCofins = 0
   return { informativo, ibs, cbs }
+}
+
+/** Quanto do saldo de PIS/Cofins pode compensar nesta competência (menor entre o saldo e a CBS a pagar). */
+export function compensacaoMaxima(saldoDisponivel: number, cbsAPagar: number): number {
+  return r2(Math.max(0, Math.min(saldoDisponivel, cbsAPagar)))
 }
 
 /** Soma os documentos emitidos: saídas viram débito; entradas emitidas pela empresa estornam o débito. */

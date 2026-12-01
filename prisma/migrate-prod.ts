@@ -5332,6 +5332,8 @@ async function seedMateriaisFromOPs() {
     CONSTRAINT "apuracao_ibs_cbs_pkey" PRIMARY KEY ("id")
   )`)
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "apuracao_ibs_cbs_empresa_id_competencia_key" ON "apuracao_ibs_cbs"("empresa_id", "competencia")`)
+  // Fase 5.6 — CBS compensada com saldo credor de PIS/Cofins até 2026.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "apuracao_ibs_cbs" ADD COLUMN IF NOT EXISTS "compensacao_pis_cofins" DECIMAL(15,2) NOT NULL DEFAULT 0`)
   console.log('✅ Orçamento Repetição: cliente_doc/cliente_codigo/engenharia_completa/engenharia_pendentes em calculo_grafico + tipo em orcamento_grafico + codigo_calcgraf em cliente')
 
   // ── Decomposição real de custo por componente (tabela CalculoSTC do Calcgraf) ──

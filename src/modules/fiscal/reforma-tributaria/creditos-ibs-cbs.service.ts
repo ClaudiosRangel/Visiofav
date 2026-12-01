@@ -61,6 +61,9 @@ export async function sincronizarCreditos(empresaId: string, limite = 500): Prom
       continue
     }
     const semDireito = p.manifestacao != null && MANIFESTACAO_SEM_DIREITO.has(p.manifestacao)
+    // Nota de crédito do fornecedor (finNFe 5, NT 2025.002) reduz o imposto dele e, na mesma medida, o crédito
+    // da empresa: entra com valores negativos. Nota de débito (6), complementar (2) e ajuste (3) somam.
+    const sinal = nota.finNFe === 5 ? -1 : 1
     const dados = nota.itens.map((i) => ({
       empresaId,
       xmlImportadoId: p.id,
@@ -75,12 +78,12 @@ export async function sincronizarCreditos(empresaId: string, limite = 500): Prom
       cfop: i.cfop,
       cst: i.cst.slice(0, 3),
       cClassTrib: i.cClassTrib.slice(0, 6),
-      valorBase: i.valorBase,
-      valorIbsUf: i.valorIbsUf,
-      valorIbsMun: i.valorIbsMun,
-      valorCbs: i.valorCbs,
+      valorBase: sinal * i.valorBase,
+      valorIbsUf: sinal * i.valorIbsUf,
+      valorIbsMun: sinal * i.valorIbsMun,
+      valorCbs: sinal * i.valorCbs,
       status: semDireito && i.status !== 'SEM_DESTAQUE' ? 'SEM_DIREITO' : i.status,
-      motivo: semDireito ? `Manifestação: ${p.manifestacao}` : null,
+      motivo: semDireito ? `Manifestação: ${p.manifestacao}` : nota.finNFe === 5 ? 'Nota de crédito do fornecedor (estorna o crédito)' : null,
     }))
     const criados = await prisma.creditoIbsCbs.createMany({ data: dados, skipDuplicates: true })
     r.notasLidas++

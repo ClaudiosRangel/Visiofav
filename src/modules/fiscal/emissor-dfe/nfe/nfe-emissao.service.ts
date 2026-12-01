@@ -237,6 +237,11 @@ export class NFeEmissaoService {
     const itensComTributos: DadosItemNFe[] = []
 
     for (const item of dadosNFe.itens) {
+      // Nota de crédito/débito de IBS/CBS: o item não leva ICMS/IPI/PIS/Cofins.
+      if (item.somenteIbsCbs) {
+        itensComTributos.push(item)
+        continue
+      }
       // Se o item já possui tributos preenchidos manualmente, respeitar
       if (item.icms && item.pis && item.cofins) {
         itensComTributos.push(item)

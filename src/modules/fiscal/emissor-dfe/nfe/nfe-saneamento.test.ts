@@ -23,6 +23,22 @@ describe('normalizarIeDestinatario', () => {
   })
 })
 
+describe('nota de débito/crédito no ide', () => {
+  it('escreve tpNFDebito logo após finNFe só quando finNFe = 6', async () => {
+    const { buildNFeXml } = await import('./nfe-xml-builder')
+    const d = {
+      ...sanearDadosNFe(base()),
+      modelo: 55, serie: 1, nNF: 1, cUF: 33, cNF: '12345678', tpEmis: 1, ambiente: 2, cMunFG: '3304557',
+      naturezaOp: 'AJUSTE', tipoOperacao: 1, finalidade: 6, tpNFDebito: '04', dataEmissao: new Date('2027-01-10T12:00:00Z'),
+    } as unknown as DadosNFe
+    const xml = buildNFeXml(d)
+    expect(xml).toMatch(/<finNFe>6<\/finNFe>\n<tpNFDebito>04<\/tpNFDebito>\n<indFinal>/)
+    expect(xml).not.toContain('<tpNFCredito>')
+    const n = buildNFeXml({ ...d, finalidade: 1 } as DadosNFe)
+    expect(n).not.toContain('<tpNFDebito>')
+  })
+})
+
 describe('sanearDadosNFe', () => {
   it('tira máscara de CNPJ, CEP, IE, telefone, NCM e CFOP e completa número S/N', () => {
     const d = sanearDadosNFe(base())

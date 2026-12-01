@@ -18,6 +18,8 @@ import {
 } from './creditos-ibs-cbs.service'
 import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
 import { ConferenciaFiscoError } from './conferencia-fisco'
+import { NotaAjusteError, TIPOS_NOTA_CREDITO, TIPOS_NOTA_DEBITO } from './nota-ajuste-ibs-cbs'
+import { emitirNotaAjuste } from './nota-ajuste-ibs-cbs.service'
 import { reaplicarReformaNosOrcamentosAbertos } from '../../orcamento-grafico/reforma-tributaria-orcamento.service'
 import { conferenciaFisco, importarArquivoFisco } from './conferencia-fisco.service'
 import {
@@ -31,7 +33,14 @@ import {
   testarCredencial,
 } from './receita-api.service'
 import { ApuracaoError } from './apuracao-ibs-cbs'
-import { fecharApuracao, listarApuracoes, obterApuracao, reabrirApuracao } from './apuracao-ibs-cbs.service'
+import {
+  fecharApuracao,
+  listarApuracoes,
+  obterApuracao,
+  reabrirApuracao,
+  saldoPisCofinsTransicao,
+  salvarSaldoPisCofins,
+} from './apuracao-ibs-cbs.service'
 
 const aliquotaSchema = z.object({
   cbs: z.number().min(0).max(100).optional(),
@@ -249,6 +258,37 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     }
   })
 
+  // ── Notas de crédito e de débito de IBS/CBS (Fase 5.7, NT 2025.002) ─────
+  app.get('/notas-ajuste/tipos', async () => ({ debito: TIPOS_NOTA_DEBITO, credito: TIPOS_NOTA_CREDITO }))
+
+  app.post('/notas-ajuste', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores emitem nota de crédito/débito' })
+    const b = z
+      .object({
+        documentoFiscalId: z.string().uuid(),
+        tipo: z.enum(['CREDITO', 'DEBITO']),
+        codigo: z.string().regex(/^\d{2}$/),
+        percentual: z.number().gt(0).max(1000),
+        cst: z.string().regex(/^\d{3}$/, 'CST com 3 dígitos'),
+        cClassTrib: z.string().regex(/^\d{6}$/, 'Classificação com 6 dígitos'),
+        itens: z.array(z.number().int().positive()).optional(),
+        infAdicionais: z.string().max(2000).optional(),
+        previa: z.boolean().optional(),
+      })
+      .safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: b.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') })
+    try {
+      return await emitirNotaAjuste(user.empresaId, b.data)
+    } catch (err) {
+      if (err instanceof NotaAjusteError) return reply.status(err.statusCode).send({ message: err.message })
+      const e = err as { message?: string; codigo?: number }
+      if (e?.codigo) return reply.status(422).send({ message: e.message })
+      throw err
+    }
+  })
+
   // ── Apuração mensal de IBS/CBS (Fase 5.2) ───────────────────────────────
   const tratarApuracao = (err: unknown, reply: any) => {
     if (err instanceof ApuracaoError) return reply.status(err.statusCode).send({ message: err.message })
@@ -258,6 +298,26 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     const u = await prisma.usuario.findUnique({ where: { id: userId }, select: { perfil: true } })
     return !!u && ['ADMIN', 'SUPER_ADMIN'].includes(u.perfil)
   }
+
+  // Fase 5.6 — saldo credor de PIS/Cofins até 2026 (EFD-Contribuições de dezembro/2026).
+  app.get('/saldo-pis-cofins', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    return saldoPisCofinsTransicao(user.empresaId)
+  })
+
+  app.put('/saldo-pis-cofins', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await exigirAdmin(user.id))) return reply.status(403).send({ message: 'Somente administradores informam o saldo de PIS/Cofins' })
+    const b = z.object({ valor: z.number().min(0).max(1e12), referencia: z.string().max(120).nullable().optional() }).safeParse(request.body)
+    if (!b.success) return reply.status(400).send({ message: 'Informe o valor do saldo' })
+    try {
+      return await salvarSaldoPisCofins(user.empresaId, b.data.valor, b.data.referencia)
+    } catch (err) {
+      return tratarApuracao(err, reply)
+    }
+  })
 
   app.get('/apuracoes', async (request, reply) => {
     const user = request.user as { empresaId?: string }
@@ -286,6 +346,7 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
       .object({
         ressarcimento: z.object({ ibs: z.number().min(0), cbs: z.number().min(0) }).optional(),
         enquadramento: z.enum(['CONFORMIDADE', 'ART40', 'DEMAIS']).optional(),
+        compensacaoPisCofins: z.number().min(0).optional(),
       })
       .safeParse(request.body ?? {})
     if (!b.success) return reply.status(400).send({ message: 'Dados inválidos' })

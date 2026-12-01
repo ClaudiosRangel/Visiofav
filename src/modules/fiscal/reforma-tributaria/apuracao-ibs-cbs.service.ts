@@ -30,6 +30,8 @@ export interface DocumentoApurado {
   numero: number | null
   origem: 'VIZOR' | 'XML_IMPORTADO'
   tipo: 'DEBITO' | 'ESTORNO'
+  /** finNFe: 1 normal, 2 complementar, 3 ajuste, 4 devolução, 5 nota de crédito, 6 nota de débito. */
+  finalidade: number
   dataEmissao: Date
   destinatario: string | null
   valorBase: number
@@ -76,6 +78,7 @@ export async function documentosDaCompetencia(empresaId: string, competencia: st
       numero: e.numero,
       origem: 'VIZOR',
       tipo: d.tpNF === 0 ? 'ESTORNO' : 'DEBITO',
+      finalidade: d.finNFe,
       dataEmissao: d.dataEmissao,
       destinatario: e.destRazao,
       valorBase: d.valorBase,
@@ -106,6 +109,7 @@ export async function documentosDaCompetencia(empresaId: string, competencia: st
         numero: Number(d.chaveAcesso.slice(25, 34)) || null,
         origem: 'XML_IMPORTADO',
         tipo: d.tpNF === 0 ? 'ESTORNO' : 'DEBITO',
+      finalidade: d.finNFe,
         dataEmissao: d.dataEmissao,
         destinatario: null,
         valorBase: d.valorBase,
@@ -310,4 +314,41 @@ export async function reabrirApuracao(empresaId: string, competencia: string) {
 export async function listarApuracoes(empresaId: string) {
   const regs = await prisma.apuracaoIbsCbs.findMany({ where: { empresaId }, orderBy: { competencia: 'desc' }, take: 60 })
   return regs.map((a) => ({ id: a.id, competencia: a.competencia, documentos: a.documentos, fechadoEm: a.fechadoEm, ressarcimentoLimite: a.ressarcimentoLimite, ...valoresDoRegistro(a) }))
+}
+
+// ── Fase 5.6 — saldo credor de PIS/Cofins até 2026 compensando a CBS (LC 214, art. 378) ──
+
+const CHAVE_SALDO_PIS = 'fiscal.rtc.saldoPisCofins2026'
+
+/** Saldo informado (EFD-Contribuições de dezembro/2026), já usado nas apurações fechadas e o disponível. */
+export async function saldoPisCofinsTransicao(empresaId: string) {
+  const [p, usado] = await Promise.all([
+    prisma.parametro.findFirst({ where: { empresaId, chave: CHAVE_SALDO_PIS }, select: { valor: true } }),
+    prisma.apuracaoIbsCbs.aggregate({ where: { empresaId }, _sum: { compensacaoPisCofins: true } }),
+  ])
+  let dados: { valor?: number; referencia?: string | null; informadoEm?: string } = {}
+  try {
+    dados = p?.valor ? JSON.parse(p.valor) : {}
+  } catch {
+    dados = {}
+  }
+  const valor = Number(dados.valor ?? 0) || 0
+  const utilizado = r2(Number(usado._sum.compensacaoPisCofins ?? 0))
+  return { informado: !!p, valor: r2(valor), referencia: dados.referencia ?? null, informadoEm: dados.informadoEm ?? null, utilizado, disponivel: r2(Math.max(0, valor - utilizado)) }
+}
+
+/** Informa o saldo credor de PIS/Cofins. Não pode ficar abaixo do que já foi usado nas apurações fechadas. */
+export async function salvarSaldoPisCofins(empresaId: string, valor: number, referencia?: string | null) {
+  if (!(Number.isFinite(valor) && valor >= 0)) throw new ApuracaoError(400, 'Saldo inválido')
+  const atual = await saldoPisCofinsTransicao(empresaId)
+  if (valor + 0.001 < atual.utilizado) {
+    throw new ApuracaoError(409, `Já foram usados ${atual.utilizado.toFixed(2)} em apurações fechadas; o saldo não pode ser menor`)
+  }
+  const json = JSON.stringify({ valor: r2(valor), referencia: referencia?.trim().slice(0, 120) || null, informadoEm: new Date().toISOString() })
+  await prisma.parametro.upsert({
+    where: { empresaId_chave: { empresaId, chave: CHAVE_SALDO_PIS } },
+    create: { empresaId, chave: CHAVE_SALDO_PIS, valor: json },
+    update: { valor: json },
+  })
+  return saldoPisCofinsTransicao(empresaId)
 }

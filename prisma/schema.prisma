@@ -7248,6 +7248,8 @@ model ApuracaoIbsCbs {
   ressarcimentoCbs       Decimal   @default(0) @map("ressarcimento_cbs") @db.Decimal(15, 2)
   saldoTransportarIbs    Decimal   @default(0) @map("saldo_transportar_ibs") @db.Decimal(15, 2)
   saldoTransportarCbs    Decimal   @default(0) @map("saldo_transportar_cbs") @db.Decimal(15, 2)
+  /// CBS paga com saldo credor de PIS/Cofins até 2026 (LC 214, art. 378).
+  compensacaoPisCofins   Decimal   @default(0) @map("compensacao_pis_cofins") @db.Decimal(15, 2)
   ressarcimentoEnquadr   String?   @map("ressarcimento_enquadramento") @db.VarChar(20)
   ressarcimentoData      DateTime? @map("ressarcimento_data")
   ressarcimentoLimite    DateTime? @map("ressarcimento_limite")

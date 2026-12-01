@@ -3,6 +3,7 @@ import fc from 'fast-check'
 import {
   ApuracaoError,
   calcularApuracao,
+  compensacaoMaxima,
   competenciaAnterior,
   competenciaSeguinte,
   extrairIbsCbsDoDocumento,
@@ -103,6 +104,35 @@ describe('calcularApuracao', () => {
         }
       }),
     )
+  })
+})
+
+describe('compensação com saldo de PIS/Cofins (art. 378)', () => {
+  const base = { ano: 2027, debitos: { ibs: 100, cbs: 1000 }, estornos: { ibs: 0, cbs: 0 }, creditos: { ibs: 0, cbs: 200 }, saldoAnterior: { ibs: 0, cbs: 0 } }
+  it('reduz só a CBS a pagar', () => {
+    const r = calcularApuracao({ ...base, compensacaoPisCofins: 300 })
+    expect(r.cbs.aPagar).toBe(500)
+    expect(r.cbs.compensacaoPisCofins).toBe(300)
+    expect(r.ibs.aPagar).toBe(100)
+  })
+  it('não passa da CBS a pagar nem vale em 2026', () => {
+    expect(() => calcularApuracao({ ...base, compensacaoPisCofins: 900 })).toThrow(ApuracaoError)
+    expect(() => calcularApuracao({ ...base, ano: 2026, compensacaoPisCofins: 1 })).toThrow(ApuracaoError)
+  })
+  it('máximo = menor entre o saldo e a CBS a pagar', () => {
+    expect(compensacaoMaxima(5000, 800)).toBe(800)
+    expect(compensacaoMaxima(300, 800)).toBe(300)
+  })
+})
+
+describe('notas de crédito e de débito emitidas (NT 2025.002)', () => {
+  it('nota de crédito (finNFe 5, entrada) estorna o débito; nota de débito (6, saída) soma', () => {
+    const credito = extrairIbsCbsDoDocumento(nfe(0).replace('<finNFe>1</finNFe>', '<finNFe>5</finNFe>'))!
+    const debito = extrairIbsCbsDoDocumento(nfe(1).replace('<finNFe>1</finNFe>', '<finNFe>6</finNFe>'))!
+    expect(credito.finNFe).toBe(5)
+    const t = totalizarDocumentos([debito, credito])
+    expect(t.debitos.cbs).toBe(122)
+    expect(t.estornos.cbs).toBe(122)
   })
 })
 

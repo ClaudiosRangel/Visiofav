@@ -38,9 +38,9 @@
 - [x] 5.3 Crédito condicionado ao pagamento do fornecedor (arts. 47–48): status do crédito (pendente/liberado) por
       split payment, recolhimento do fornecedor ou recolhimento pelo adquirente.
 - [x] 5.4 Conferência com a apuração assistida do Fisco (divergências entre notas emitidas/recebidas e a pré-apuração).
-- [ ] 5.5 Financeiro: split payment (recebimento líquido do imposto) e conciliação; obrigatório a partir de 2028.
-- [ ] 5.6 Saldo de PIS/Cofins até 2026 transportado para compensar a CBS (art. 378).
-- [ ] 5.7 Notas de débito e de crédito de IBS/CBS (NT 2025.002).
+- [ ] 5.5 (aguarda regulamentação do recolhimento na liquidação financeira; obrigatório a partir de 2028) Financeiro: split payment (recebimento líquido do imposto) e conciliação; obrigatório a partir de 2028.
+- [x] 5.6 Saldo de PIS/Cofins até 2026 transportado para compensar a CBS (art. 378).
+- [x] 5.7 Notas de débito e de crédito de IBS/CBS (NT 2025.002).
 
 ## Fase 0 — Regras por operação (motor tributário)
 - [x] 0.1 Simulação das regras da Wega a partir do faturamento real do Calcgraf (`scripts/gerar-regras-tributarias-calcgraf.ts`).

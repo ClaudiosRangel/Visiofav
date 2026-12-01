@@ -52,6 +52,9 @@ export interface DadosNFe extends DadosDocumentoFiscal {
   infAdicionais?: string
   /** Chaves de acesso de NF-e referenciadas (para devolução finNFe=4) */
   nfesReferenciadas?: string[]
+  /** Nota de débito (finNFe 6) e de crédito (finNFe 5) de IBS/CBS: tipo do ajuste (NT 2025.002, 01..09). */
+  tpNFDebito?: string
+  tpNFCredito?: string
   /** Responsável técnico (grupo infRespTec, obrigatório na 4.00) */
   respTec?: DadosRespTec
 }
@@ -100,6 +103,8 @@ export interface DadosItemNFe extends DadosItemDocumento {
   icmsUfDest?: TributosICMSUFDest
   /** Reforma Tributária (NT 2025.002): grupo IBSCBS do item. */
   ibsCbs?: GrupoIbsCbs | null
+  /** Nota de crédito/débito de IBS/CBS: o item leva só o grupo IBSCBS (sem ICMS, IPI, PIS e Cofins — rejeição 1001). */
+  somenteIbsCbs?: boolean
 }
 
 export interface TributosICMS {
@@ -287,7 +292,7 @@ ${dados.dataSaida ? `<dhSaiEnt>${fmtDataHora(dados.dataSaida)}</dhSaiEnt>\n` : '
 <cDV>${dv}</cDV>
 <tpAmb>${dados.ambiente}</tpAmb>
 <finNFe>${dados.finalidade}</finNFe>
-<indFinal>${dados.destinatario?.indIEDest === 9 ? '1' : '0'}</indFinal>
+${dados.finalidade === 6 && dados.tpNFDebito ? `<tpNFDebito>${dados.tpNFDebito}</tpNFDebito>\n` : ''}${dados.finalidade === 5 && dados.tpNFCredito ? `<tpNFCredito>${dados.tpNFCredito}</tpNFCredito>\n` : ''}<indFinal>${dados.destinatario?.indIEDest === 9 ? '1' : '0'}</indFinal>
 <indPres>${dados.indPres ?? 1}</indPres>
 <procEmi>0</procEmi>
 <verProc>VisioFab-1.0.0</verProc>${nfRefBlock}
@@ -416,6 +421,10 @@ export function ratearAcessoriasNFe(dados: DadosNFe): DadosItemNFe[] {
 /** Ordem do leiaute: ICMS, IPI, (II), PIS, COFINS, ICMSUFDest, IBSCBS. */
 function buildImposto(item: DadosItemNFe): string {
   let xml = '<imposto>\n'
+  if (item.somenteIbsCbs) {
+    if (item.ibsCbs) xml += buildGrupoIBSCBS(item.ibsCbs)
+    return xml + '</imposto>'
+  }
   xml += buildICMS(item.icms)
   if (item.ipi) xml += buildIPI(item.ipi)
   xml += buildPIS(item.pis)

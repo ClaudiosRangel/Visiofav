@@ -74,6 +74,20 @@ No orçamento, aba **Fechamento**, aparece o quadro **Reforma Tributária**: val
 - Menu **Fiscal → Obrigações → Diagnóstico do cadastro**: lista clientes e produtos com o que falta (IBGE, CEP, NCM, IE…). Corrija os vermelhos; os amarelos são avisos.
 - No **pedido de venda**, aba Observações: informe **volumes** (quantidade, espécie, pesos) e **vencimentos** (ex.: 28/35/42). Sem vencimentos, vale o prazo do orçamento ou 30 dias por parcela.
 
+## Passo 8 — Saldo de PIS/Cofins de 2026 (uma vez, em janeiro de 2027)
+
+Na **Apuração IBS/CBS**, quadro **"Saldo credor de PIS/Cofins até 2026"** → **Informar saldo**: digite o saldo registrado na EFD-Contribuições de dezembro/2026. Ao fechar cada mês de 2027 em diante, o campo **"Pagar CBS com saldo de PIS/Cofins"** usa esse saldo para abater a CBS a pagar (não abate o IBS). O Vizor controla quanto já foi usado.
+
+## Passo 9 — Nota de crédito ou de débito de IBS/CBS
+
+Menu **Fiscal → NF-e**, na nota autorizada, botão **Crédito/Débito IBS/CBS**:
+
+- **Nota de crédito** (reduz o imposto): ex.: desconto dado depois (04 — Redução de valores), cliente recusou a mercadoria (03 ou 06).
+- **Nota de débito** (aumenta o imposto): ex.: multa e juros cobrados do cliente (04), perda em estoque (07).
+- Informe o percentual da nota original, o CST e a classificação tributária (confirme com a contabilidade), clique em **Ver prévia** e depois **Emitir**.
+
+A nota sai só com IBS/CBS e entra sozinha na apuração do mês (crédito reduz o débito; débito aumenta).
+
 ## Dúvidas comuns
 
 - **"Receita recusou a credencial"**: gere uma credencial nova no Passo 2 e grave de novo.
