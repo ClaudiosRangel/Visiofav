@@ -8,8 +8,10 @@
  *   $env:DATABASE_URL="<conexão>"; node scripts/gravar-regras-tributarias.mjs --empresa <empresaId>           (simula)
  *   $env:DATABASE_URL="<conexão>"; node scripts/gravar-regras-tributarias.mjs --empresa <empresaId> --apply   (grava)
  *
- * Segurança: regra existente (mesma empresa/NCM/CFOP/UF origem/UF destino/regime) nunca é alterada; regras com
- * pendência ficam de fora; cBenef só é gravado se a empresa não tiver configuração; tudo numa transação.
+ * Segurança: regra existente (mesma empresa/NCM/CFOP/UF origem/UF destino/regime) só é alterada com --atualizar, e
+ * apenas quando veio de nota real ("Tributos da NF-e …") e diverge; regras com pendência ficam de fora; cBenef só é
+ * gravado se a empresa não tiver configuração; tudo numa transação.
+ *   … --apply --atualizar   (grava e corrige as regras divergentes das notas reais)
  */
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -44,17 +46,48 @@ async function main() {
   try {
     // 1. Regras
     const candidatas = sim.regras.filter((r) => r.pendencias.length === 0)
-    const existentes = new Set(
-      (await client.query('SELECT ncm, cfop, uf_origem, uf_destino, regime_tributario FROM regra_tributaria WHERE empresa_id = $1', [empresaId])).rows.map(
-        (r) => `${r.ncm}|${r.cfop}|${r.uf_origem}|${r.uf_destino}|${r.regime_tributario}`,
-      ),
-    )
+    const linhasExist = (
+      await client.query(
+        `SELECT id, ncm, cfop, uf_origem, uf_destino, regime_tributario, icms_aliquota, icms_cst, icms_reducao, fcp_aliquota,
+                pis_aliquota, pis_cst, cofins_aliquota, cofins_cst, ipi_aliquota, ipi_cst
+           FROM regra_tributaria WHERE empresa_id = $1`,
+        [empresaId],
+      )
+    ).rows
+    const existentes = new Map(linhasExist.map((r) => [`${r.ncm}|${r.cfop}|${r.uf_origem}|${r.uf_destino}|${r.regime_tributario}`, r]))
+    const atualizar = process.argv.includes('--atualizar')
+    const num = (v) => (v == null ? null : Number(v))
     let criadas = 0
     let jaExistem = 0
+    let atualizadas = 0
     for (const r of candidatas) {
       const k = `${r.ncm}|${r.cfop}|${r.ufOrigem}|${r.ufDestino}|${r.regimeTributario}`
-      if (existentes.has(k)) {
+      const ex = existentes.get(k)
+      if (ex) {
         jaExistem++
+        // --atualizar: corrige SÓ as regras tiradas de nota real (origem "Tributos da NF-e …") que divergem.
+        const daNota = (r.origem ?? []).some((o) => String(o).startsWith('Tributos da NF-e'))
+        const pares = [
+          ['icms_aliquota', num(ex.icms_aliquota), r.icmsAliquota], ['icms_cst', ex.icms_cst, r.icmsCst],
+          ['icms_reducao', num(ex.icms_reducao) ?? 0, r.icmsReducao ?? 0], ['fcp_aliquota', num(ex.fcp_aliquota), r.fcpAliquota ?? null],
+          ['pis_aliquota', num(ex.pis_aliquota), r.pisAliquota], ['pis_cst', ex.pis_cst, r.pisCst],
+          ['cofins_aliquota', num(ex.cofins_aliquota), r.cofinsAliquota], ['cofins_cst', ex.cofins_cst, r.cofinsCst],
+          ['ipi_aliquota', num(ex.ipi_aliquota), r.ipiAliquota], ['ipi_cst', ex.ipi_cst, r.ipiCst],
+        ]
+        const dif = pares.filter(([, a, b]) => String(a ?? '') !== String(b ?? ''))
+        if (daNota && dif.length) {
+          console.log(`Regra ${r.ncm} ${r.cfop} ${r.ufDestino}: ${dif.map(([c, a, b]) => `${c} ${a}→${b}`).join(', ')} (${r.origem[0]})`)
+          if (atualizar) {
+            atualizadas++
+            if (aplicar) {
+              await client.query(
+                `UPDATE regra_tributaria SET ${dif.map(([c], i) => `${c} = $${i + 3}`).join(', ')}, atualizado_em = NOW()
+                  WHERE id = $1 AND empresa_id = $2`,
+                [ex.id, empresaId, ...dif.map(([, , b]) => b)],
+              )
+            }
+          }
+        }
         continue
       }
       criadas++
@@ -69,7 +102,7 @@ async function main() {
           r.ipiAliquota, r.ipiCst],
       )
     }
-    console.log(`Regras: ${candidatas.length} sem pendência → ${criadas} ${aplicar ? 'criadas' : 'a criar'}, ${jaExistem} já existem (não alteradas); ${sim.regras.length - candidatas.length} com pendência ficaram de fora`)
+    console.log(`Regras: ${candidatas.length} sem pendência → ${criadas} ${aplicar ? 'criadas' : 'a criar'}, ${jaExistem} já existem (${atualizar ? `${atualizadas} ${aplicar ? 'corrigidas' : 'a corrigir'}` : 'não alteradas; use --atualizar para corrigir as divergentes'}); ${sim.regras.length - candidatas.length} com pendência ficaram de fora`)
 
     // 2. cBenef por CST
     const cb = (await client.query(`SELECT valor FROM parametro WHERE empresa_id = $1 AND chave = 'fiscal.cBenefPorCst'`, [empresaId])).rows[0]

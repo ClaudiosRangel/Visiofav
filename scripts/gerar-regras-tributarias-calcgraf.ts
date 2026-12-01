@@ -131,6 +131,67 @@ if (existsSync(pastaXml)) {
     }
   }
 }
+// Regra EXATA por NCM × CFOP × UF destino tirada da nota autorizada mais recente: quando existe, vale mais que
+// a média do faturamento do Calcgraf (que mistura notas de alíquotas diferentes).
+interface Exato { data: string; nNF: string; cstIcms: string; pIcms: number; pRed: number; pFcp: number; cstIpi: string | null; pIpi: number; cstPis: string; pPis: number; cstCof: string; pCof: number }
+const exato = new Map<string, Exato>()
+const exatoTodas = new Map<string, Exato[]>()
+if (existsSync(pastaXml)) {
+  const parser = new XMLParser({ ignoreAttributes: false, parseTagValue: false })
+  const lista = <T>(v: T | T[] | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])
+  const n = (v: unknown) => Number(v ?? 0) || 0
+  for (const f of readdirSync(pastaXml).filter((x) => x.toLowerCase().endsWith('.xml'))) {
+    const inf = parser.parse(readFileSync(join(pastaXml, f), 'utf8')).nfeProc?.NFe?.infNFe
+    if (!inf || String(inf.ide?.tpNF) !== '1') continue
+    const uf = String(inf.dest?.enderDest?.UF ?? '')
+    const data = String(inf.ide?.dhEmi ?? '')
+    for (const d of lista(inf.det) as any[]) {
+      const ic = d.imposto?.ICMS ?? {}
+      const g = ic[Object.keys(ic)[0]] ?? {}
+      const ipi = d.imposto?.IPI ?? {}
+      const ipiG = ipi.IPITrib ?? ipi.IPINT ?? {}
+      const pis = d.imposto?.PIS ?? {}
+      const pg = pis[Object.keys(pis)[0]] ?? {}
+      const cof = d.imposto?.COFINS ?? {}
+      const cg = cof[Object.keys(cof)[0]] ?? {}
+      const k = `${String(d.prod.NCM)}|${String(d.prod.CFOP)}|${uf}`
+      // CST 51 = diferimento do cliente (tratado no cadastro do cliente), não é regra da operação.
+      if (String(g.CST ?? '') === '51') continue
+      const lista2 = exatoTodas.get(k) ?? []
+      exatoTodas.set(k, lista2)
+      lista2.push({
+        data,
+        nNF: String(inf.ide?.nNF ?? ''),
+        cstIcms: String(g.CST ?? g.CSOSN ?? '00').padStart(2, '0'),
+        pIcms: n(g.pICMS),
+        pRed: n(g.pRedBC),
+        pFcp: n(g.pFCP),
+        cstIpi: ipiG.CST != null ? String(ipiG.CST).padStart(2, '0') : null,
+        pIpi: n(ipiG.pIPI),
+        cstPis: String(pg.CST ?? '08').padStart(2, '0'),
+        pPis: n(pg.pPIS),
+        cstCof: String(cg.CST ?? pg.CST ?? '08').padStart(2, '0'),
+        pCof: n(cg.pCOFINS),
+      })
+    }
+  }
+}
+// Por operação: o conjunto de tributos mais frequente (empate → nota mais recente).
+for (const [k, ls] of exatoTodas) {
+  const cont = new Map<string, { n: number; e: Exato }>()
+  for (const e of ls) {
+    const t = JSON.stringify([e.cstIcms, e.pIcms, e.pRed, e.pFcp, e.cstIpi, e.pIpi, e.cstPis, e.pPis, e.cstCof, e.pCof])
+    const c = cont.get(t)
+    if (!c) cont.set(t, { n: 1, e })
+    else {
+      c.n++
+      if (e.data > c.e.data) c.e = e
+    }
+  }
+  const melhor = [...cont.values()].sort((a, b) => b.n - a.n || (b.e.data > a.e.data ? 1 : -1))[0]
+  if (melhor) exato.set(k, melhor.e)
+}
+
 const cBenefPorCst = new Map<string, Map<string, number>>()
 for (const x of doXml.values()) {
   for (const [k, n] of x.cBenef) {
@@ -178,6 +239,36 @@ const regras = [...grupos.values()].map((g) => {
   const fcpAliquota = fcpXml > 0 && g.ufDestino === ufOrigem ? fcpXml : null
   if (!xml && ufOrigem === 'RJ' && g.ufDestino === 'RJ' && pIcms === 20) pendencias.push('FECP do RJ: sem XML de exemplo desta operação')
   const v = [...variacoes(g.icms).map((x) => `ICMS ${x}`), ...variacoes(g.ipi).map((x) => `IPI ${x}`)]
+  // Operação com pendência e com nota real da mesma NCM × CFOP × UF: os tributos da nota resolvem a pendência.
+  // (Sem pendência a regra pela média do faturamento continua, já conferida contra os XMLs.)
+  // Remessas, bonificações, devoluções e outras saídas (CFOP x2xx/x9xx) variam por operação: também seguem a
+  // nota real da mesma NCM × CFOP × UF (o conjunto de tributos mais frequente).
+  const operacaoEspecial = /^[56][29]/.test(g.cfop)
+  const ex = pendencias.length > 0 || operacaoEspecial ? exato.get(`${g.ncm}|${g.cfop}|${g.ufDestino}`) : undefined
+  if (ex) {
+    return {
+      ncm: g.ncm,
+      cfop: g.cfop,
+      operacao: g.nomeCfop,
+      ufOrigem,
+      ufDestino: g.ufDestino,
+      regimeTributario: 3,
+      itensNoPeriodo: g.itens,
+      icmsAliquota: ex.pIcms,
+      icmsCst: ex.cstIcms,
+      icmsReducao: ex.pRed,
+      fcpAliquota: ex.pFcp > 0 ? ex.pFcp : null,
+      ipiAliquota: ex.cstIpi && ['00', '49', '50', '99'].includes(ex.cstIpi) ? ex.pIpi : 0,
+      ipiCst: ex.cstIpi,
+      pisAliquota: ex.pPis,
+      pisCst: ex.cstPis,
+      cofinsAliquota: ex.pCof,
+      cofinsCst: ex.cstCof,
+      variacoes: v,
+      origem: [`Tributos da NF-e ${ex.nNF} (${ex.data.slice(0, 10)}), mesma NCM, CFOP e UF`],
+      pendencias: [] as string[],
+    }
+  }
   return {
     ncm: g.ncm,
     cfop: g.cfop,
