@@ -201,6 +201,8 @@ export async function selecaoMaterialRoutes(app: FastifyInstance) {
       natureza: naturezaDoMaterial(material.tipoMaterial),
       gramaturaKgM2: b.gramaturaKgM2 ?? null,
       pecasPorCaixa: b.pecasPorCaixa ?? null,
+      consumoGM2: n((material as { consumoGM2?: unknown }).consumoGM2),
+      consumoGMLinear: n((material as { consumoGMLinear?: unknown }).consumoGMLinear),
       itemPuxado,
     })
     // Sem área do item o TipoParam 1 não é confiável: sinaliza sem erro.

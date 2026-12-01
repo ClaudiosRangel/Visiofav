@@ -40,6 +40,9 @@ export interface EntradaSelecaoMaterial {
   natureza?: NaturezaSelecaoMaterial
   gramaturaKgM2?: number | null
   pecasPorCaixa?: number | null
+  /** Especificações do cadastro do material: consumo em g/m² (revestimento) e g/m linear (cola). */
+  consumoGM2?: number | null
+  consumoGMLinear?: number | null
   /** Item puxado do acervo (`calculoGraficoOrigemId` preenchido). */
   itemPuxado: boolean
 }
@@ -81,7 +84,14 @@ export function calcularSelecaoMaterial(entrada: EntradaSelecaoMaterial): SaidaS
   const p2 = sane(entrada.param2)
   const tir = sane(entrada.tiragem)
   const area = sane(entrada.areaImpressaM2)
-  const gram = sane(entrada.gramaturaKgM2)
+  // Gramatura do revestimento: a informada na seleção; senão o "Consumo em g/m²" do cadastro.
+  const gram = sane(
+    entrada.gramaturaKgM2 != null && entrada.gramaturaKgM2 > 0
+      ? entrada.gramaturaKgM2
+      : entrada.consumoGM2 != null && entrada.consumoGM2 > 0
+        ? entrada.consumoGM2 / 1000
+        : entrada.gramaturaKgM2,
+  )
   const ppc = sane(entrada.pecasPorCaixa)
   marcar(p1.invalido, 'param1')
   marcar(p2.invalido, 'param2')
@@ -167,7 +177,8 @@ export function calcularSelecaoMaterial(entrada: EntradaSelecaoMaterial): SaidaS
       // kg = tiragem × param1/1000 (m) × consumo por metro. Paridade: todos os cálculos de
       // Cola Branca da base usam 0,3 g/m (cálculo 15654: 120.000 × 0,145 m × 0,0003 = 5,22 kg).
       if (entrada.unidadeCusto === 'KG' && p1.valor > 0) {
-        const kg = arred4(tir.valor * (p1.valor / 1000) * (CONSUMO_COLA_G_POR_M / 1000))
+        const gPorM = entrada.consumoGMLinear != null && entrada.consumoGMLinear > 0 ? entrada.consumoGMLinear : CONSUMO_COLA_G_POR_M
+        const kg = arred4(tir.valor * (p1.valor / 1000) * (gPorM / 1000))
         return montar(kg, 'KG', true, true)
       }
     // falls through

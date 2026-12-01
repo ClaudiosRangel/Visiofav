@@ -6721,6 +6721,14 @@ async function migrarOrcamentoGraficoCadastrosRelacoes() {
   await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "consumo_minimo" DECIMAL(14,4)`)
   await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "texto_proposta" TEXT`)
   await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "tipo_param" INTEGER`)
+  // Especificações do material (consumo g/m², g/m linear, quantidade por unidade, etc.).
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "consumo_g_m2" DECIMAL(12,4)`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "consumo_g_m_linear" DECIMAL(12,4)`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "quantidade_por_unidade" DECIMAL(14,4)`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "quantidade_unidade_informada" BOOLEAN NOT NULL DEFAULT false`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "area_informada" BOOLEAN NOT NULL DEFAULT false`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "percentual_default_frente" DECIMAL(8,2)`)
+  await exec(`ALTER TABLE "material_acabamento" ADD COLUMN IF NOT EXISTS "especificacoes" JSONB`)
 
   // Fase 3: tipo de embalagem padrão do produto gráfico (sem FK)
   await exec(`ALTER TABLE "produto_grafico" ADD COLUMN IF NOT EXISTS "tipo_embalagem_id" VARCHAR(36)`)

@@ -29,7 +29,18 @@ const camposNovos = {
   conteudoRoloMetros: z.number().min(0).optional().nullable(),
   consumoMinimo: z.number().min(0).optional().nullable(),
   textoProposta: z.string().max(5000).optional().nullable(),
+  // Especificações (entram no cálculo do consumo).
+  consumoGM2: z.number().min(0).optional().nullable(),
+  consumoGMLinear: z.number().min(0).optional().nullable(),
+  quantidadePorUnidade: z.number().min(0).optional().nullable(),
+  quantidadeUnidadeInformada: z.boolean().optional(),
+  areaInformada: z.boolean().optional(),
+  percentualDefaultFrente: z.number().min(0).max(100).optional().nullable(),
 }
+
+const CAMPOS_ESPECIFICACAO = [
+  'consumoGM2', 'consumoGMLinear', 'quantidadePorUnidade', 'quantidadeUnidadeInformada', 'areaInformada', 'percentualDefaultFrente',
+] as const
 
 const criarSchema = z.object({
   ...camposNovos,
@@ -146,6 +157,7 @@ export async function materialAcabamentoRoutes(app: FastifyInstance) {
         ...(dados.conteudoRoloMetros !== undefined ? { conteudoRoloMetros: dados.conteudoRoloMetros } : {}),
         ...(dados.consumoMinimo !== undefined ? { consumoMinimo: dados.consumoMinimo } : {}),
         ...(dados.textoProposta !== undefined ? { textoProposta: dados.textoProposta } : {}),
+        ...Object.fromEntries(CAMPOS_ESPECIFICACAO.filter((c) => dados[c] !== undefined).map((c) => [c, dados[c]])),
       },
     })
   })

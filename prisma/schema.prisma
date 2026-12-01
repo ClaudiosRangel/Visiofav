@@ -3393,6 +3393,18 @@ model MaterialAcabamento {
   textoProposta     String?  @map("texto_proposta") @db.Text
   /// Tipo de parÃ¢metro de consumo no Calcgraf (TipoParamAcab, 0..4). Spec orcamento-grafico-catalogo-no-editor (1.6).
   tipoParam         Int?     @map("tipo_param")
+  // Especificações do material (tela "Materiais de Acabamento" do sistema de referência).
+  /// Consumo em g/m² (revestimentos: verniz, por exemplo).
+  consumoGM2              Decimal? @map("consumo_g_m2") @db.Decimal(12, 4)
+  /// Consumo em g por metro linear (cola: 0,30 Cola Branca, 0,11 Cola Quente).
+  consumoGMLinear         Decimal? @map("consumo_g_m_linear") @db.Decimal(12, 4)
+  /// Quantidade por unidade do produto.
+  quantidadePorUnidade    Decimal? @map("quantidade_por_unidade") @db.Decimal(14, 4)
+  quantidadeUnidadeInformada Boolean @default(false) @map("quantidade_unidade_informada")
+  areaInformada           Boolean  @default(false) @map("area_informada")
+  percentualDefaultFrente Decimal? @map("percentual_default_frente") @db.Decimal(8, 2)
+  /// Todas as especificações como vieram do cadastro de origem [{ codigo, nome, conteudo }].
+  especificacoes          Json?
 
   criadoEm        DateTime @default(now()) @map("criado_em")
   atualizadoEm    DateTime @updatedAt @map("atualizado_em")

@@ -115,6 +115,17 @@ describe('calcularSelecaoMaterial — informativos 2 e 3', () => {
     expect(r.situacaoParametro).toBe('VALIDADO')
   })
 
+  it('tipoParam 3 usa o consumo g/m linear do cadastro (Cola Quente 0,11)', () => {
+    const r = calcularSelecaoMaterial(base({ tipoParam: 3, param1: 145, tiragem: 120000, unidadeCusto: 'KG', precoUnitario: 10, consumoGMLinear: 0.11 }))
+    expect(r.consumo).toBe(1.914)
+  })
+
+  it('tipoParam 1 em KG sem gramatura digitada usa o consumo g/m² do cadastro (verniz 3 g/m²)', () => {
+    const r = calcularSelecaoMaterial(base({ tipoParam: 1, param1: 100, param2: 0, areaImpressaM2: 1000, unidadeCusto: 'KG', precoUnitario: 20, consumoGM2: 3 }))
+    expect(r.situacaoParametro).toBe('VALIDADO')
+    expect(r.consumo).toBeGreaterThan(0)
+  })
+
   it.each([2, 3])('tipoParam %i fora do caso de cola em KG nunca altera custo', (t) => {
     const r = calcularSelecaoMaterial(base({ tipoParam: t, param1: 5, precoUnitario: 99 }))
     expect(r.custo).toBe(0)

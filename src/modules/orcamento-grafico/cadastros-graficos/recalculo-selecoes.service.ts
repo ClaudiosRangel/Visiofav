@@ -39,8 +39,13 @@ export function areaImpressaDoItem(resultado: unknown, gramatura: unknown): numb
 }
 
 /** A seleção pode ser refeita só com tiragem/área (sem parâmetro digitado à parte)? Puro. */
-export function selecaoRecalculavel(tipoParam: number, unidade: UnidadeCustoMaterial): boolean {
-  if (tipoParam === 1) return unidade === 'M2'
+export function selecaoRecalculavel(
+  tipoParam: number,
+  unidade: UnidadeCustoMaterial,
+  consumoGM2?: number | null,
+): boolean {
+  // Revestimento em KG (verniz) só quando o cadastro tem o consumo em g/m² (senão depende da gramatura digitada).
+  if (tipoParam === 1) return unidade === 'M2' || (unidade === 'KG' && Number(consumoGM2) > 0)
   if (tipoParam === 3) return unidade === 'KG'
   return tipoParam === 4
 }
@@ -70,7 +75,7 @@ export async function recalcularSelecoesDoItem(
     if (selecoes.length === 0) return opcoes.materiaisJson
     const materiais = await prisma.materialAcabamento.findMany({
       where: { empresaId, id: { in: [...new Set(selecoes.map((s) => s.materialId))] } },
-      select: { id: true, nome: true, unidadeCusto: true, tipoMaterial: true },
+      select: { id: true, nome: true, unidadeCusto: true, tipoMaterial: true, consumoGM2: true, consumoGMLinear: true },
     })
     const porId = new Map(materiais.map((m) => [m.id, m]))
     const area = areaImpressaDoItem(resultado, opcoes.gramatura)
@@ -81,7 +86,10 @@ export async function recalcularSelecoesDoItem(
       const unidade = unidadeDoMaterial(mat?.unidadeCusto ?? null)
       let consumo = num(s.consumo)
       let aplica = s.aplicaNoPreco
-      if (s.planoId === null && mat && selecaoRecalculavel(s.tipoParam, unidade) && !(s.tipoParam === 1 && area <= 0)) {
+      const consumoGM2 = num(mat?.consumoGM2)
+      if (
+        s.planoId === null && mat && selecaoRecalculavel(s.tipoParam, unidade, consumoGM2) && !(s.tipoParam === 1 && area <= 0)
+      ) {
         const saida = calcularSelecaoMaterial({
           tipoParam: s.tipoParam,
           param1: num(s.param1),
@@ -91,6 +99,8 @@ export async function recalcularSelecoesDoItem(
           precoUnitario: num(s.valorUnitario),
           unidadeCusto: unidade,
           natureza: naturezaDoMaterial(mat.tipoMaterial ?? null),
+          consumoGM2,
+          consumoGMLinear: num(mat.consumoGMLinear),
           itemPuxado: opcoes.itemPuxado,
         })
         consumo = saida.consumo

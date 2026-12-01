@@ -22,7 +22,8 @@ describe('custos complementares — paridade cálculo 15654', () => {
   })
   it('seleções refeitas a cada cálculo: cobertura em m², cola em kg e param × tiragem', () => {
     expect(selecaoRecalculavel(1, 'M2')).toBe(true)
-    expect(selecaoRecalculavel(1, 'KG')).toBe(false) // verniz precisa da gramatura informada
+    expect(selecaoRecalculavel(1, 'KG')).toBe(false) // verniz sem consumo g/m² no cadastro
+    expect(selecaoRecalculavel(1, 'KG', 3)).toBe(true) // com consumo g/m² do cadastro
     expect(selecaoRecalculavel(3, 'KG')).toBe(true)
     expect(selecaoRecalculavel(0, 'UN')).toBe(false)
     expect(selecaoRecalculavel(4, 'UN')).toBe(true)
