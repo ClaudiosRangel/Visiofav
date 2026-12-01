@@ -1080,6 +1080,66 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
   })
 
   // =========================================================================
+  // POST /api/pcp/programacao/aguardar-cartao/:opId — Envia a OP para
+  // "Aguardando Cartão" manualmente (botão direito na Programação). Só ADMIN ou
+  // quem tem a permissão `podeAguardarCartao`. Grava uma linha [Bobina] com
+  // "encomendado" nas observações (mesma regra que o painel já usa para reter a
+  // OP) e tira a marca [CartaoRecebido]. "Cartão Recebido" desfaz normalmente.
+  // =========================================================================
+  app.post('/programacao/aguardar-cartao/:opId', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { opId } = z.object({ opId: z.string().uuid() }).parse(request.params)
+    const body = z.object({ motivo: z.string().trim().max(200).optional() }).parse(request.body ?? {})
+
+    if (user.perfil !== 'SUPER_ADMIN' && user.perfil !== 'ADMIN') {
+      const permissoes = await getPermissoes(user.empresaId, user.id)
+      if (!permissoes.podeAguardarCartao) {
+        return reply.status(403).send({ message: 'Sem permissão para enviar OP para Aguardando Cartão' })
+      }
+    }
+
+    const op = await prisma.ordemProducao.findFirst({
+      where: { id: opId, empresaId: user.empresaId },
+      select: { id: true, numero: true, referenciaExterna: true, status: true, observacoes: true },
+    })
+    if (!op) return reply.status(404).send({ message: 'OP não encontrada' })
+    if (['CONCLUIDA', 'CANCELADA'].includes(op.status)) {
+      return reply.status(409).send({ message: `A OP está ${op.status === 'CONCLUIDA' ? 'concluída' : 'cancelada'}.` })
+    }
+    const obs = op.observacoes || ''
+    if (/encomendad/i.test(obs)) {
+      return reply.status(409).send({ message: 'Esta OP já está em Aguardando Cartão.' })
+    }
+    const emAndamento = await prisma.etapaOrdemProducao.count({
+      where: { ordemProducaoId: op.id, status: 'EM_ANDAMENTO' },
+    })
+    if (emAndamento > 0) {
+      return reply.status(409).send({ message: 'A OP tem etapa em andamento. Pause ou finalize antes de enviar para Aguardando Cartão.' })
+    }
+
+    const quem = await prisma.usuario.findFirst({ where: { id: user.id }, select: { nome: true } })
+    const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+    const linha = `[Bobina] Aguardando cartão - encomendado (marcado manualmente por ${quem?.nome ?? 'usuário'} em ${quando}${body.motivo ? `: ${body.motivo}` : ''})`
+    const novaObs = (obs.replace(/\[CartaoRecebido\]\s*\n?/gi, '').trim() + '\n' + linha).trim()
+
+    await prisma.ordemProducao.update({
+      where: { id: op.id },
+      data: { observacoes: novaObs, cartaoLiberadoEm: null, cartaoLiberadoPorId: null },
+    })
+    await prisma.logOrdemProducao.create({
+      data: {
+        ordemProducaoId: op.id,
+        statusAnterior: op.status,
+        statusNovo: op.status,
+        usuarioId: user.id,
+        observacao: `OP enviada para Aguardando Cartão manualmente${body.motivo ? `. Motivo: ${body.motivo}` : ''}`,
+      },
+    })
+
+    return { id: op.id, opNumero: op.referenciaExterna || String(op.numero), aguardandoCartao: true }
+  })
+
+  // =========================================================================
   // POST /api/pcp/programacao/reextrair-pdf — Re-extrai Matriz e Formato do PDF salvo
   // =========================================================================
   app.post('/programacao/reextrair-pdf', async (request, reply) => {

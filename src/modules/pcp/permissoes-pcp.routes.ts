@@ -52,6 +52,8 @@ export interface PermissoesPcpUsuario {
   podeRetornarEtapa: boolean
   // Travar/destravar a sequência de splits na fila (default false; admin sempre pode).
   podeTravarSequencia: boolean
+  // Enviar uma OP para "Aguardando Cartão" pelo menu do botão direito (default false).
+  podeAguardarCartao: boolean
   // Permissão para drag-and-drop (reordenar fila)
   podeReordenarFila: boolean
   podeReordenarGrupos: boolean
@@ -80,6 +82,7 @@ const DEFAULT_PERMISSOES: PermissoesPcpUsuario = {
   // exigindo credencial de admin/supervisor (não-regressão).
   podeRetornarEtapa: false,
   podeTravarSequencia: false,
+  podeAguardarCartao: false,
   podeReordenarFila: true,
   podeReordenarGrupos: true,
   podeCriarGrupo: true,
@@ -184,6 +187,7 @@ const permissoesSchema = z.object({
   podeEditarObservacao: z.boolean().optional(),
   podeRetornarEtapa: z.boolean().optional(),
   podeTravarSequencia: z.boolean().optional(),
+  podeAguardarCartao: z.boolean().optional(),
   podeReordenarFila: z.boolean().optional(),
   podeReordenarGrupos: z.boolean().optional(),
   podeCriarGrupo: z.boolean().optional(),
