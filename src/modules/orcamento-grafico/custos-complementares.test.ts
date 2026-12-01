@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
+import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import { selecaoRecalculavel } from './cadastros-graficos/recalculo-selecoes.service'
 import { aplicarMateriaisComputadosAoResultado } from './calculo-grafico/materiais-computados.service'
 
@@ -16,6 +16,17 @@ describe('custos complementares — paridade cálculo 15654', () => {
     expect(quantidadeVolumes(840, 420)).toBe(2)
     expect(quantidadeVolumes(120000, null)).toBe(0)
     expect(quantidadeVolumes(120000, 0)).toBe(0)
+  })
+  it('área impressa da peça: cartucho 130×38×145 aba 12/1 = 63.640 mm²; plana = L × A', () => {
+    expect(areaImpressaPecaMm2({ L: 130, A: 38, P: 145, abaColaMm: 12, abaFechamentoMm: 1 })).toBe(63640)
+    expect(areaImpressaPecaMm2({ L: 900, A: 165 })).toBe(148500)
+    expect(areaImpressaPecaMm2({ L: 0, A: 10 })).toBeNull()
+  })
+  it('tinta do 15654: 120.000 × 0,06364 m² × 1,5 × 0,5 / 353 = 16,2255 kg a 100% (Escala 75% = 12,169 kg)', () => {
+    const area = (120000 * 63640) / 1e6
+    const kg100 = (1.5 * 0.5 * area) / 353
+    expect(kg100).toBeCloseTo(16.2255, 3)
+    expect(kg100 * 0.75).toBeCloseTo(12.1691, 3)
   })
   it('nome normalizado casa acondicionamento × material', () => {
     expect(normalizarNome('  Caixa  Padrão ')).toBe(normalizarNome('caixa padrao'))

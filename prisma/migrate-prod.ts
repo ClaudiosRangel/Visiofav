@@ -3279,33 +3279,38 @@ async function seedCentrosOrcamentoWega() {
         if (!tipoProcesso) continue
 
         // Tentar encontrar centro existente por código ou descrição similar
+        const camposSeed = {
+          id: true, custoHora: true, velocidade: true, unidadeVelocidade: true,
+          formatoFolhaLargura: true, formatoFolhaAltura: true, pincaMm: true,
+        } as const
         let existente = await prisma.centroProducao.findFirst({
           where: { empresaId: empresa.id, codigo: centro.codigo },
-          select: { id: true },
+          select: camposSeed,
         })
 
         if (!existente) {
           // Buscar por descrição similar (case insensitive)
           existente = await prisma.centroProducao.findFirst({
             where: { empresaId: empresa.id, descricao: { equals: centro.descricao, mode: 'insensitive' } },
-            select: { id: true },
+            select: camposSeed,
           })
         }
 
         if (existente) {
-          // Atualizar campos de orçamento (sem sobrescrever outros dados)
-          await prisma.centroProducao.update({
-            where: { id: existente.id },
-            data: {
-              custoHora: centro.custoHora,
-              velocidade: centro.velocidade,
-              unidadeVelocidade: centro.unidadeVelocidade,
-              formatoFolhaLargura: centro.formatoFolhaLargura,
-              formatoFolhaAltura: centro.formatoFolhaAltura,
-              pincaMm: centro.pincaMm,
-            },
-          })
-          atualizados++
+          // Só PREENCHE o que está vazio. Antes sobrescrevia a cada deploy e desfazia ajustes de
+          // cadastro (ex.: cortadeira em METROS_HORA voltava para FOLHAS_HORA).
+          const vazio = (v: unknown) => v === null || v === undefined || Number(v) === 0
+          const data: Record<string, unknown> = {}
+          if (vazio(existente.custoHora)) data.custoHora = centro.custoHora
+          if (vazio(existente.velocidade)) data.velocidade = centro.velocidade
+          if (!existente.unidadeVelocidade) data.unidadeVelocidade = centro.unidadeVelocidade
+          if (existente.formatoFolhaLargura == null && centro.formatoFolhaLargura != null) data.formatoFolhaLargura = centro.formatoFolhaLargura
+          if (existente.formatoFolhaAltura == null && centro.formatoFolhaAltura != null) data.formatoFolhaAltura = centro.formatoFolhaAltura
+          if (existente.pincaMm == null && centro.pincaMm != null) data.pincaMm = centro.pincaMm
+          if (Object.keys(data).length > 0) {
+            await prisma.centroProducao.update({ where: { id: existente.id }, data })
+            atualizados++
+          }
         } else {
           // Criar novo centro
           const ultimaPosicao = await prisma.centroProducao.findFirst({

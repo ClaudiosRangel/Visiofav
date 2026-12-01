@@ -626,6 +626,8 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     // Acondicionamento + conteúdo por volume → custo das caixas no MD (paridade).
     acondicionamento: (body.acondicionamento ?? null) as ItemOrcamentoInput['acondicionamento'],
     conteudoVolume: body.conteudoVolume ?? null,
+    abaColaMm: body.abaColaMm ?? null,
+    abaFechamentoMm: body.abaFechamentoMm ?? null,
     // Req 11 (Task 19) — modo de tinta (COBERTURA = legado; CONSUMO_DIRETO = direto no MD).
     // Se CONSUMO_DIRETO vier com consumo/preço 0 (ex.: item migrado sem consumo
     // direto informado), trata como COBERTURA — senão o motor zeraria a tinta.

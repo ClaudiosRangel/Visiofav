@@ -27,7 +27,7 @@
 import { prisma } from '../../lib/prisma'
 import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
-import { chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
+import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
@@ -138,6 +138,11 @@ export interface ItemOrcamentoInput {
    */
   acondicionamento?: Array<{ descricao?: string | null }> | null
   conteudoVolume?: number | null
+  /** true no cálculo de um plano de item com vários planos (medidas do produto ≠ peça do plano). */
+  ignorarAreaPecaTinta?: boolean
+  /** Abas do produto (mm) — entram na área impressa da peça (consumo de tinta). */
+  abaColaMm?: number | null
+  abaFechamentoMm?: number | null
 
   /**
    * Modo de cálculo da tinta (Req 11 — Task 19).
@@ -765,8 +770,52 @@ export async function montarParamsDoItem(
   }
 
   await ajustarProducaoDasMaquinas(empresaId, params, maquina)
+  ajustarTinta(params, input)
 
   return params
+}
+
+/**
+ * Tinta como no sistema de referência (só no modelo calibrado, com coeficiente do suporte):
+ *  - área impressa = tiragem × área da peça (não a folha inteira);
+ *  - a "Escala" gravada como UMA linha CMYK é uma tinta com a cobertura agregada, e a partida
+ *    (acerto) conta as 4 cores: 0,2 kg × 4 = 0,80 kg (cálculo 15654).
+ * Sem coeficiente de suporte ou sem medidas, nada muda.
+ */
+function ajustarTinta(params: ParamsOrcamento, input: ItemOrcamentoInput): void {
+  if (!(Number(params.coefTintaSuporte) > 0)) return
+  // Plano de item com vários planos: as medidas são do produto inteiro, não da peça do plano.
+  const m = (input.ignorarAreaPecaTinta ? {} : input.medidas ?? {}) as Record<string, number>
+  const areaPeca = areaImpressaPecaMm2({
+    L: m.L ?? m.largura,
+    A: m.A ?? m.altura,
+    P: m.P,
+    abaColaMm: input.abaColaMm,
+    abaFechamentoMm: input.abaFechamentoMm,
+  })
+  // O motor usa a área das folhas brutas; para valer a área da peça sem mexer no motor, o
+  // coeficiente do suporte é escalado pela razão (área da peça × tiragem) ÷ (área das folhas).
+  // As folhas brutas são as mesmas que o motor vai calcular (aproveitamento informado + quebra).
+  const aprov = Math.floor(Number(params.aproveitamentoManual))
+  const folhaM2 = (Number(params.maquinaImpressao.formatoLargura) / 1000) * (Number(params.maquinaImpressao.formatoAltura) / 1000)
+  if (areaPeca && input.quantidade > 0 && aprov > 0 && folhaM2 > 0) {
+    const necessarias = Math.ceil(input.quantidade / aprov)
+    const brutas = Math.ceil((necessarias + Number(params.perdas.impressaoFixaFolhas || 0)) * (1 + Number(params.perdas.impressaoPercent || 0) / 100))
+    const areaFolhas = brutas * folhaM2
+    const areaPecas = (input.quantidade * areaPeca) / 1_000_000
+    if (areaFolhas > 0) params.coefTintaSuporte = Number(params.coefTintaSuporte) * (areaPecas / areaFolhas)
+  }
+
+  const cmyk = params.cores.filter((c) => c.tipo === 'CMYK')
+  if (!(Number(params.coberturaCmykAgregadaPercent) > 0) && cmyk.length === 1) {
+    const escala = cmyk[0]
+    const nome = (escala.nome ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    if (nome.includes('escala') || nome.includes('cmyk')) {
+      params.coberturaCmykAgregadaPercent = escala.coberturaPercent
+      const outras = params.cores.filter((c) => c !== escala)
+      params.cores = [...Array.from({ length: 4 }, () => ({ ...escala })), ...outras]
+    }
+  }
 }
 
 /**
@@ -929,6 +978,9 @@ export async function montarParamsDoPlano(
     // ── Formato de corte do plano (folha) ──
     formatoCorteLarguraMm: plano.formatoLarguraMm ?? itemBase.formatoCorteLarguraMm,
     formatoCorteAlturaMm: plano.formatoAlturaMm ?? itemBase.formatoCorteAlturaMm,
+
+    // A área de tinta pela peça usa as medidas do produto; num plano elas não são a peça do plano.
+    ignorarAreaPecaTinta: true,
   }
 
   // `suporteProducaoId` do plano é deliberadamente IGNORADO aqui: o custo do
