@@ -666,7 +666,9 @@ export async function montarParamsDoItem(
       acertoPorCorMin,
       // Nº de cores preservado SEMPRE do input (mesmo no CONSUMO_DIRETO, onde a
       // cobertura das cores é zerada) — alimenta o acerto por cor / CT.
-      numCoresImpressao: input.cores.length || undefined,
+      // A "Escala"/CMYK gravada como uma linha conta 4 cores (acerto por cor), como no sistema de
+      // referência: 5x0 = Escala + Metálica = 5 acertos (cálculo 15654: KBA 02h15 de acerto).
+      numCoresImpressao: chapasDeMatriz(input.cores) || input.cores.length || undefined,
       // Fator de folhas-equivalentes na operação de impressão (paridade Calcgraf).
       fatorOperacao: fatorOperacaoImpressao,
     },

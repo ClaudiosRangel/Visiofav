@@ -49,6 +49,11 @@ try {
       [empresa, codigo, preco])
     console.log(`- matriz ${codigo} = R$ ${preco}: ${r.rowCount} alterada(s)`)
   }
+  // 1º acerto (fixo) da KBA = 35 min (CalculoAtividades.tempoPrimeiroAcerto; 15654: 35 + 5 cores × 20 = 2h15).
+  const kba = await c.query(
+    `UPDATE centro_producao SET tempo_setup_min=35 WHERE empresa_id=$1 AND codigo='KBA-75-6' AND tempo_setup_min IS DISTINCT FROM 35`,
+    [empresa])
+  console.log(`- KBA-75-6 1º acerto 35 min: ${kba.rowCount} alterada(s)`)
   const q = await c.query(
     `UPDATE parametro_perda SET perda_fixa_folhas=0, perda_variavel=0
       WHERE empresa_id=$1 AND centro_producao_id IS NULL AND tipo_processo_id IS NULL
