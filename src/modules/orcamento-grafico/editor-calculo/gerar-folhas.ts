@@ -5,7 +5,8 @@
  * - Modelo CARTUCHO_COMPOSTO: cada Tipo de Plano gera a CAPA e, quando o suporte foi informado (e não é
  *   fornecido pelo cliente), o MICRO e a CAPA_INTERNA. Demais modelos: 1 folha (CAPA) por Tipo de Plano.
  * - Atividades marcadas no Tipo de Plano: no Cartucho Composto a acoplagem vai para o micro (senão capa
- *   interna, senão capa), o corte inicial vai para cada folha e o resto fica na capa. Nos demais
+ *   interna, senão capa), o corte inicial vai para a capa e a capa interna (não para o micro) e o resto
+ *   fica na capa. Nos demais
  *   modelos, tudo na capa.
  * - Regerar preserva: folhas AVULSO (incluídas no Editor), campos digitados à mão (`camposManuais`) e os
  *   detalhes digitados das atividades. Folha que deixou de existir no Tipo de Plano (ex.: micro removido)
@@ -150,7 +151,10 @@ export function gerarFolhas(
         })
       }
     }
-    const destinosCorte = [iCapa, iMicro, iInterna].filter((i): i is number => i !== null)
+    // Corte inicial vai para as folhas impressas (capa e capa interna), nunca para o micro: no Calcgraf
+    // o plano do micro (FlagMicro) só recebe a acoplagem (2.433 planos com acoplagem × 56 com cortadeira,
+    // estes digitados à mão — ex.: cálculos 15650, 15710, 15718).
+    const destinosCorte = [iCapa, iInterna].filter((i): i is number => i !== null)
     const reparte = modelo === 'CARTUCHO_COMPOSTO' || iMicro !== null
     for (const a of t.atividades) {
       if (!reparte) {

@@ -41,12 +41,19 @@ describe('gerarFolhas — Cartucho Composto (caso do cálculo 15061/15650)', () 
     expect(r.folhas[1].impressao).toBeNull()
     expect(nomeExibido(r.folhas[1])).toBe('Cartão (M)')
   })
-  it('acoplagem no micro, corte inicial em cada folha, resto na capa', () => {
+  it('micro recebe só a acoplagem; corte inicial e o resto ficam na capa (Calcgraf 15650)', () => {
     const r = gerarFolhas('CARTUCHO_COMPOSTO', [tipo()])
     const onde = (id: string) => r.atividades.filter((a) => a.acabamentoId === id).map((a) => r.folhas[a.folha!].papel)
     expect(onde('bimac')).toEqual(['MICRO'])
-    expect(onde('cortadeira')).toEqual(['CAPA', 'MICRO'])
+    expect(onde('cortadeira')).toEqual(['CAPA'])
     expect(onde('bobst')).toEqual(['CAPA'])
+    const doMicro = r.atividades.filter((a) => r.folhas[a.folha!].papel === 'MICRO').map((a) => a.acabamentoId)
+    expect(doMicro).toEqual(['bimac'])
+  })
+  it('com capa interna, o corte inicial vai para a capa e a capa interna, não para o micro', () => {
+    const r = gerarFolhas('CARTUCHO_COMPOSTO', [tipo({ capaInterna: { suporteId: 'int', impressao: null } })])
+    const onde = (id: string) => r.atividades.filter((a) => a.acabamentoId === id).map((a) => r.folhas[a.folha!].papel)
+    expect(onde('cortadeira')).toEqual(['CAPA', 'CAPA_INTERNA'])
   })
   it('capa interna gera a 3ª folha com a impressão dela; sem micro, a acoplagem vai para a capa interna', () => {
     const r = gerarFolhas('CARTUCHO_COMPOSTO', [
