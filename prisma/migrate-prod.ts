@@ -5085,6 +5085,9 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "fornecido" BOOLEAN NOT NULL DEFAULT false`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "fibra" BOOLEAN NOT NULL DEFAULT false`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "qtd_modelos" INTEGER NOT NULL DEFAULT 0`)
+  // Modelos: padrão 1 (como no Calcgraf). Itens gravados com 0 (sem modelo) passam a 1. Idempotente.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "item_orcamento_grafico" ALTER COLUMN "qtd_modelos" SET DEFAULT 1`)
+  await prisma.$executeRawUnsafe(`UPDATE "item_orcamento_grafico" SET "qtd_modelos" = 1 WHERE "qtd_modelos" < 1`)
   // aproveitamento_manual: existia no schema mas NUNCA foi criado em producao —
   // o select do GET /:id com esse campo derrubava a rota com 500. (23/10)
   await prisma.$executeRawUnsafe(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "aproveitamento_manual" DECIMAL(12,3)`)

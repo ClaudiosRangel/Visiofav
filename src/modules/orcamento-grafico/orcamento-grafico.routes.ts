@@ -917,7 +917,8 @@ function dadosPersistenciaItem(body: ItemOrcamentoBody, resultado: ResultadoOrca
     microSuporteId: body.microSuporteId ?? null,
     microSuporteNome: body.microSuporteNome ?? null,
     fornecido: body.fornecido ?? false,
-    qtdModelos: body.qtdModelos ?? 0,
+    // Modelos: padrão 1 (ausente ou 0 vira 1, como no Calcgraf).
+    qtdModelos: body.qtdModelos != null && body.qtdModelos >= 1 ? body.qtdModelos : 1,
     arte: body.arte ?? null,
     observacao: body.observacao ?? null,
     observacaoAreasOp: body.observacaoAreasOp ?? null,
@@ -1199,7 +1200,7 @@ function reconstruirBodyDoItem(item: any, novaQuantidade?: number): ItemOrcament
     microSuporteId: (item as { microSuporteId?: string | null }).microSuporteId ?? null,
     microSuporteNome: (item as { microSuporteNome?: string | null }).microSuporteNome ?? null,
     fornecido: item.fornecido ?? false,
-    qtdModelos: item.qtdModelos ?? 0,
+    qtdModelos: item.qtdModelos != null && item.qtdModelos >= 1 ? item.qtdModelos : 1,
     arte: item.arte ?? null,
     observacao: item.observacao ?? null,
     observacaoAreasOp: item.observacaoAreasOp ?? null,
