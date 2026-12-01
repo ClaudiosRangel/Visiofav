@@ -4,6 +4,8 @@ import { RegraTributariaInput } from '../schemas'
 import { BuscaRegraParams, NivelFallback, RegraTributaria } from './tipos'
 
 interface ListRegrasFiltros {
+  /** Busca livre: NCM, CFOP ou UF (com ou sem pontos). */
+  search?: string
   ncm?: string
   cfop?: string
   ufOrigem?: string
@@ -151,13 +153,23 @@ export class MotorTributarioService {
     if (filtros.ufOrigem) where.ufOrigem = filtros.ufOrigem
     if (filtros.ufDestino) where.ufDestino = filtros.ufDestino
     if (filtros.regimeTributario) where.regimeTributario = filtros.regimeTributario
+    const busca = (filtros.search ?? '').trim()
+    if (busca) {
+      const dig = busca.replace(/\D/g, '')
+      const up = busca.toUpperCase()
+      where.OR = [
+        ...(dig ? [{ ncm: { contains: dig } }, { cfop: { contains: dig } }] : []),
+        ...(/^[A-Z]{2}$/.test(up) ? [{ ufDestino: up }, { ufOrigem: up }] : []),
+      ]
+      if (where.OR.length === 0) delete where.OR
+    }
 
     const [data, total] = await Promise.all([
       prisma.regraTributaria.findMany({
         where,
         skip,
         take: limit,
-        orderBy: { criadoEm: 'desc' },
+        orderBy: [{ cfop: 'asc' }, { ncm: 'asc' }, { ufDestino: 'asc' }],
       }),
       prisma.regraTributaria.count({ where }),
     ])
@@ -286,7 +298,8 @@ export class MotorTributarioService {
    *   1. EXATO: NCM 8 dígitos + CFOP + UF_orig + UF_dest + Regime
    *   2. NCM_PARCIAL: primeiros 4 dígitos do NCM (startsWith) + CFOP + UFs + Regime
    *   3. CFOP_GENERICO: NCM exato + CFOP com último dígito zero + UFs + Regime
-   *   4. PADRAO_REGIME: regra padrão do regime (sem filtro NCM/CFOP, só regime + empresa)
+   *   4. MESMA_OPERACAO: mesmo CFOP + UFs + Regime, outro NCM (prefere o mesmo capítulo do NCM)
+   *   5. PADRAO_REGIME: regra padrão explícita do regime (NCM 00000000 + CFOP 0000)
    *
    * Lança ErroFiscal(REGRA_NAO_ENCONTRADA) se nenhuma regra for encontrada em nenhum nível.
    * Utiliza cache LRU com TTL de 5 minutos para performance (≤500ms/item).
@@ -372,11 +385,32 @@ export class MotorTributarioService {
       return resultado
     }
 
-    // 4. Padrão do regime (sem filtro NCM/CFOP, só regime + empresa)
+    // 4. Mesma operação (CFOP + UFs + regime) com outro NCM: a operação define CST/alíquotas na maior parte dos
+    //    casos (ex.: 6101 SP). Prefere o NCM com o mesmo capítulo (2 primeiros dígitos).
+    const mesmaOperacao = await prisma.regraTributaria.findMany({
+      where: { empresaId, cfop, ufOrigem, ufDestino, regimeTributario, ativo: true },
+      orderBy: { ncm: 'asc' },
+      take: 50,
+    })
+    if (mesmaOperacao.length > 0) {
+      const capitulo = ncm.substring(0, 2)
+      const escolhida = mesmaOperacao.find((r) => r.ncm.startsWith(capitulo)) ?? mesmaOperacao[0]
+      const resultado: ResultadoBuscaRegra = {
+        regra: this.mapPrismaToRegra(escolhida),
+        nivelFallback: 'MESMA_OPERACAO',
+      }
+      this.regraCache.set(cacheKey, resultado)
+      return resultado
+    }
+
+    // 5. Regra padrão do regime: só a cadastrada explicitamente como padrão (NCM 00000000 + CFOP 0000).
+    //    Antes pegava a primeira regra qualquer da empresa, o que aplicava tributos de outra operação sem aviso.
     const regraPadrao = await prisma.regraTributaria.findFirst({
       where: {
         empresaId,
         regimeTributario,
+        ncm: '00000000',
+        cfop: '0000',
         ativo: true,
       },
       orderBy: { criadoEm: 'asc' },

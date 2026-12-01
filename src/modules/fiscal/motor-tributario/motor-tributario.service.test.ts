@@ -19,6 +19,7 @@ import { prisma } from '../../../lib/prisma'
 import { MotorTributarioService } from './motor-tributario.service'
 
 const mockFindFirst = prisma.regraTributaria.findFirst as ReturnType<typeof vi.fn>
+const mockFindMany = prisma.regraTributaria.findMany as ReturnType<typeof vi.fn>
 
 // Fixture de regra no formato Prisma (como retorna do banco)
 function criarRegraPrisma(overrides: Partial<Record<string, any>> = {}) {
@@ -67,6 +68,7 @@ describe('MotorTributarioService - buscarRegraComFallback', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockFindMany.mockResolvedValue([])
     service = new MotorTributarioService()
   })
 
@@ -160,11 +162,12 @@ describe('MotorTributarioService - buscarRegraComFallback', () => {
   it('deve retornar regra padrão do regime quando CFOP genérico não encontrada (nível PADRAO_REGIME)', async () => {
     const regraPadrao = criarRegraPrisma({ id: 'regra-padrao', ncm: '00000000', cfop: '0000' })
 
-    // 1ª (exata) → null, 2ª (NCM parcial) → null, 3ª (CFOP genérico) → null, 4ª (padrão regime) → encontrada
+    // 1ª (exata), 2ª (NCM parcial), 3ª (CFOP genérico) → null; mesma operação → nenhuma; padrão explícito → encontrada
     mockFindFirst.mockResolvedValueOnce(null)
     mockFindFirst.mockResolvedValueOnce(null)
     mockFindFirst.mockResolvedValueOnce(null)
     mockFindFirst.mockResolvedValueOnce(regraPadrao)
+    mockFindMany.mockResolvedValueOnce([])
 
     const resultado = await service.buscarRegraComFallback(paramsPadrao)
 
@@ -172,15 +175,32 @@ describe('MotorTributarioService - buscarRegraComFallback', () => {
     expect(resultado.regra!.id).toBe('regra-padrao')
     expect(mockFindFirst).toHaveBeenCalledTimes(4)
 
-    // Verificar que o 4º findFirst buscou só por regime e empresa
+    // O padrão só vale para a regra cadastrada como padrão (NCM 00000000 + CFOP 0000), nunca uma regra qualquer
     expect(mockFindFirst).toHaveBeenNthCalledWith(4, {
       where: {
         empresaId: 'empresa-001',
         regimeTributario: 3,
+        ncm: '00000000',
+        cfop: '0000',
         ativo: true,
       },
       orderBy: { criadoEm: 'asc' },
     })
+  })
+
+  it('usa a regra da mesma operação (CFOP + UFs) com outro NCM, preferindo o mesmo capítulo', async () => {
+    mockFindFirst.mockResolvedValueOnce(null)
+    mockFindFirst.mockResolvedValueOnce(null)
+    mockFindFirst.mockResolvedValueOnce(null)
+    mockFindMany.mockResolvedValueOnce([
+      criarRegraPrisma({ id: 'outro-capitulo', ncm: '48192000' }),
+      criarRegraPrisma({ id: 'mesmo-capitulo', ncm: '84713019' }),
+    ])
+
+    const resultado = await service.buscarRegraComFallback(paramsPadrao)
+
+    expect(resultado.nivelFallback).toBe('MESMA_OPERACAO')
+    expect(resultado.regra!.id).toBe('mesmo-capitulo')
   })
 
   it('deve lançar ErroFiscal(REGRA_NAO_ENCONTRADA) quando nenhuma regra encontrada em nenhum nível', async () => {

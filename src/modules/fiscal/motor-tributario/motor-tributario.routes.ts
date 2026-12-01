@@ -9,6 +9,7 @@ const idParamsSchema = z.object({
 })
 
 const listQuerySchema = z.object({
+  search: z.string().max(60).optional(),
   ncm: z.string().optional(),
   cfop: z.string().optional(),
   ufOrigem: z.string().optional(),

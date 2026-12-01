@@ -16,9 +16,10 @@ export enum RegimeTributario {
  * - EXATO: combinação exata NCM + CFOP + UF_orig + UF_dest + Regime
  * - NCM_PARCIAL: primeiros 4 dígitos do NCM com demais campos exatos
  * - CFOP_GENERICO: último dígito do CFOP zerado com NCM exato
- * - PADRAO_REGIME: regra padrão do regime sem filtro de NCM/CFOP
+ * - MESMA_OPERACAO: mesmo CFOP + UFs + regime, outro NCM (prefere o mesmo capítulo)
+ * - PADRAO_REGIME: regra padrão explícita do regime (NCM 00000000 + CFOP 0000)
  */
-export type NivelFallback = 'EXATO' | 'NCM_PARCIAL' | 'CFOP_GENERICO' | 'PADRAO_REGIME'
+export type NivelFallback = 'EXATO' | 'NCM_PARCIAL' | 'CFOP_GENERICO' | 'MESMA_OPERACAO' | 'PADRAO_REGIME'
 
 // === Interfaces ===
 
