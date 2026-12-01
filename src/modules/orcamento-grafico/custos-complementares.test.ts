@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
-import { selecaoRecalculavel } from './cadastros-graficos/recalculo-selecoes.service'
+import { selecaoRecalculavel, semCopiasDasSelecoes } from './cadastros-graficos/recalculo-selecoes.service'
+import { refletirSelecoesNoJson } from './cadastros-graficos/selecao-material-json'
 import { aplicarMateriaisComputadosAoResultado } from './calculo-grafico/materiais-computados.service'
 
 describe('custos complementares — paridade cálculo 15654', () => {
@@ -27,6 +28,17 @@ describe('custos complementares — paridade cálculo 15654', () => {
     const kg100 = (1.5 * 0.5 * area) / 353
     expect(kg100).toBeCloseTo(16.2255, 3)
     expect(kg100 * 0.75).toBeCloseTo(12.1691, 3)
+  })
+  it('material escolhido na atividade não é cobrado 2 vezes quando a tela manda a linha sem a marca de seleção (orçamento 33)', () => {
+    const daTela = [
+      { materialAcabamentoId: 'bopp', nome: 'BOPP Fosco', computarCusto: true, quantidade: 10011, valorUnitario: 0.605 },
+      { materialAcabamentoId: 'manual', nome: 'Fita', computarCusto: true, quantidade: 1, valorUnitario: 2 },
+    ]
+    const json = refletirSelecoesNoJson(semCopiasDasSelecoes(daTela, ['bopp']), [
+      { selecaoId: 's1', materialId: 'bopp', nome: 'BOPP Fosco', valorUnitario: 0.605, consumo: 10011, aplicaNoPreco: true },
+    ])
+    expect(json.filter((l) => l.nome === 'BOPP Fosco')).toHaveLength(1)
+    expect(json.some((l) => l.nome === 'Fita')).toBe(true)
   })
   it('nome normalizado casa acondicionamento × material', () => {
     expect(normalizarNome('  Caixa  Padrão ')).toBe(normalizarNome('caixa padrao'))

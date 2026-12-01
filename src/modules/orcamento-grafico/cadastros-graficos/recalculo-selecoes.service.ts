@@ -50,6 +50,22 @@ export function selecaoRecalculavel(
   return tipoParam === 4
 }
 
+/**
+ * Tira do Json as linhas "manuais" que são cópia de uma seleção (mesmo material, sem a marca de
+ * seleção). A tela do item manda os materiais do cálculo sem `origem`/`selecaoId`; sem este filtro
+ * a linha virava manual + seleção e o material era cobrado 2 vezes (orçamento 33, BOPP). Puro.
+ */
+export function semCopiasDasSelecoes(json: unknown, materiaisDasSelecoes: readonly string[]): unknown {
+  if (!Array.isArray(json)) return json
+  const ids = new Set(materiaisDasSelecoes)
+  return json.filter((l) => {
+    if (!l || typeof l !== 'object') return true
+    const o = l as Record<string, unknown>
+    if (o.origem === 'SELECAO') return true
+    return !(typeof o.materialAcabamentoId === 'string' && ids.has(o.materialAcabamentoId))
+  })
+}
+
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined) return null
   const x = Number(v)
@@ -125,7 +141,7 @@ export async function recalcularSelecoesDoItem(
         aplicaNoPreco: aplica,
       })
     }
-    return refletirSelecoesNoJson(opcoes.materiaisJson, linhas)
+    return refletirSelecoesNoJson(semCopiasDasSelecoes(opcoes.materiaisJson, selecoes.map((s) => s.materialId)), linhas)
   } catch {
     return opcoes.materiaisJson
   }
