@@ -7,6 +7,8 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { authenticate } from '../../../middleware/authenticate'
 import { guardaSetorPedido } from '../fluxo-operacao/fluxo-guard'
+import { exigirSetorPodeAgir } from '../fluxo-operacao/fluxo-pedido.service'
+import { FluxoOperacaoError } from '../fluxo-operacao/fluxo-operacao.motor'
 import { prisma } from '../../../lib/prisma'
 import {
   criarPedidoProposta,
@@ -109,6 +111,17 @@ const corpoCriar = z.object({
   alteracaoImpressao: z.string().max(2000).optional().nullable(),
   acondicionamento: z.string().max(120).optional().nullable(),
 })
+
+/** null quando a Pré-impressão pode agir no pedido; senão o corpo do 409 (mensagem do fluxo). */
+async function bloqueioPreImpressao(empresaId: string, pedidoId: string): Promise<{ message: string; code: string } | null> {
+  try {
+    await exigirSetorPodeAgir(empresaId, pedidoId, 'PRE_IMPRESSAO')
+    return null
+  } catch (e) {
+    if (e instanceof FluxoOperacaoError) return { message: e.message, code: e.code }
+    throw e
+  }
+}
 
 export async function pedidoPropostaRoutes(app: FastifyInstance) {
   // Permite abrir PDF/anexos em NOVA ABA (sem header Authorization): se vier
@@ -341,6 +354,11 @@ export async function pedidoPropostaRoutes(app: FastifyInstance) {
     const { categoria } = z.object({ categoria: z.enum(['GERAL', 'MOCKUP', 'ARTE']).optional() }).parse(request.query)
     const file = await (request as any).file?.()
     if (!file) return reply.status(400).send({ message: 'Nenhum arquivo enviado (multipart/form-data).' })
+    // Mockup e Arte atuais: só a Pré-impressão alimenta (Orçamento e Pedido/Proposta apenas visualizam).
+    if (categoria === 'MOCKUP' || categoria === 'ARTE') {
+      const bloqueio = await bloqueioPreImpressao(user.empresaId, id)
+      if (bloqueio) return reply.status(409).send(bloqueio)
+    }
     try {
       const buffer = await file.toBuffer()
       const r = await adicionarAnexo(user.empresaId, id, {
@@ -385,6 +403,14 @@ export async function pedidoPropostaRoutes(app: FastifyInstance) {
     const user = request.user as { id: string; empresaId: string }
     const { id, anexoId } = z.object({ id: z.string().uuid(), anexoId: z.string().uuid() }).parse(request.params)
     try {
+      const alvo = await prisma.anexoPedidoProposta.findFirst({
+        where: { id: anexoId, pedidoPropostaId: id, empresaId: user.empresaId },
+        select: { categoria: true },
+      })
+      if (alvo && (alvo.categoria === 'MOCKUP' || alvo.categoria === 'ARTE')) {
+        const bloqueio = await bloqueioPreImpressao(user.empresaId, id)
+        if (bloqueio) return reply.status(409).send(bloqueio)
+      }
       await removerAnexo(user.empresaId, id, anexoId)
       return reply.status(204).send()
     } catch (err) {

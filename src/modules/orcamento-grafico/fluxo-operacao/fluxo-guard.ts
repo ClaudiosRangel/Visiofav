@@ -3,7 +3,7 @@
  * bloqueado pela etapa em andamento do pedido. Sem pedido vinculado, nao bloqueiam.
  */
 import { FastifyReply, FastifyRequest } from 'fastify'
-import { FluxoOperacaoError, SetorBloqueavel } from './fluxo-operacao.motor'
+import { FluxoOperacaoError, SETORES_BLOQUEAVEIS, SetorBloqueavel } from './fluxo-operacao.motor'
 import {
   exigirEtapasConcluidasParaLiberar,
   exigirSetorPodeAgir,
@@ -30,6 +30,33 @@ export function guardaSetorPedido(setor: SetorBloqueavel, opcoes?: { exigeEtapas
     try {
       await exigirSetorPodeAgir(empresaId, id, setor)
       if (opcoes?.exigeEtapasConcluidas) await exigirEtapasConcluidasParaLiberar(empresaId, id)
+    } catch (e) {
+      return responder(reply, e)
+    }
+  }
+}
+
+/**
+ * Rotas compartilhadas por mais de um setor (ex.: Ficha Master em rascunho, Sigla Acabado).
+ * O setor que age vem em `?setor=COMERCIAL|ORCAMENTO|PRE_IMPRESSAO` (a tela de origem informa);
+ * sem o parametro vale `padrao`. Valor invalido responde 400. A mesma regra do fluxo vale: setor
+ * bloqueado pela etapa em andamento recebe 409.
+ */
+export function guardaSetorPedidoPorQuery(padrao: SetorBloqueavel) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const empresaId = (request.user as Usuario | undefined)?.empresaId
+    const id = (request.params as { id?: string } | undefined)?.id
+    if (!empresaId || !id || !UUID.test(id)) return
+    const bruto = (request.query as { setor?: string } | undefined)?.setor
+    let setor: SetorBloqueavel = padrao
+    if (bruto !== undefined) {
+      if (!(SETORES_BLOQUEAVEIS as readonly string[]).includes(bruto)) {
+        return reply.status(400).send({ error: 'Setor inválido.', message: 'Setor inválido.', code: 'SETOR_INVALIDO' })
+      }
+      setor = bruto as SetorBloqueavel
+    }
+    try {
+      await exigirSetorPodeAgir(empresaId, id, setor)
     } catch (e) {
       return responder(reply, e)
     }

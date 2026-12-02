@@ -4825,6 +4825,7 @@ model PedidoProposta {
   anexos AnexoPedidoProposta[]
   logs   LogPedidoProposta[]
   linksAprovacaoArte LinkAprovacaoArte[]
+  enviosCliente EnvioLinkAprovacao[]
   etapasPreImpressao EtapaPreImpressao[]
 
   @@unique([empresaId, numero])
@@ -4850,6 +4851,11 @@ model PedidoProposta {
   solicitaAlteracao     Boolean   @default(false) @map("solicita_alteracao")
   /// Etapa atual do fluxo por operacao (COMERCIAL|ORCAMENTO|PRE_IMPRESSAO|OP_PCP|FATURAMENTO|CONCLUIDO). null = ainda nao iniciado
   etapaFluxo            String?   @map("etapa_fluxo") @db.VarChar(20)
+  /// Sigla Acabado escolhida (codigo do produto acabado). Propaga para os itens do orcamento e a Ficha Master.
+  siglaAcabado          String?   @map("sigla_acabado") @db.VarChar(60)
+  /// Quando o Orcamento foi concluido (botao "Concluir Orcamento"). Alimenta o menu PCP > Pedidos em Andamento.
+  orcamentoConcluidoEm  DateTime? @map("orcamento_concluido_em")
+  @@index([empresaId, orcamentoConcluidoEm])
 }
 
 model AnexoPedidoProposta {
@@ -4870,6 +4876,9 @@ model AnexoPedidoProposta {
   categoria        String    @default("GERAL") @db.VarChar(20)
   /// Link de aprovaÃ§Ã£o que originou o anexo (ALTERACAO_CLIENTE)
   linkId           String?   @map("link_id")
+  /// Envio do cliente (observacao/alteracao/peca piloto) a que o anexo pertence
+  envioId          String?   @map("envio_id")
+  @@index([envioId])
 }
 
 model LogPedidoProposta {
@@ -8344,4 +8353,23 @@ model AtividadeFolhaGrafico {
   @@index([empresaId])
   @@index([itemId])
   @@map("atividade_folha_grafico")
+}
+/// Envio do cliente pelo link de aprovacao: observacao, alteracao de arte/faca ou peca piloto
+/// (amostra/mostruario). Ilimitados por link; ate 4 imagens por envio (AnexoPedidoProposta.envioId).
+model EnvioLinkAprovacao {
+  id               String   @id @default(uuid())
+  empresaId        String   @map("empresa_id")
+  pedidoPropostaId String   @map("pedido_proposta_id")
+  linkId           String   @map("link_id")
+  tipo             String   @db.VarChar(20) // OBSERVACAO | ALTERACAO_ARTE | ALTERACAO_FACA | PECA_PILOTO
+  texto            String   @db.Text
+  autorNome        String?  @map("autor_nome") @db.VarChar(160)
+  autorIp          String?  @map("autor_ip") @db.VarChar(64)
+  criadoEm         DateTime @default(now()) @map("criado_em")
+
+  pedidoProposta PedidoProposta @relation(fields: [pedidoPropostaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, pedidoPropostaId, criadoEm], map: "envio_link_aprovacao_empresa_pedido_criado_idx")
+  @@index([linkId])
+  @@map("envio_link_aprovacao")
 }

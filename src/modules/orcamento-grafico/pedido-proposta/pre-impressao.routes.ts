@@ -5,7 +5,9 @@
 import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { authenticate } from '../../../middleware/authenticate'
-import { guardaSetorPedido } from '../fluxo-operacao/fluxo-guard'
+import { guardaSetorPedido, guardaSetorPedidoPorQuery } from '../fluxo-operacao/fluxo-guard'
+import { definirSiglaPedido, SiglaAcabadoError } from './sigla-acabado.service'
+import { preOrcamentoVisivel } from '../fluxo-operacao/configuracao-comercial.service'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
 import {
   garantirBoard,
@@ -116,9 +118,12 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
     }
   })
 
-  app.put('/pedidos-proposta/:id/ficha-rascunho', { preHandler: guardaSetorPedido('PRE_IMPRESSAO') }, async (request, reply) => {
+  // Ficha Master em rascunho: Orçamento, Pedido/Proposta e Pré-impressão alimentam (?setor=...; padrão
+  // PRE_IMPRESSAO). A imagem da faca atual continua exclusiva da Pré-impressão.
+  app.put('/pedidos-proposta/:id/ficha-rascunho', { preHandler: guardaSetorPedidoPorQuery('PRE_IMPRESSAO') }, async (request, reply) => {
     const user = request.user as Usuario
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { setor } = z.object({ setor: z.enum(['COMERCIAL', 'ORCAMENTO', 'PRE_IMPRESSAO']).default('PRE_IMPRESSAO') }).parse(request.query)
     const body = z.object({
       rascunho: z.any().optional(),
       imagemFaca: z.string().max(11_000_000).nullable().optional(),
@@ -128,8 +133,26 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
       }
+      if (setor !== 'PRE_IMPRESSAO' && body.imagemFaca !== undefined) {
+        return reply.status(403).send({ message: 'Somente a Pré-impressão altera a imagem da faca.', code: 'FACA_SOMENTE_PRE_IMPRESSAO' })
+      }
       return await salvarFichaRascunho(user.empresaId, id, user.id, body)
     } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+  // Sigla Acabado do pedido: grava no pedido, nos itens do orçamento e na ficha (?setor=...).
+  app.put('/pedidos-proposta/:id/sigla', { preHandler: guardaSetorPedidoPorQuery('COMERCIAL') }, async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = z.object({ siglaAcabado: z.string().max(60).nullable() }).parse(request.body)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await definirSiglaPedido(user.empresaId, id, body.siglaAcabado)
+    } catch (err) {
+      if (err instanceof SiglaAcabadoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
       return tratarErro(err, reply)
     }
   })
@@ -173,6 +196,9 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
     try {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      if (!(await preOrcamentoVisivel(user.empresaId))) {
+        return reply.status(409).send({ message: 'O pré-orçamento está desativado. Ative em Comercial > Configuração para voltar a usar.', code: 'PRE_ORCAMENTO_DESATIVADO' })
       }
       return await solicitarPreCalculo(user.empresaId, id, user.id, body.observacao)
     } catch (err) {

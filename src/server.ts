@@ -181,6 +181,7 @@ import { controleBobinaRoutes } from './modules/pcp/controle-bobina.routes'
 import { estoqueTerceirosRoutes } from './modules/pcp/estoque-terceiros.routes'
 import { paletizacaoRoutes } from './modules/pcp/paletizacao.routes'
 import { configuracaoPcpRoutes } from './modules/pcp/configuracao-pcp.routes'
+import { pedidosAndamentoRoutes } from './modules/pcp/pedidos-andamento/pedidos-andamento.routes'
 import { permissoesPcpRoutes } from './modules/pcp/permissoes-pcp.routes'
 import { calculoConsumoGraficoRoutes } from './modules/pcp/calculo-consumo-grafico.routes'
 import { agenteApiKeyRoutes } from './modules/pcp/importador-calcgraf/agente-api-key.routes'
@@ -533,6 +534,7 @@ async function bootstrap() {
   await app.register(estoqueTerceirosRoutes, { prefix: '/api/pcp' })
   await app.register(paletizacaoRoutes, { prefix: '/api/pcp' })
   await app.register(configuracaoPcpRoutes, { prefix: '/api/pcp' })
+  await app.register(pedidosAndamentoRoutes, { prefix: '/api/pcp/pedidos-andamento' })
   // permissoesPcpRoutes agora embutido dentro de configuracaoPcpRoutes
   await app.register(calculoConsumoGraficoRoutes, { prefix: '/api/pcp' })
   await app.register(etapaOperacionalRoutes, { prefix: '/api/pcp' })

@@ -558,6 +558,7 @@ export interface FichaRascunhoView {
   produtoProvisorio: boolean
   artePorClienteAprovada: boolean
   publicadaEm: Date | null
+  siglaAcabado: string | null
 }
 
 const TIPOS_DIM = ['PRODUTO_FINAL', 'PLANIFICADO', 'FOLHA']
@@ -657,7 +658,7 @@ export async function obterFichaRascunho(empresaId: string, pedidoId: string): P
     where: { id: pedidoId, empresaId },
     select: {
       fichaRascunho: true, fichaPublicadaEm: true, imagemFaca: true, numeroMatriz: true,
-      produtoId: true, aprovacaoArteEm: true,
+      produtoId: true, aprovacaoArteEm: true, siglaAcabado: true,
       cartao: true, gramatura: true, acabamentos: true, matriz: true,
     },
   })
@@ -684,6 +685,7 @@ export async function obterFichaRascunho(empresaId: string, pedidoId: string): P
     produtoProvisorio,
     artePorClienteAprovada: !!p.aprovacaoArteEm,
     publicadaEm: p.fichaPublicadaEm,
+    siglaAcabado: p.siglaAcabado,
   }
 }
 

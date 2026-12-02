@@ -1626,3 +1626,30 @@ Quando as OPs nascerem direto do sistema, gravar a linha REAL em campo próprio
   `CalculoHeader`/`CalculoAcabados` (mesmo de-para do exportador do acervo).
 - Depois disso, a tag `[Linha]` vira só fallback de OPs legadas e a cor pode
   ser configurável por linha num cadastro (hoje é fixa no front).
+
+
+---
+
+## 20. Fluxo Orçamento → Pedido/Proposta → Pré-impressão → PCP (ajustes de 2026)
+
+Visão completa em `src/modules/orcamento-grafico/fluxo-operacao/` (motor do Fluxo de Operação) e
+`src/modules/orcamento-grafico/pedido-proposta/`. O hub de tudo é `PedidoProposta` (o Portal do Representante
+espelha a solicitação num PedidoProposta `origem=REPRESENTANTE`).
+
+- **Concluir Orçamento**: `POST /api/orcamento-grafico/comercial/pedidos/:id/fluxo/concluir` (+ `GET .../pedidos/:id/fluxo`,
+  `GET .../orcamentos/:id/fluxo`). Na etapa ORCAMENTO exige orçamento vinculado, valor consolidado > 0 e cálculo fora de
+  AGUARDANDO/EM_CALCULO. Grava `PedidoProposta.orcamentoConcluidoEm` (alimenta Pedidos em Andamento).
+- **Sigla Acabado** = `Produto.codigo` de um produto acabado. `PUT /pedidos-proposta/:id/sigla?setor=` grava em
+  `PedidoProposta.siglaAcabado`, nos itens do orçamento e liga o produto ao pedido só se ele ainda não tem produto.
+  Cadastro rápido: `POST /api/orcamento-grafico/acabados` (`sigla-acabado.service.ts`).
+- **Ficha Master em rascunho** editável por Orçamento, Pedido/Proposta e Pré-impressão via `?setor=COMERCIAL|ORCAMENTO|PRE_IMPRESSAO`
+  (`guardaSetorPedidoPorQuery`). A imagem da faca e os anexos MOCKUP/ARTE só a Pré-impressão altera.
+- **Link do cliente**: envios ilimitados, até 4 imagens por envio (`EnvioLinkAprovacao`, `AnexoPedidoProposta.envioId`),
+  públicos em `POST /api/aprovar-arte/:token/envios`; leitura interna em `GET /pedidos-proposta/:id/envios-cliente`.
+  Alteração de arte/faca devolve o pedido à Pré-impressão e NÃO fecha o link. Peça piloto = amostra/mostruário.
+  Teto de segurança de 50 envios por link (endpoint público).
+- **Pré-orçamento**: oculto por padrão. Flag `Parametro` `comercial.preOrcamentoVisivel` (`GET/PUT .../comercial/configuracao`).
+- **PCP > Pedidos em Andamento**: `src/modules/pcp/pedidos-andamento/` (prefixo `/api/pcp/pedidos-andamento`). Situação derivada
+  em `pedidos-andamento.motor.ts`; só altera dados com cliente aprovado E OP gerada; observações = `LogPedidoProposta`
+  `tipoEvento='OBSERVACAO_PCP'`. Acesso pelo menu `pedidos-andamento` (ações visualizar/observar/editar) em PCP > Permissões > Acesso.
+- Pedidos com orçamento já concluído ANTES desta entrega não aparecem em Pedidos em Andamento (sem backfill de `orcamento_concluido_em`).

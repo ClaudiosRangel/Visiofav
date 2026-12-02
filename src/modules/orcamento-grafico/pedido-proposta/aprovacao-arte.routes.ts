@@ -9,6 +9,7 @@ import { guardaSetorPedido } from '../fluxo-operacao/fluxo-guard'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
 import { gerarLink, listarLinks, cancelarLinksPendentes } from './aprovacao-arte.service'
 import { AprovacaoArteError } from './aprovacao-arte.motor'
+import { listarEnviosDoPedido } from './envio-cliente.service'
 import { obterAprovacoesEtapas, registrarAprovacaoEtapa } from './aprovacao-etapa.service'
 
 type Usuario = { id: string; empresaId: string; perfil?: string }
@@ -50,6 +51,21 @@ export async function aprovacaoArteRoutes(app: FastifyInstance) {
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
     try {
       return await listarLinks(user.empresaId, id)
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+
+  // Envios do cliente pelo link (observação / alteração / peça piloto), lidos por Orçamento,
+  // Pedido/Proposta e Pré-impressão. As imagens saem de GET /pedidos-proposta/:id/anexos/:anexoId.
+  app.get('/pedidos-proposta/:id/envios-cliente', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await listarEnviosDoPedido(user.empresaId, id)
     } catch (err) {
       return tratarErro(err, reply)
     }

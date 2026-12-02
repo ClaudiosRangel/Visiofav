@@ -16,6 +16,7 @@ const { prismaMock, calcularItemMock, estado } = vi.hoisted(() => {
     )
   const prismaMock: Record<string, any> = {
     orcamentoGrafico: model(),
+    pedidoProposta: model(),
     itemOrcamentoGrafico: model(),
     planoCalculoGrafico: model(),
     itemTiragemOrcamentoGrafico: model(),

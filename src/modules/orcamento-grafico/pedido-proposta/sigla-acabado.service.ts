@@ -1,0 +1,105 @@
+/**
+ * Sigla Acabado do Pedido/Proposta.
+ *
+ * A "sigla" é o código de um produto acabado do cadastro (Produto.codigo). Ao definir:
+ *  - grava em PedidoProposta.siglaAcabado;
+ *  - liga o produto ao pedido quando o pedido ainda não tem produto (nunca troca um já vinculado,
+ *    inclusive o provisório da Pré-impressão, para não perder a Ficha Master em rascunho);
+ *  - propaga para os itens do(s) orçamento(s) vinculados (ItemOrcamentoGrafico.siglaAcabado).
+ * Cadastro rápido: cria um produto acabado mínimo (código + descrição).
+ *
+ * Isolamento por empresaId EXPLÍCITO em toda query.
+ */
+import { prisma } from '../../../lib/prisma'
+
+export class SiglaAcabadoError extends Error {
+  constructor(public statusCode: number, message: string, public code: string) {
+    super(message)
+    this.name = 'SiglaAcabadoError'
+  }
+}
+
+export function normalizarSigla(v: string | null | undefined): string | null {
+  const t = (v ?? '').trim()
+  return t ? t.slice(0, 60) : null
+}
+
+export interface SiglaDefinida {
+  siglaAcabado: string | null
+  produtoId: string | null
+  itensAtualizados: number
+}
+
+export async function definirSiglaPedido(
+  empresaId: string,
+  pedidoId: string,
+  siglaBruta: string | null,
+): Promise<SiglaDefinida> {
+  const sigla = normalizarSigla(siglaBruta)
+  const pedido = await prisma.pedidoProposta.findFirst({
+    where: { id: pedidoId, empresaId },
+    select: { id: true, produtoId: true },
+  })
+  if (!pedido) throw new SiglaAcabadoError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
+
+  let produtoDaSigla: { id: string } | null = null
+  if (sigla) {
+    produtoDaSigla = await prisma.produto.findFirst({
+      where: { empresaId, codigo: sigla },
+      select: { id: true },
+    })
+    if (!produtoDaSigla) {
+      throw new SiglaAcabadoError(404, `Sigla ${sigla} não encontrada. Cadastre-a em "Nova sigla".`, 'SIGLA_INEXISTENTE')
+    }
+  }
+
+  const itensAtualizados = await prisma.$transaction(async (tx) => {
+    const data: Record<string, unknown> = { siglaAcabado: sigla }
+    if (produtoDaSigla && !pedido.produtoId) data.produtoId = produtoDaSigla.id
+    await tx.pedidoProposta.updateMany({ where: { id: pedidoId, empresaId }, data })
+    const r = await tx.itemOrcamentoGrafico.updateMany({
+      where: { empresaId, orcamento: { empresaId, pedidoPropostaId: pedidoId } },
+      data: { siglaAcabado: sigla },
+    })
+    return r.count
+  })
+
+  return {
+    siglaAcabado: sigla,
+    produtoId: pedido.produtoId ?? produtoDaSigla?.id ?? null,
+    itensAtualizados,
+  }
+}
+
+/** Cadastro rápido de sigla = produto acabado mínimo. 409 quando o código já existe. */
+export async function criarSiglaRapida(
+  empresaId: string,
+  dados: { codigo: string; descricao: string },
+): Promise<{ id: string; codigo: string; nome: string }> {
+  const codigo = normalizarSigla(dados.codigo)
+  const nome = (dados.descricao ?? '').trim().slice(0, 200)
+  if (!codigo) throw new SiglaAcabadoError(400, 'Informe o código da sigla.', 'CODIGO_OBRIGATORIO')
+  if (!nome) throw new SiglaAcabadoError(400, 'Informe a descrição da sigla.', 'DESCRICAO_OBRIGATORIA')
+
+  const existe = await prisma.produto.findFirst({ where: { empresaId, codigo }, select: { id: true } })
+  if (existe) throw new SiglaAcabadoError(409, `Já existe um produto com o código ${codigo}.`, 'SIGLA_DUPLICADA')
+
+  try {
+    return await prisma.produto.create({
+      data: {
+        empresaId,
+        codigo,
+        nome,
+        status: true,
+        situacaoCadastro: 'DEFINITIVO',
+        classificacaoPcp: 'PRODUTO_ACABADO',
+      } as never,
+      select: { id: true, codigo: true, nome: true },
+    })
+  } catch (e) {
+    if ((e as { code?: string }).code === 'P2002') {
+      throw new SiglaAcabadoError(409, `Já existe um produto com o código ${codigo}.`, 'SIGLA_DUPLICADA')
+    }
+    throw e
+  }
+}

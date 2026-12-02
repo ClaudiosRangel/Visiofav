@@ -18,6 +18,7 @@ import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
 import { adicionarAnexo } from '../../orcamento-grafico/pedido-proposta/anexo-pedido-proposta.service'
+import { listarLinks } from '../../orcamento-grafico/pedido-proposta/aprovacao-arte.service'
 import {
   criarSolicitacao,
   listarSolicitacoes,
@@ -198,6 +199,32 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
       const statusCode = err.statusCode || 500
       return reply.status(statusCode).send({ message: err.message || 'Erro ao anexar.', code: err.code })
     }
+  })
+
+  // GET /:id/link-aprovacao — links de aprovação ABERTOS do pedido da solicitação, só para o representante
+  // COPIAR e repassar ao cliente (e-mail/WhatsApp). O link é gerado pelo Comercial/Pré-impressão; aqui
+  // não se gera nem se decide nada.
+  app.get('/:id/link-aprovacao', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { id } = idParamSchema.parse(request.params)
+    const { empresaId, representanteId } = request.portalRepUser
+
+    const sol = await prisma.solicitacaoOrcamentoRep.findFirst({
+      where: { id, empresaId, representanteId },
+      select: { id: true },
+    })
+    if (!sol) return reply.status(404).send({ message: 'Solicitação não encontrada.' })
+
+    const pedido = await prisma.pedidoProposta.findFirst({
+      where: { empresaId, representanteId, observacoes: { contains: id } },
+      select: { id: true, numero: true, clienteNome: true },
+    })
+    if (!pedido) return { links: [], pedidoNumero: null, clienteNome: null }
+
+    const todos = await listarLinks(empresaId, pedido.id)
+    const links = todos
+      .filter((l) => l.estado === 'PENDENTE')
+      .map((l) => ({ etapa: l.etapa, url: l.url, expiraEm: l.expiraEm }))
+    return { links, pedidoNumero: pedido.numero, clienteNome: pedido.clienteNome }
   })
 
   // DELETE /:id — cancelar solicitação (somente status PENDENTE)

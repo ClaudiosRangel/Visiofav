@@ -197,6 +197,32 @@ export async function exigirEtapasConcluidasParaLiberarPedidoVenda(empresaId: st
 }
 
 /**
+ * "Concluir Orçamento": o cálculo precisa estar pronto. Exige orçamento vinculado, valor consolidado
+ * maior que zero e que o cálculo não esteja mais na fila/em cálculo (AGUARDANDO/EM_CALCULO).
+ * Orçamento avulso/legado (etapaCalculo null) só precisa do valor.
+ */
+async function exigirOrcamentoConcluivel(empresaId: string, pedidoId: string): Promise<void> {
+  const p = await prisma.pedidoProposta.findFirst({
+    where: { id: pedidoId, empresaId },
+    select: { orcamentoGraficoId: true },
+  })
+  if (!p?.orcamentoGraficoId) {
+    throw new FluxoOperacaoError(409, 'Não há orçamento vinculado a este pedido. Encaminhe o pedido para orçamento primeiro.', 'ORCAMENTO_AUSENTE')
+  }
+  const orc = await prisma.orcamentoGrafico.findFirst({
+    where: { id: p.orcamentoGraficoId, empresaId },
+    select: { etapaCalculo: true, valorTotalConsolidado: true },
+  })
+  if (!orc) throw new FluxoOperacaoError(409, 'Orçamento vinculado não encontrado.', 'ORCAMENTO_AUSENTE')
+  if (orc.etapaCalculo === 'AGUARDANDO' || orc.etapaCalculo === 'EM_CALCULO') {
+    throw new FluxoOperacaoError(409, 'Finalize o cálculo (envie para validação) antes de concluir o orçamento.', 'CALCULO_EM_ABERTO')
+  }
+  if (!(Number(orc.valorTotalConsolidado ?? 0) > 0)) {
+    throw new FluxoOperacaoError(409, 'O orçamento ainda não tem valor calculado.', 'ORCAMENTO_SEM_VALOR')
+  }
+}
+
+/**
  * Conclui a etapa atual e avanca (pula etapas desativadas). Exige a permissao `podeConcluirEtapas`.
  * Serve tambem de "encaminhar": OP/PCP -> Faturamento quando a etapa nao e automatica.
  */
@@ -214,6 +240,7 @@ export async function concluirEtapaAtual(
     throw new FluxoOperacaoError(409, 'O fluxo deste pedido já foi concluído.', 'FLUXO_CONCLUIDO')
   }
   const atual = ctx.etapaAtual as EtapaFluxo
+  if (atual === 'ORCAMENTO') await exigirOrcamentoConcluivel(empresaId, pedidoId)
   const novo: EtapaAtualPedido = ctx.proxima ?? FLUXO_CONCLUIDO
   // Update condicional: evita dupla conclusao concorrente.
   const r = await prisma.pedidoProposta.updateMany({
@@ -222,6 +249,13 @@ export async function concluirEtapaAtual(
   })
   if (r.count === 0) {
     throw new FluxoOperacaoError(409, 'A etapa já foi concluída por outro usuário. Atualize a tela.', 'CONFLITO')
+  }
+  // Orçamento concluído: registra para o PCP acompanhar (Pedidos em Andamento). Mantém a 1ª data.
+  if (atual === 'ORCAMENTO') {
+    await prisma.pedidoProposta.updateMany({
+      where: { id: pedidoId, empresaId, orcamentoConcluidoEm: null },
+      data: { orcamentoConcluidoEm: new Date() },
+    })
   }
   await registrarLog(empresaId, pedidoId, usuarioId, atual, novo, `Etapa ${ROTULO_ETAPA[atual]} concluída.`)
   return obterContextoFluxo(empresaId, pedidoId)

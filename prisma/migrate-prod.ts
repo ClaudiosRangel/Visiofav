@@ -6239,6 +6239,40 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "pre_calculo_orcamento_id" TEXT`)
   console.log('✅ pedido_proposta: ficha_rascunho + ficha_publicada_em + pre_calculo_*')
 
+  // ── Comercial: fluxo Orçamento → Pedido/Proposta → Pré-impressão → PCP (ajustes 2026) ──
+  // Sigla Acabado no pedido (propaga para itens do orçamento e Ficha Master)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "sigla_acabado" VARCHAR(60)`)
+  console.log('✅ pedido_proposta: sigla_acabado')
+
+  // Orçamento concluído (alimenta PCP > Pedidos em Andamento)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "orcamento_concluido_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "pedido_proposta_empresa_id_orcamento_concluido_em_idx" ON "pedido_proposta"("empresa_id","orcamento_concluido_em")`)
+  console.log('✅ pedido_proposta: orcamento_concluido_em')
+
+  // Envios do cliente pelo link de aprovação (observação / alteração / peça piloto), até 4 imagens por envio
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "envio_link_aprovacao" (
+      "id" TEXT NOT NULL,
+      "empresa_id" TEXT NOT NULL,
+      "pedido_proposta_id" TEXT NOT NULL,
+      "link_id" TEXT NOT NULL,
+      "tipo" VARCHAR(20) NOT NULL,
+      "texto" TEXT NOT NULL,
+      "autor_nome" VARCHAR(160),
+      "autor_ip" VARCHAR(64),
+      "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "envio_link_aprovacao_pkey" PRIMARY KEY ("id")
+    )
+  `)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "envio_link_aprovacao_empresa_pedido_criado_idx" ON "envio_link_aprovacao"("empresa_id","pedido_proposta_id","criado_em")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "envio_link_aprovacao_link_id_idx" ON "envio_link_aprovacao"("link_id")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "envio_link_aprovacao" ADD CONSTRAINT "envio_link_aprovacao_pedido_proposta_id_fkey" FOREIGN KEY ("pedido_proposta_id") REFERENCES "pedido_proposta"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch (e: any) { if (!/already exists|já existe/i.test(e.message || '')) console.log('⚠️ FK envio_link_aprovacao→pedido_proposta skip:', e.message?.substring(0, 80)) }
+  await prisma.$executeRawUnsafe(`ALTER TABLE "anexo_pedido_proposta" ADD COLUMN IF NOT EXISTS "envio_id" TEXT`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "anexo_pedido_proposta_envio_id_idx" ON "anexo_pedido_proposta"("envio_id")`)
+  console.log('✅ envio_link_aprovacao + anexo_pedido_proposta.envio_id')
+
   // Produto provisório (Pré-Impressão): nasce PROVISORIO/inativo e vira DEFINITIVO
   // quando o cliente aprova a arte. Default DEFINITIVO = produtos existentes intactos.
   await prisma.$executeRawUnsafe(`ALTER TABLE "produto" ADD COLUMN IF NOT EXISTS "situacao_cadastro" VARCHAR(12) NOT NULL DEFAULT 'DEFINITIVO'`)

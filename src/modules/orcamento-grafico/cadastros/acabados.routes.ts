@@ -2,6 +2,8 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { authenticate } from '../../../middleware/authenticate'
+import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
+import { criarSiglaRapida, SiglaAcabadoError } from '../pedido-proposta/sigla-acabado.service'
 
 /**
  * Pesquisa de Acabados do orçamento (campo "Sigla Acabado"): busca no cadastro de produtos do Vizor,
@@ -57,5 +59,23 @@ export async function acabadosRoutes(app: FastifyInstance) {
       prisma.produto.count({ where }),
     ])
     return { data, total, page: q.page, totalPages: Math.max(1, Math.ceil(total / q.limit)) }
+  })
+
+  /** Cadastro rápido de sigla (produto acabado mínimo), usado no Pedido/Proposta e no Orçamento. */
+  app.post('/', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const body = z.object({ codigo: z.string().trim().min(1).max(60), descricao: z.string().trim().min(1).max(200) }).safeParse(request.body)
+    if (!body.success) return reply.status(400).send({ message: body.error.errors[0]?.message ?? 'Dados inválidos', code: 'DADOS_INVALIDOS' })
+    const pode =
+      (await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeCriarOrcamento')) ||
+      (await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeEditarCadastros'))
+    if (!pode) return reply.status(403).send({ message: 'Sem permissão para cadastrar sigla.', code: 'PERMISSAO_NEGADA' })
+    try {
+      const criada = await criarSiglaRapida(user.empresaId, body.data)
+      return reply.status(201).send(criada)
+    } catch (e) {
+      if (e instanceof SiglaAcabadoError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
+      throw e
+    }
   })
 }

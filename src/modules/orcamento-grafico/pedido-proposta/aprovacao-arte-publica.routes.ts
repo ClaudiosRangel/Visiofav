@@ -7,6 +7,8 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { obterPublico, obterImagemPublica, decidir, anexarImagemAlteracao } from './aprovacao-arte.service'
 import { AprovacaoArteError } from './aprovacao-arte.motor'
+import { MAX_IMAGENS_POR_ENVIO } from './envio-cliente.motor'
+import { listarEnviosPublico, registrarEnvioPublico, type ArquivoEnvio } from './envio-cliente.service'
 
 function tratarErro(err: unknown, reply: any) {
   if (err instanceof AprovacaoArteError) {
@@ -57,6 +59,45 @@ export async function aprovacaoArtePublicaRoutes(app: FastifyInstance) {
       const buffer = await file.toBuffer()
       return reply.status(201).send(
         await anexarImagemAlteracao(token, { nome: file.filename || 'imagem', mime: file.mimetype || '', buffer }),
+      )
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+
+  // Envios já feitos pelo cliente neste link.
+  app.get('/:token/envios', async (request, reply) => {
+    const { token } = z.object({ token: z.string().min(10).max(40) }).parse(request.params)
+    try {
+      return await listarEnviosPublico(token)
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+
+  // Novo envio do cliente (multipart): campos tipo, texto, nome + até 4 arquivos de imagem.
+  // Quantos envios quiser enquanto o link estiver aberto.
+  app.post('/:token/envios', async (request, reply) => {
+    const { token } = z.object({ token: z.string().min(10).max(40) }).parse(request.params)
+    try {
+      const campos: Record<string, string> = {}
+      const arquivos: ArquivoEnvio[] = []
+      let excedeu = false
+      for await (const part of (request as any).parts()) {
+        if (part.type === 'file') {
+          const buffer = await part.toBuffer()
+          if (arquivos.length >= MAX_IMAGENS_POR_ENVIO) { excedeu = true; continue }
+          arquivos.push({ nome: part.filename || 'imagem', mime: part.mimetype || '', buffer })
+        } else {
+          campos[part.fieldname] = String(part.value ?? '')
+        }
+      }
+      if (excedeu) {
+        return reply.status(400).send({ message: `Cada envio aceita até ${MAX_IMAGENS_POR_ENVIO} imagens.`, code: 'LIMITE_IMAGENS' })
+      }
+      const ip = (request.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || request.ip
+      return reply.status(201).send(
+        await registrarEnvioPublico(token, { tipo: campos.tipo, texto: campos.texto, nome: campos.nome, ip, arquivos }),
       )
     } catch (err) {
       return tratarErro(err, reply)

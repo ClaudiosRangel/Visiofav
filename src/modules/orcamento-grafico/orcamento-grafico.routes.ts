@@ -6154,6 +6154,14 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const erroProduto = await validarProdutoGraficoDaEmpresa(user.empresaId, body.produtoGraficoId)
     if (erroProduto) return reply.status(422).send({ message: erroProduto })
 
+    // Sigla Acabado escolhida no Pedido/Proposta vira o padrão do item novo.
+    if (!body.siglaAcabado) {
+      const pedSigla = await prisma.pedidoProposta.findFirst({
+        where: { empresaId: user.empresaId, orcamentoGraficoId: id },
+        select: { siglaAcabado: true },
+      })
+      if (pedSigla?.siglaAcabado) body.siglaAcabado = pedSigla.siglaAcabado
+    }
     // Item de vários planos sem papel: grava sem cálculo; o custo entra quando os planos forem incluídos.
     if (await adiarCalculoDoItem(user.empresaId, body)) {
       let tiragensAdiadas: number[] | null = null

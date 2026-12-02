@@ -13,6 +13,7 @@ const { prismaMock, calcularItemMock, montarParamsDoPlanoMock } = vi.hoisted(() 
     )
   const prismaMock: Record<string, any> = {
     orcamentoGrafico: model(),
+    pedidoProposta: model(),
     itemOrcamentoGrafico: model(),
     planoCalculoGrafico: model(),
     itemTiragemOrcamentoGrafico: model(),
