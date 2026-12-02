@@ -33,6 +33,24 @@ export interface ArquivoAnexo {
   buffer: Buffer
 }
 
+const MIME_POR_EXTENSAO: Record<string, string> = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+  bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', heic: 'image/heic', heif: 'image/heif',
+  avif: 'image/avif', svg: 'image/svg+xml', ico: 'image/x-icon',
+}
+
+/**
+ * Tipo do arquivo. Alguns navegadores não informam o tipo (ex.: HEIC no Windows) ou mandam
+ * application/octet-stream; nesses casos deduz pela extensão. Tipo informado e válido prevalece.
+ */
+export function resolverMime(nome: string, mime: string | null | undefined): string {
+  const informado = (mime || '').toLowerCase().trim()
+  if (informado && informado !== 'application/octet-stream') return informado
+  const ext = (nome || '').toLowerCase().split('.').pop() ?? ''
+  return MIME_POR_EXTENSAO[ext] ?? informado
+}
+
 export async function adicionarAnexo(
   empresaId: string,
   pedidoId: string,
@@ -41,10 +59,18 @@ export async function adicionarAnexo(
 ): Promise<{ id: string }> {
   await garantirPedidoDaEmpresa(empresaId, pedidoId)
 
-  const mime = (file.mime || '').toLowerCase()
+  const mime = resolverMime(file.nome, file.mime)
+  file = { ...file, mime }
   const ehPdf = mime === 'application/pdf' && file.buffer.subarray(0, 4).toString() === '%PDF'
   if (!mime.startsWith('image/') && !ehPdf) {
     throw new PedidoPropostaError(400, 'Apenas imagens ou arquivos PDF são aceitos.', 'MIME_INVALIDO')
+  }
+  // SVG pode conter script (abre inline na API); fora por segurança.
+  if (mime === 'image/svg+xml') {
+    throw new PedidoPropostaError(400, 'SVG não é aceito por segurança. Envie PNG, JPG ou PDF.', 'MIME_INVALIDO')
+  }
+  if (file.buffer.length === 0) {
+    throw new PedidoPropostaError(400, 'Arquivo vazio.', 'ARQUIVO_VAZIO')
   }
   if (file.buffer.length > TAMANHO_MAX) {
     throw new PedidoPropostaError(400, 'Arquivo acima do limite de 10MB.', 'ARQUIVO_GRANDE')
