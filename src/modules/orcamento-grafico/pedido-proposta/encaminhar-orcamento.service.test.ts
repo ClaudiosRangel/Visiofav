@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const prismaMock = vi.hoisted(() => ({
   pedidoProposta: { findFirst: vi.fn() },
   orcamentoGrafico: { findFirst: vi.fn() },
+  solicitacaoOrcamentoRep: { findFirst: vi.fn() },
   tipoEmbalagem: { findMany: vi.fn(), findFirst: vi.fn() },
   $transaction: vi.fn(),
 }))
@@ -100,6 +101,68 @@ describe('criarOrcamentoDePedidoProposta (golden)', () => {
     prismaMock.orcamentoGrafico.findFirst.mockResolvedValue({ numero: 40 })
     prismaMock.$transaction.mockRejectedValue(new Error('db down'))
     await expect(criarOrcamentoDePedidoProposta(EMPRESA, PEDIDO, 'user-1')).rejects.toThrow('db down')
+  })
+
+  // Fluxo "Orçamento primeiro": o pedido chega NOVO e vai direto ao orçamento
+  it('aceitarNovo: pedido NOVO é encaminhado e o log guarda o estado anterior real', async () => {
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue(rfqBase({ estado: 'NOVO' }))
+    prismaMock.tipoEmbalagem.findMany.mockResolvedValue([{ id: 'tipo-1', codigo: 'CG-EMB-1', descricao: 'Cartucho' }])
+    prismaMock.tipoEmbalagem.findFirst.mockResolvedValue({ id: 'tipo-1' })
+    prismaMock.orcamentoGrafico.findFirst.mockResolvedValue({ numero: 40 })
+    const tx = {
+      orcamentoGrafico: { create: vi.fn().mockResolvedValue({ id: 'orc-novo', numero: 41 }) },
+      pedidoProposta: { update: vi.fn().mockResolvedValue({}) },
+      logPedidoProposta: { create: vi.fn().mockResolvedValue({}) },
+      solicitacaoOrcamentoRep: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    }
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(tx))
+
+    const r = await criarOrcamentoDePedidoProposta(EMPRESA, PEDIDO, 'user-1', undefined, { aceitarNovo: true })
+    expect(r.orcamentoGraficoId).toBe('orc-novo')
+    expect(tx.logPedidoProposta.create.mock.calls[0][0].data.estadoAnterior).toBe('NOVO')
+    expect(tx.pedidoProposta.update.mock.calls[0][0].data.estado).toBe('ENVIADO_ORCAMENTO')
+  })
+
+  it('pedido do representante: a solicitação do portal passa a EM_ORCAMENTO com o orçamento ligado', async () => {
+    const SOL = '11111111-2222-3333-4444-555555555555'
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue(
+      rfqBase({ estado: 'NOVO', origem: 'REPRESENTANTE', observacoes: `obs\nSolicitação do portal do representante: ${SOL}` }),
+    )
+    prismaMock.solicitacaoOrcamentoRep.findFirst.mockResolvedValue({ orcamentoGraficoId: null })
+    prismaMock.tipoEmbalagem.findMany.mockResolvedValue([{ id: 'tipo-1', codigo: 'CG-EMB-1', descricao: 'Cartucho' }])
+    prismaMock.tipoEmbalagem.findFirst.mockResolvedValue({ id: 'tipo-1' })
+    prismaMock.orcamentoGrafico.findFirst.mockResolvedValue({ numero: 40 })
+    const tx = {
+      orcamentoGrafico: { create: vi.fn().mockResolvedValue({ id: 'orc-novo', numero: 41 }) },
+      pedidoProposta: { update: vi.fn().mockResolvedValue({}) },
+      logPedidoProposta: { create: vi.fn().mockResolvedValue({}) },
+      solicitacaoOrcamentoRep: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    }
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(tx))
+
+    await criarOrcamentoDePedidoProposta(EMPRESA, PEDIDO, 'user-1', undefined, { aceitarNovo: true })
+    const upd = tx.solicitacaoOrcamentoRep.updateMany.mock.calls[0][0]
+    expect(upd.where).toMatchObject({ id: SOL, empresaId: EMPRESA, orcamentoGraficoId: null })
+    expect(upd.data).toMatchObject({ orcamentoGraficoId: 'orc-novo', status: 'EM_ORCAMENTO' })
+  })
+
+  it('pedido do representante cuja solicitação já gerou orçamento: liga ao existente, sem criar outro', async () => {
+    const SOL = '11111111-2222-3333-4444-555555555555'
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue(
+      rfqBase({ estado: 'NOVO', origem: 'REPRESENTANTE', observacoes: `Solicitação do portal do representante: ${SOL}` }),
+    )
+    prismaMock.solicitacaoOrcamentoRep.findFirst.mockResolvedValue({ orcamentoGraficoId: 'orc-sol' })
+    prismaMock.orcamentoGrafico.findFirst.mockResolvedValue({ id: 'orc-sol', numero: 12 })
+    const tx = {
+      orcamentoGrafico: { updateMany: vi.fn().mockResolvedValue({ count: 1 }), create: vi.fn() },
+      pedidoProposta: { update: vi.fn().mockResolvedValue({}) },
+    }
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(tx))
+
+    const r = await criarOrcamentoDePedidoProposta(EMPRESA, PEDIDO, 'user-1', undefined, { aceitarNovo: true })
+    expect(r).toEqual({ orcamentoGraficoId: 'orc-sol', numero: 12 })
+    expect(tx.orcamentoGrafico.create).not.toHaveBeenCalled()
+    expect(tx.pedidoProposta.update.mock.calls[0][0].data).toMatchObject({ orcamentoGraficoId: 'orc-sol', estado: 'ENVIADO_ORCAMENTO' })
   })
 
   // Idempotência — já encaminhado retorna o existente

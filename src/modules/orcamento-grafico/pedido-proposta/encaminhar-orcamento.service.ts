@@ -54,6 +54,13 @@ function parseMedidasTexto(texto: string | null): Record<string, number> {
   return medidas
 }
 
+const RE_SOLICITACAO = /Solicitação do portal do representante:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
+
+/** Id da solicitação do Portal que gerou o pedido (gravado nas observações pelo espelhamento). */
+export function extrairSolicitacaoId(observacoes: string | null | undefined): string | null {
+  return observacoes?.match(RE_SOLICITACAO)?.[1] ?? null
+}
+
 export interface EncaminharResult {
   orcamentoGraficoId: string
   numero: number
@@ -64,12 +71,15 @@ export async function criarOrcamentoDePedidoProposta(
   pedidoId: string,
   usuarioId: string,
   tipoEmbalagemIdOverride?: string,
+  opcoes: { aceitarNovo?: boolean } = {},
 ): Promise<EncaminharResult> {
   const rfq = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId },
     select: {
       id: true,
       estado: true,
+      origem: true,
+      representanteId: true,
       orcamentoGraficoId: true,
       clienteId: true,
       clienteNome: true,
@@ -110,12 +120,38 @@ export async function criarOrcamentoDePedidoProposta(
     if (existente) return { orcamentoGraficoId: existente.id, numero: existente.numero }
   }
 
-  if (rfq.estado !== 'EM_ANALISE') {
+  // Pelo fluxo "Orçamento primeiro" o pedido chega NOVO e vai direto ao orçamento (sem passar por análise).
+  const estadoOk = rfq.estado === 'EM_ANALISE' || (opcoes.aceitarNovo === true && rfq.estado === 'NOVO')
+  if (!estadoOk) {
     throw new PedidoPropostaError(
       409,
       'O pedido precisa estar EM ANÁLISE para ser encaminhado ao orçamento.',
       'RFQ_NAO_APTO_ENCAMINHAR',
     )
+  }
+
+  // Pedido do Portal do Representante: se a solicitação já gerou orçamento (fluxo antigo "Enviar para
+  // orçamento"), liga este pedido a ele em vez de criar um segundo orçamento.
+  const solicitacaoId = (rfq as { origem?: string }).origem === 'REPRESENTANTE' ? extrairSolicitacaoId(rfq.observacoes) : null
+  if (solicitacaoId) {
+    const sol = await prisma.solicitacaoOrcamentoRep.findFirst({
+      where: { id: solicitacaoId, empresaId },
+      select: { orcamentoGraficoId: true },
+    })
+    if (sol?.orcamentoGraficoId) {
+      const orcSol = await prisma.orcamentoGrafico.findFirst({
+        where: { id: sol.orcamentoGraficoId, empresaId },
+        select: { id: true, numero: true },
+      })
+      if (orcSol) {
+        await prisma.$transaction(async (tx) => {
+          await tx.orcamentoGrafico.updateMany({ where: { id: orcSol.id, empresaId, pedidoPropostaId: null }, data: { pedidoPropostaId: rfq.id } as never })
+          await tx.pedidoProposta.update({ where: { id: rfq.id }, data: { orcamentoGraficoId: orcSol.id, estado: 'ENVIADO_ORCAMENTO' } as never })
+        })
+        await aoCriarOrcamento(empresaId, rfq.id, orcSol.id)
+        return { orcamentoGraficoId: orcSol.id, numero: orcSol.numero }
+      }
+    }
   }
 
   const tipoEmbalagemId = tipoEmbalagemIdOverride ?? (await resolverTipoEmbalagem(empresaId, rfq.tipoEmbalagem))
@@ -214,12 +250,20 @@ export async function criarOrcamentoDePedidoProposta(
       data: {
         pedidoPropostaId: rfq.id,
         empresaId,
-        estadoAnterior: 'EM_ANALISE',
+        estadoAnterior: rfq.estado,
         estadoNovo: 'ENVIADO_ORCAMENTO',
         usuarioId,
         motivo: `Encaminhado ao orçamento gráfico nº ${orc.numero}`,
       } as never,
     })
+
+    // Solicitação do portal que originou o pedido: reflete "em orçamento" para o representante.
+    if (solicitacaoId) {
+      await tx.solicitacaoOrcamentoRep.updateMany({
+        where: { id: solicitacaoId, empresaId, orcamentoGraficoId: null },
+        data: { orcamentoGraficoId: orc.id, status: 'EM_ORCAMENTO', enviadaOrcamentoEm: new Date(), enviadaOrcamentoPorId: usuarioId } as never,
+      })
+    }
 
     return { orcamentoGraficoId: orc.id, numero: orc.numero }
   })

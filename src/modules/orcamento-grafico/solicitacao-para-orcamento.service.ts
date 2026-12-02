@@ -185,5 +185,20 @@ export async function criarOrcamentoGraficoDeSolicitacao(
     },
   })
 
+  // Liga ao Pedido/Proposta espelhado da solicitacao (o Orcamento passa a ver imagens e dados do pedido).
+  try {
+    const pedido = await prisma.pedidoProposta.findFirst({
+      where: { empresaId, orcamentoGraficoId: null, observacoes: { contains: solicitacao.id } },
+      select: { id: true },
+    })
+    if (pedido) {
+      await prisma.$transaction([
+        prisma.pedidoProposta.update({ where: { id: pedido.id }, data: { orcamentoGraficoId: orcamento.id } }),
+        prisma.orcamentoGrafico.update({ where: { id: orcamento.id }, data: { pedidoPropostaId: pedido.id } }),
+      ])
+    }
+  } catch (e) {
+    console.warn('[solicitacao-para-orcamento] nao ligou ao pedido/proposta:', (e as Error)?.message)
+  }
   return { orcamentoGraficoId: orcamento.id, numero: orcamento.numero }
 }

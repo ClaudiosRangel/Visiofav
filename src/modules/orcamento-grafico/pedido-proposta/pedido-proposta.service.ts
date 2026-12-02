@@ -8,6 +8,7 @@
  */
 import { prisma } from '../../../lib/prisma'
 import { garantirPrazoLivreNoPedido, PrazoOrcamentoError } from '../prazo-orcamento.service'
+import { encaminharAutomaticoSeFluxoIniciaNoOrcamento } from '../fluxo-operacao/orcamento-automatico.service'
 import {
   validarTransicao,
   type EstadoProposta,
@@ -223,6 +224,12 @@ export async function criarPedidoProposta(
     } as never,
     select: { id: true, numero: true },
   })
+
+  // Fluxo "Orçamento primeiro": o pedido do representante já chega ao Orçamento (A orçar), junto com o
+  // Pedido/Proposta. Pedidos internos seguem pela lista "aguardando orçamento" (podem ser editados após criar).
+  if (input.origem === 'REPRESENTANTE') {
+    await encaminharAutomaticoSeFluxoIniciaNoOrcamento(empresaId, criado.id, usuarioId)
+  }
   return criado
 }
 

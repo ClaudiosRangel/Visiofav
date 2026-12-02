@@ -6,6 +6,7 @@ import { listarFluxos, obterFluxo, restaurarPadrao, salvarFluxo } from './fluxo-
 import { concluirEtapaAtual, obterContextoFluxo, pedidoIdDoOrcamento } from './fluxo-pedido.service'
 import { z } from 'zod'
 import { obterConfiguracaoComercial, salvarConfiguracaoComercial } from './configuracao-comercial.service'
+import { iniciarOrcamentoDoPedido, listarPedidosAguardandoOrcamento } from './orcamento-automatico.service'
 
 type Usuario = { id: string; empresaId: string; perfil: string }
 
@@ -67,6 +68,34 @@ export async function fluxoOperacaoRoutes(app: FastifyInstance) {
     }
     const body = z.object({ preOrcamentoVisivel: z.boolean().optional() }).parse(request.body)
     return salvarConfiguracaoComercial(user.empresaId, body)
+  })
+
+  // ── Orçamento primeiro: pedidos que chegaram ao Orçamento e ainda não viraram orçamento ────────
+
+  app.get('/pedidos-a-orcar', async (request, reply) => {
+    const user = request.user as Usuario
+    try {
+      return { data: await listarPedidosAguardandoOrcamento(user.empresaId) }
+    } catch (e) {
+      return erro(reply, e)
+    }
+  })
+
+  app.post('/pedidos/:id/iniciar-orcamento', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = z.object({ tipoEmbalagemIdOverride: z.string().uuid().optional() }).parse(request.body ?? {})
+    try {
+      const r = await iniciarOrcamentoDoPedido(user.empresaId, id, user.id, user.perfil, body.tipoEmbalagemIdOverride)
+      return reply.status(201).send(r)
+    } catch (e) {
+      const err = e as { statusCode?: number; code?: string; message?: string; name?: string }
+      if (e instanceof FluxoOperacaoError) return erro(reply, e)
+      if (err?.name === 'PedidoPropostaError' || typeof err?.statusCode === 'number') {
+        return reply.status(err.statusCode ?? 400).send({ message: err.message, error: err.message, code: err.code })
+      }
+      throw e
+    }
   })
 
   // ── Etapa atual do fluxo no pedido (banner "Concluir Orçamento" etc.) ──────────────────────────
