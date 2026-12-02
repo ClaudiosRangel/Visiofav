@@ -610,6 +610,8 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     precoKgPapel: body.precoKgPapel,
     precoKg: body.precoKg,
     maquinaId: body.maquinaId ?? null,
+    // Cálculo pedido pelo usuário: a máquina de impressão é obrigatória (sem escolha automática).
+    exigirMaquinaImpressao: true,
     aproveitamentoManual: body.aproveitamentoManual,
     // Frente A (Task 2/3) — montagem/formatos que AFETAM o cálculo. Os campos de
     // PARIDADE (sigla/tributação/etc.) NÃO vão para o input do motor.

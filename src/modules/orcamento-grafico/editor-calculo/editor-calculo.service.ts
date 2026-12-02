@@ -10,6 +10,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma'
 import {
   montarParamsDoPlano,
+  rotularImpressaoComMaquina,
   type AcabamentoRicoInput,
   type CorInput,
   type ItemOrcamentoInput,
@@ -17,6 +18,9 @@ import {
 } from '../orcamento-grafico-item.service'
 import type { ParamsOrcamento, ResultadoOrcamento } from '../orcamento-grafico-calculo.service'
 import { calcularPlano } from '../plano-calculo.service'
+import { unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
+import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
+import { aparaCalculada, consumoDoMaterial, type UnidadeMaterial } from './atividade-plano'
 import {
   CAMPOS_GERADOS,
   classeDaAtividade,
@@ -350,6 +354,14 @@ export interface DetalhesAtividade {
   restricaoIds?: string[]
 }
 
+/** Material escolhido numa atividade do plano (consumo pela cobertura frente/verso, no MD). */
+interface MaterialAtividadeGravado {
+  materialAcabamentoId?: string
+  medida?: string | null
+  coberturaFrente?: number | null
+  coberturaVerso?: number | null
+}
+
 export interface OpcoesFolha {
   naoCalcular?: boolean
   naoCobrarImpressao?: boolean
@@ -370,9 +382,12 @@ function acabamentosDaFolha(
   return atividades.map((a) => {
     const d = (a.detalhes ?? {}) as DetalhesAtividade
     const b = base.get(a.acabamentoId) ?? { acabamentoId: a.acabamentoId }
+    const restricao = Array.isArray(d.restricaoIds) ? d.restricaoIds.find((x) => typeof x === 'string' && x !== '') : undefined
     return {
       ...b,
       acabamentoId: a.acabamentoId,
+      ...(d.centroProducaoId ? { centroProducaoId: d.centroProducaoId } : {}),
+      ...(restricao ? { restricaoAcabamentoId: restricao } : {}),
       ...(num(d.producaoHora) != null ? { producaoHora: Number(d.producaoHora) } : {}),
       ...(num(d.quantAcertos) != null ? { quantAcertos: Number(d.quantAcertos) } : {}),
       ...(num(d.tempoPorAcertoMin) != null ? { tempoPorAcertoMin: Number(d.tempoPorAcertoMin) } : {}),
@@ -397,6 +412,73 @@ function semImpressao(r: ResultadoOrcamento): ResultadoOrcamento {
   return r
 }
 
+type MaterialCadastro = { nome: string; unidade: UnidadeMaterial; preco: number; consumoGM2: number | null; quantidadePorUnidade: number | null }
+
+/** Cadastro dos materiais escolhidos nas atividades (uma consulta, multi-tenant). */
+async function materiaisDasAtividades(empresaId: string, atividades: Array<{ materiais: unknown }>): Promise<Map<string, MaterialCadastro>> {
+  const ids = new Set<string>()
+  for (const a of atividades) {
+    if (!Array.isArray(a.materiais)) continue
+    for (const m of a.materiais as MaterialAtividadeGravado[]) if (m?.materialAcabamentoId) ids.add(m.materialAcabamentoId)
+  }
+  if (ids.size === 0) return new Map()
+  const lista = await prisma.materialAcabamento.findMany({
+    where: { empresaId, id: { in: [...ids] } },
+    select: { id: true, nome: true, unidadeCusto: true, valorReferencia: true, consumoGM2: true, quantidadePorUnidade: true },
+  })
+  return new Map(
+    lista.map((m) => [
+      m.id,
+      {
+        nome: m.nome,
+        unidade: unidadeDoMaterial(m.unidadeCusto),
+        preco: Number(m.valorReferencia ?? 0),
+        consumoGM2: num(m.consumoGM2),
+        quantidadePorUnidade: num(m.quantidadePorUnidade),
+      },
+    ]),
+  )
+}
+
+/**
+ * Materiais escolhidos nas atividades da folha: consumo pela cobertura frente/verso sobre as folhas
+ * calculadas, somado no Material Direto (com o preço acompanhando pelo mesmo fator de margem).
+ */
+function somarMateriaisDasAtividades(
+  resultado: ResultadoOrcamento,
+  params: ParamsOrcamento,
+  atividades: Array<{ materiais: unknown }>,
+  cadastro: Map<string, MaterialCadastro>,
+): ResultadoOrcamento {
+  if (cadastro.size === 0) return resultado
+  const folhas = Number((resultado.papel as { folhasBrutas?: unknown } | undefined)?.folhasBrutas ?? 0)
+  const folhaM2 = (Number(params.maquinaImpressao.formatoLargura) / 1000) * (Number(params.maquinaImpressao.formatoAltura) / 1000)
+  const consumos: Array<{ materialAcabamentoId: string; nome: string; computarCusto: true; quantidade: number; valorUnitario: number }> = []
+  for (const a of atividades) {
+    if (!Array.isArray(a.materiais)) continue
+    for (const m of a.materiais as MaterialAtividadeGravado[]) {
+      const cad = m?.materialAcabamentoId ? cadastro.get(m.materialAcabamentoId) : undefined
+      if (!cad) continue
+      const c = consumoDoMaterial(
+        { ...cad, coberturaFrente: num(m.coberturaFrente), coberturaVerso: num(m.coberturaVerso) },
+        folhas,
+        folhaM2,
+        params.quantidade,
+      )
+      if (c.subtotal > 0) {
+        consumos.push({ materialAcabamentoId: m.materialAcabamentoId!, nome: c.nome, computarCusto: true, quantidade: c.quantidade, valorUnitario: c.valorUnitario })
+      }
+    }
+  }
+  if (consumos.length === 0) return resultado
+  const anteriores = (resultado as unknown as { materiaisComputados?: unknown[] }).materiaisComputados ?? []
+  const delta = somarMateriaisComputados(consumos)
+  aplicarMateriaisComputadosAoResultado(resultado, delta, consumos)
+  const r = resultado as unknown as { materiaisComputados?: unknown[] }
+  r.materiaisComputados = [...anteriores, ...(r.materiaisComputados ?? [])]
+  return resultado
+}
+
 export interface FolhaCalculada {
   folhaId: string
   sequencia: number
@@ -413,9 +495,11 @@ export async function calcularFolhas(
   itemId: string,
   inputBase: ItemOrcamentoInput,
   quantidade?: number,
+  opts: { exigirMaquina?: boolean } = {},
 ): Promise<FolhaCalculada[]> {
   const folhas = await listarFolhas(empresaId, itemId)
   const atividades = await listarAtividades(empresaId, itemId)
+  const materiaisCadastro = await materiaisDasAtividades(empresaId, atividades)
   const planos = await prisma.planoCalculoGrafico.findMany({
     where: { itemId, empresaId },
     select: { id: true, acabamentosRicos: true },
@@ -444,8 +528,13 @@ export async function calcularFolhas(
     const tintas = (Array.isArray(imp?.tintas) ? imp?.tintas : []) as CorInput[]
     const nc = (f.suporteNc ?? null) as { custoKg?: unknown; gramatura?: unknown } | null
     const qtdBase = quantidade ?? f.tiragem ?? inputBase.quantidade
+    const imprime = f.papel !== 'MICRO' && !!imp && tintas.length > 0 && !opcoes.naoCobrarImpressao
+    if (opts.exigirMaquina && imprime && !(imp?.maquinaId ?? inputBase.maquinaId)) {
+      throw new EditorCalculoError(400, `Escolha o centro de produção da impressão do plano "${f.nome}" antes de calcular.`)
+    }
     const input: ItemOrcamentoInput = {
       ...inputBase,
+      chapas: { quantidade: num(imp?.chapasQuantidade), jogos: num(imp?.chapasJogos) },
       quantidade: Math.max(1, Math.round(qtdBase * (f.ocorrencias > 0 ? f.ocorrencias : 1))),
       ...(f.aproveitamento && f.aproveitamento > 0 ? { aproveitamentoManual: f.aproveitamento, montagemLinhas: null, montagemColunas: null } : {}),
       ...(num(f.quebraVariavel) != null
@@ -465,8 +554,9 @@ export async function calcularFolhas(
       acabamentosRicos: acabamentosDaFolha(base, comProduto),
     }
     const params = await montarParamsDoPlano(empresaId, input, plano)
-    let resultado = calcularPlano(params)
-    if (f.papel === 'MICRO' || !imp || tintas.length === 0 || opcoes.naoCobrarImpressao) resultado = semImpressao(resultado)
+    let resultado = rotularImpressaoComMaquina(calcularPlano(params), params)
+    if (!imprime) resultado = semImpressao(resultado)
+    resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
     saida.push({ folhaId: f.id, sequencia: f.sequencia, resultado, params })
   }
   return saida
@@ -524,9 +614,11 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
   const folhas = await listarFolhas(empresaId, itemId)
   const atividades = await listarAtividades(empresaId, itemId)
   const ids = [...new Set(atividades.map((a) => a.acabamentoId))]
-  const nomes = ids.length
-    ? new Map((await prisma.acabamentoGrafico.findMany({ where: { empresaId, id: { in: ids } }, select: { id: true, nome: true } })).map((a) => [a.id, a.nome]))
-    : new Map<string, string>()
+  const cadAtiv = ids.length
+    ? await prisma.acabamentoGrafico.findMany({ where: { empresaId, id: { in: ids } }, select: { id: true, nome: true, centroProducaoId: true } })
+    : []
+  const nomes = new Map(cadAtiv.map((a) => [a.id, a.nome]))
+  const centroPadrao = new Map(cadAtiv.map((a) => [a.id, a.centroProducaoId ?? null]))
   const suporteIds = [...new Set(folhas.map((f) => f.suporteId).filter((x): x is string => !!x))]
   const suportes = suporteIds.length
     ? new Map((await prisma.precoMateriaPrima.findMany({ where: { empresaId, id: { in: suporteIds } }, select: { id: true, descricao: true } })).map((p) => [p.id, p.descricao]))
@@ -570,9 +662,22 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
       quebraFixa: num(f.quebraFixa),
       quebraVariavel: num(f.quebraVariavel),
       apara: num(f.apara),
+      // Apara informativa: 1 − (formato A × peças por folha) ÷ formato C.
+      aparaCalculada: aparaCalculada(
+        f.formatoLarguraMm,
+        f.formatoAlturaMm,
+        f.aproveitamento ?? (f.resultadoCalculo as { encaixe?: { aproveitamento?: unknown } } | null)?.encaixe?.aproveitamento,
+        f.formatoFolhaLarguraMm,
+        f.formatoFolhaAlturaMm,
+      ),
       custoTotal: num(f.custoTotal),
     })),
-    atividades: atividades.map((a) => ({ ...a, nome: nomes.get(a.acabamentoId) ?? 'Atividade', camposManuais: lista(a.camposManuais) })),
+    atividades: atividades.map((a) => ({
+      ...a,
+      nome: nomes.get(a.acabamentoId) ?? 'Atividade',
+      centroPadraoId: centroPadrao.get(a.acabamentoId) ?? null,
+      camposManuais: lista(a.camposManuais),
+    })),
     custoFolhas: r2(folhas.reduce((s, f) => s + (num(f.custoTotal) ?? 0), 0)),
   }
 }

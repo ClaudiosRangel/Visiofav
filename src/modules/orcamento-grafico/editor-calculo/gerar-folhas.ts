@@ -36,6 +36,10 @@ export interface ImpressaoEntrada {
   maquinaId?: string | null
   numCores?: number
   tintas?: unknown
+  /** Detalhes da impressão na tela do Plano: chapas (quantidade × jogos) e lavagens (informativo). */
+  chapasQuantidade?: number | null
+  chapasJogos?: number | null
+  lavagens?: number | null
 }
 
 export interface TipoPlanoEntrada {

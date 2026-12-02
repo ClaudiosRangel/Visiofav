@@ -28,6 +28,7 @@ import { prisma } from '../../lib/prisma'
 import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
 import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
+import { chapasDaImpressao } from './editor-calculo/atividade-plano'
 import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
@@ -89,6 +90,11 @@ export interface AcabamentoRicoInput {
   /** Fator de folhas-equivalentes na operação (paridade Calcgraf). Default 1. */
   fatorOperacao?: number
   /**
+   * Centro de produção escolhido para a atividade (tela do Plano). Vale o custo/hora e a velocidade
+   * desse centro no lugar dos do cadastro da atividade (overrides digitados continuam valendo).
+   */
+  centroProducaoId?: string | null
+  /**
    * P16 — seleção INFORMATIVA (restrição/material/medida) por acabamento.
    * Apenas texto/número descritivo: são PERSISTIDOS em acabamentosRicos do item
    * e devolvidos, mas NÃO entram em NENHUM cálculo de custo/preço. O motor os
@@ -117,6 +123,13 @@ export interface ItemOrcamentoInput {
 
   /** Máquina de impressão (quando ausente, usa a 1ª IMPRESSAO ativa — legado). */
   maquinaId?: string | null
+  /**
+   * Cálculo pedido pelo usuário: com cores e sem máquina de impressão escolhida, recusa (400)
+   * em vez de usar a 1ª máquina ativa. Recálculos internos (repetição puxada) não exigem.
+   */
+  exigirMaquinaImpressao?: boolean
+  /** Chapas da impressão: quantidade (vazio = nº de cores) × jogos (vazio = 1). */
+  chapas?: { quantidade?: number | null; jogos?: number | null } | null
 
   /** Override do aproveitamento (peças/folha) — imposição real da faca. */
   aproveitamentoManual?: number
@@ -328,6 +341,16 @@ export async function montarAcabamentosRicos(
     : []
   const restricaoPorId = new Map(restricoes.map((r) => [r.id, r]))
 
+  // Centro escolhido por atividade na tela do Plano (multi-tenant explícito).
+  const centroIds = [...new Set(itens.map((i) => i.centroProducaoId).filter((x): x is string => !!x))]
+  const centrosEscolhidos = centroIds.length
+    ? await prisma.centroProducao.findMany({
+        where: { empresaId, id: { in: centroIds } },
+        select: { id: true, custoHora: true, velocidade: true },
+      })
+    : []
+  const centroPorId = new Map(centrosEscolhidos.map((c) => [c.id, c]))
+
   const num = (v: unknown): number | undefined => (v == null ? undefined : Number(v))
 
   const resolvidos: any[] = []
@@ -376,6 +399,12 @@ export async function montarAcabamentosRicos(
         // Centro da atividade: usado depois para a produção por faixa de tiragem e a velocidade em
         // metros (cortadeira). O motor ignora este campo.
         centroProducaoId: (cad as { centroProducaoId?: string | null } | undefined)?.centroProducaoId ?? null,
+      }
+      const escolhido = it.centroProducaoId ? centroPorId.get(it.centroProducaoId) : undefined
+      if (escolhido) {
+        acab.centroProducaoId = escolhido.id
+        if (it.custoHora == null && Number(escolhido.custoHora) > 0) acab.custoHora = Number(escolhido.custoHora)
+        if (it.producaoHora == null && Number(escolhido.velocidade) > 0) acab.producaoHora = Number(escolhido.velocidade)
       }
       // Req 7.4 — restrição selecionada sobrepõe acerto/operação no CT.
       if (it.restricaoAcabamentoId) {
@@ -479,6 +508,12 @@ export async function montarParamsDoItem(
     maquina = await prisma.centroProducao.findFirst({
       where: { id: input.maquinaId, empresaId },
     })
+  }
+  if (!maquina && input.exigirMaquinaImpressao && (input.cores?.length ?? 0) > 0) {
+    throw new ItemOrcamentoError(
+      'Escolha o centro de produção da impressão (máquina) antes de calcular.',
+      400,
+    )
   }
   if (!maquina) {
     maquina = await prisma.centroProducao.findFirst({
@@ -598,12 +633,13 @@ export async function montarParamsDoItem(
       valor: input.matriz.quantidade * input.matriz.precoUnitario,
     })
   } else {
-    // Sem matriz informada: 1 chapa por cor × preço da matriz cadastrado na máquina (quando houver).
+    // Sem matriz informada: chapas (quantidade × jogos; padrão 1 por cor) × preço da matriz da máquina.
     const precoMatriz = Number((maquina as { precoMatriz?: unknown }).precoMatriz ?? 0)
-    const chapas = chapasDeMatriz(input.cores)
+    const chapas = chapasDaImpressao(input.chapas?.quantidade, input.chapas?.jogos, chapasDeMatriz(input.cores))
     if (precoMatriz > 0 && chapas > 0) {
+      const nomeMaquina = String((maquina as { descricao?: unknown }).descricao ?? '').trim()
       itensDiversosCombinados.push({
-        descricao: `Matriz de Impressão (${chapas} chapa${chapas > 1 ? 's' : ''})`,
+        descricao: `Chapas${nomeMaquina ? ` — ${nomeMaquina}` : ''} (${chapas} un)`,
         valor: Math.round(chapas * precoMatriz * 100) / 100,
       })
     }
@@ -772,7 +808,26 @@ export async function montarParamsDoItem(
   await ajustarProducaoDasMaquinas(empresaId, params, maquina)
   ajustarTinta(params, input)
 
+  const nomeMaquina = String((maquina as { descricao?: unknown }).descricao ?? '').trim()
+  if (nomeMaquina) NOME_MAQUINA_DOS_PARAMS.set(params, nomeMaquina)
   return params
+}
+
+/** Nome da máquina de impressão usada em cada params montado (só exibição; fora do motor). */
+const NOME_MAQUINA_DOS_PARAMS = new WeakMap<ParamsOrcamento, string>()
+
+/**
+ * Estrutura de custo: a etapa de impressão passa a mostrar a máquina ("Impressão — KBA 6 cores").
+ * Só muda o rótulo; valores intocados.
+ */
+export function rotularImpressaoComMaquina(resultado: ResultadoOrcamento, params: ParamsOrcamento): ResultadoOrcamento {
+  const nome = NOME_MAQUINA_DOS_PARAMS.get(params)
+  const etapas = resultado.maquinas?.detalhePorEtapa
+  if (!nome || !Array.isArray(etapas)) return resultado
+  const i = etapas.findIndex((e) => /^impress/i.test(String(e.etapa ?? '')))
+  if (i >= 0 && !String(etapas[i].etapa).includes('—')) etapas[i] = { ...etapas[i], etapa: `Impressão — ${nome}` }
+  ;(resultado as unknown as Record<string, unknown>).maquinaImpressaoNome = nome
+  return resultado
 }
 
 /**
@@ -871,7 +926,7 @@ export async function calcularItem(
   input: ItemOrcamentoInput,
 ): Promise<ResultadoOrcamento> {
   const params = await montarParamsDoItem(empresaId, input)
-  const resultado = calcularOrcamentoGrafico(params)
+  const resultado = rotularImpressaoComMaquina(calcularOrcamentoGrafico(params), params)
   // Detalhe (só exibição) dos itens fixos que o motor somou no MD: matriz, acondicionamento,
   // itens diversos. O total já está em `materialDireto`; aqui só fica a lista para a tela.
   if (params.itensDiversos && params.itensDiversos.length > 0) {

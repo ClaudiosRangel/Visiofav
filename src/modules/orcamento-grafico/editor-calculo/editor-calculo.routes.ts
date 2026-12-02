@@ -44,6 +44,9 @@ const impressaoSchema = z.object({
   numCores: z.number().int().min(0).max(24).optional(),
   tintas: z.array(z.record(z.unknown())).max(24).optional(),
   preImpressao: z.record(z.unknown()).nullable().optional(),
+  chapasQuantidade: z.number().int().min(0).max(999).nullable().optional(),
+  chapasJogos: z.number().int().min(0).max(99).nullable().optional(),
+  lavagens: z.number().int().min(0).max(99).nullable().optional(),
 })
 const folhaSchema = z
   .object({
@@ -187,7 +190,7 @@ export function registrarRotasEditor(app: FastifyInstance, deps: DepsRotasEditor
       await exigirItemEditavel(id, itemId, empresaId, false)
       const base = await deps.inputBaseDoItem(id, itemId, empresaId)
       if (!base) throw new EditorCalculoError(404, 'Item de orçamento não encontrado')
-      const r = await calcularFolhas(empresaId, itemId, base)
+      const r = await calcularFolhas(empresaId, itemId, base, undefined, { exigirMaquina: true })
       return r.map((c) => ({
         folhaId: c.folhaId,
         sequencia: c.sequencia,

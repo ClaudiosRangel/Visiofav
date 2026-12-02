@@ -122,3 +122,9 @@ Campos do PLANO:
 O front das fases anteriores colocou Produto/Tipo/Medidas/Papel/Cores/Acabamentos/Materiais/Itens/Estrutura/Fechamento
 numa página única (`EditorItem`), com "Tipos de Plano" só leitura e condicional, e o plano editado num modal separado
 (`PlanosDoItem`). Resultado: não dá para ver o que é do item e o que é do plano. A reforma deve seguir as seções 2 a 4 acima.
+
+
+## 7. Plano, atividades e máquinas — regras do cliente (02/12/2026)
+Antes de mexer na janela do Plano, na grade de atividades ou nas janelas de detalhe (impressão e demais máquinas),
+leia `docs/orcamento-plano-atividades-regras-cliente.md` (repo do back): Formato (C) e (B), repetições, apara calculada,
+escolha da máquina de impressão com chapas (quant. x jogos), lavagens, tira/retira, e materiais/restrições por máquina.
