@@ -51,7 +51,17 @@ const DEFS: Def[] = [
   { descricao: 'Outra saída de mercadoria', tipoOperacao: 'OUTRAS', finalidade: 1, cfopInterno: '5949', cfopInterestadual: '6949', ...SEM_TRIBUTO },
 ]
 
-const db = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false } })
+async function main() {
+const urlBanco = String(process.env.DATABASE_URL ?? '').trim().replace(/^["'<]+|["'>]+$/g, '')
+try {
+  const u = new URL(urlBanco)
+  if (!/^postgres(ql)?:$/.test(u.protocol)) throw new Error('protocolo')
+  console.log(`Banco: ${u.hostname}`)
+} catch {
+  console.error('DATABASE_URL inválida. Use: $env:DATABASE_URL="postgresql://usuario:senha@host/banco?sslmode=require" (sem < >).')
+  process.exit(1)
+}
+const db = new pg.Client({ connectionString: urlBanco, ssl: urlBanco.includes('localhost') ? false : { rejectUnauthorized: false } })
 await db.connect()
 try {
   const { rows: emp } = await db.query(`SELECT uf FROM empresa WHERE id = $1`, [empresaId])
@@ -135,3 +145,9 @@ try {
 } finally {
   await db.end()
 }
+}
+
+main().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})
