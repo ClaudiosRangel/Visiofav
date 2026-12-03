@@ -22,6 +22,7 @@ import {
 import { getPermissoes, verificarPermissaoAcao, PermissoesPorProcesso } from './permissoes-pcp.routes'
 import { codigoDeposito } from '../deposito/deposito.routes'
 import { resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
+import { montarResumoProducao } from './resumo-producao-op.service'
 
 const idSchema = z.object({ id: z.string().uuid() })
 
@@ -803,6 +804,98 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
         tempoParadaTotal: validos.reduce((s, a) => s + (a.tempoParadaMinutos || 0), 0),
       },
     }
+  })
+
+  // =========================================================================
+  // GET /api/pcp/ordens-producao/:opId/resumo-producao — Visão geral da produção
+  // da OP: por onde passou, tempo real x previsto, perdas, paradas, ocorrências.
+  // =========================================================================
+  app.get('/ordens-producao/:opId/resumo-producao', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { opId } = z.object({ opId: z.string().uuid() }).parse(request.params)
+
+    const op = await prisma.ordemProducao.findFirst({
+      where: { id: opId, empresaId: user.empresaId },
+      select: {
+        status: true, quantidade: true, dataEntregaPrevista: true, dataEntregaOriginal: true,
+        dataInicioReal: true, dataFimReal: true, vezesPostergada: true,
+        etapas: {
+          select: {
+            id: true, sequencia: true, descricao: true, status: true,
+            tempoSetupMinutos: true, tempoOperacaoCalculado: true,
+            dataInicioReal: true, dataFimReal: true, quantidadeProduzida: true, quantidadePerda: true,
+            centroProducao: { select: { codigo: true, descricao: true } },
+          },
+        },
+        logs: {
+          select: { criadoEm: true, observacao: true, statusNovo: true, usuarioId: true },
+          orderBy: { criadoEm: 'asc' },
+          take: 2000,
+        },
+      },
+    })
+    if (!op) return reply.status(404).send({ message: 'OP não encontrada' })
+
+    const apontamentos = await prisma.apontamentoEtapa.findMany({
+      where: { empresaId: user.empresaId, etapaOrdemProducao: { ordemProducaoId: opId } },
+      select: {
+        etapaOrdemProducaoId: true, tipo: true, dataHora: true, quantidadeProduzida: true, quantidadePerda: true,
+        motivoPerda: true, motivoParada: true, tempoParadaMinutos: true, funcionarioId: true, cancelado: true,
+      },
+      take: 5000,
+    })
+    const idsUsuarios = [...new Set([
+      ...apontamentos.map((a) => a.funcionarioId),
+      ...op.logs.map((l) => l.usuarioId),
+    ].filter(Boolean))] as string[]
+    const usuarios = idsUsuarios.length
+      ? await prisma.usuario.findMany({ where: { id: { in: idsUsuarios } }, select: { id: true, nome: true } })
+      : []
+    const nome = new Map(usuarios.map((u) => [u.id, u.nome]))
+
+    return montarResumoProducao(
+      {
+        status: op.status,
+        quantidade: Number(op.quantidade),
+        dataEntregaPrevista: op.dataEntregaPrevista,
+        dataEntregaOriginal: op.dataEntregaOriginal,
+        dataInicioReal: op.dataInicioReal,
+        dataFimReal: op.dataFimReal,
+        vezesPostergada: op.vezesPostergada ?? 0,
+      },
+      op.etapas.map((e) => ({
+        id: e.id,
+        sequencia: e.sequencia,
+        descricao: e.descricao,
+        status: e.status,
+        centro: e.centroProducao ? `${e.centroProducao.codigo} - ${e.centroProducao.descricao}` : null,
+        tempoSetupMinutos: Number(e.tempoSetupMinutos),
+        tempoOperacaoMinutos: Number(e.tempoOperacaoCalculado),
+        dataInicioReal: e.dataInicioReal,
+        dataFimReal: e.dataFimReal,
+        quantidadeProduzida: Number(e.quantidadeProduzida),
+        quantidadePerda: Number(e.quantidadePerda),
+      })),
+      apontamentos.map((a) => ({
+        etapaId: a.etapaOrdemProducaoId,
+        tipo: a.tipo,
+        dataHora: a.dataHora,
+        quantidadeProduzida: Number(a.quantidadeProduzida),
+        quantidadePerda: Number(a.quantidadePerda),
+        motivoPerda: a.motivoPerda,
+        motivoParada: a.motivoParada,
+        tempoParadaMinutos: a.tempoParadaMinutos,
+        operador: a.funcionarioId ? (nome.get(a.funcionarioId) ?? null) : null,
+        cancelado: a.cancelado,
+      })),
+      op.logs.map((l) => ({
+        criadoEm: l.criadoEm,
+        observacao: l.observacao,
+        statusNovo: l.statusNovo,
+        usuario: l.usuarioId ? (nome.get(l.usuarioId) ?? null) : null,
+      })),
+      new Date(),
+    )
   })
 
   // =========================================================================
