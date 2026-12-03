@@ -6498,6 +6498,31 @@ async function migrarCenarioFiscal() {
     await exec(`ALTER TABLE "excecao_fiscal_natureza" ADD CONSTRAINT "excecao_fiscal_natureza_natureza_operacao_id_fkey" FOREIGN KEY ("natureza_operacao_id") REFERENCES "natureza_operacao"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
   } catch { /* já existe */ }
   console.log('✅ cenário fiscal: natureza_operacao + excecao_fiscal_natureza + fiscal de produto/cliente')
+
+  // IBS/CBS por natureza e exceção + tabela IBPT (Lei 12.741).
+  for (const t of ['natureza_operacao', 'excecao_fiscal_natureza']) {
+    await add(t, 'cst_ibs_cbs', 'VARCHAR(3)')
+    await add(t, 'c_class_trib', 'VARCHAR(6)')
+  }
+  await exec(`CREATE TABLE IF NOT EXISTS "ibpt_ncm" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "ncm" VARCHAR(8) NOT NULL,
+    "ex" VARCHAR(3) NOT NULL DEFAULT '',
+    "federal_nacional" DECIMAL(8,4) NOT NULL,
+    "federal_importado" DECIMAL(8,4) NOT NULL,
+    "estadual" DECIMAL(8,4) NOT NULL,
+    "municipal" DECIMAL(8,4) NOT NULL,
+    "vigencia_inicio" TIMESTAMP(3),
+    "vigencia_fim" TIMESTAMP(3),
+    "chave" VARCHAR(20),
+    "versao" VARCHAR(20),
+    "fonte" VARCHAR(60) NOT NULL DEFAULT 'IBPT',
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ibpt_ncm_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "ibpt_ncm_empresa_id_ncm_ex_key" ON "ibpt_ncm"("empresa_id","ncm","ex")`)
+  console.log('✅ IBS/CBS por natureza + ibpt_ncm')
 }
 
 /**

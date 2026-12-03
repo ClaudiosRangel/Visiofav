@@ -134,6 +134,8 @@ export interface DadosItemNFe extends DadosItemDocumento {
   ibsCbs?: GrupoIbsCbs | null
   /** Nota de crédito/débito de IBS/CBS: o item leva só o grupo IBSCBS (sem ICMS, IPI, PIS e Cofins — rejeição 1001). */
   somenteIbsCbs?: boolean
+  /** Valor aproximado dos tributos do item (Lei 12.741 — tabela IBPT), tag vTotTrib. */
+  vTotTrib?: number
   /** CST e cClassTrib de IBS/CBS do cadastro do produto (vazios = os da configuração da empresa). Não vão direto ao XML. */
   cstIbsCbs?: string
   cClassTrib?: string
@@ -481,6 +483,7 @@ export function ratearAcessoriasNFe(dados: DadosNFe): DadosItemNFe[] {
 /** Ordem do leiaute: ICMS, IPI, (II), PIS, COFINS, ICMSUFDest, IBSCBS. */
 function buildImposto(item: DadosItemNFe): string {
   let xml = '<imposto>\n'
+  if (Number(item.vTotTrib) > 0) xml += `<vTotTrib>${fmtDec(Number(item.vTotTrib))}</vTotTrib>\n`
   if (item.somenteIbsCbs) {
     if (item.ibsCbs) xml += buildGrupoIBSCBS(item.ibsCbs)
     return xml + '</imposto>'
@@ -690,13 +693,14 @@ export interface TotaisNFe {
   vFCPUFDest: number; vICMSUFDest: number; vICMSUFRemet: number
   vProd: number; vFrete: number; vSeg: number; vDesc: number; vIPI: number; vPIS: number; vCOFINS: number; vOutro: number
   vNF: number
+  vTotTrib: number
 }
 
 /** Totais da nota = soma dos itens (regras de validação W da SEFAZ). Função pura. */
 export function calcularTotaisNFe(itens: DadosItemNFe[]): TotaisNFe {
   const t: TotaisNFe = {
     vBC: 0, vICMS: 0, vFCP: 0, vBCST: 0, vST: 0, vFCPST: 0, vFCPUFDest: 0, vICMSUFDest: 0, vICMSUFRemet: 0,
-    vProd: 0, vFrete: 0, vSeg: 0, vDesc: 0, vIPI: 0, vPIS: 0, vCOFINS: 0, vOutro: 0, vNF: 0,
+    vProd: 0, vFrete: 0, vSeg: 0, vDesc: 0, vIPI: 0, vPIS: 0, vCOFINS: 0, vOutro: 0, vNF: 0, vTotTrib: 0,
   }
   for (const item of itens) {
     t.vProd += item.valorTotal
@@ -725,6 +729,7 @@ export function calcularTotaisNFe(itens: DadosItemNFe[]): TotaisNFe {
     if (item.ipi && !CST_IPI_NT.includes(item.ipi.cst.padStart(2, '0'))) t.vIPI += item.ipi.valor
     if (item.pis) t.vPIS += item.pis.valor
     if (item.cofins) t.vCOFINS += item.cofins.valor
+    t.vTotTrib += Number(item.vTotTrib) || 0
   }
   for (const k of Object.keys(t) as Array<keyof TotaisNFe>) t[k] = r2(t[k])
   // vNF = vProd − vDesc + vST + vFCPST + vFrete + vSeg + vOutro + vII + vIPI (+ vIPIDevol)
@@ -763,7 +768,7 @@ function buildTotal(dados: DadosNFe): string {
 <vCOFINS>${fmtDec(t.vCOFINS)}</vCOFINS>
 <vOutro>${fmtDec(t.vOutro)}</vOutro>
 <vNF>${fmtDec(t.vNF)}</vNF>
-</ICMSTot>
+${t.vTotTrib > 0 ? `<vTotTrib>${fmtDec(t.vTotTrib)}</vTotTrib>\n` : ''}</ICMSTot>
 ${totIbs ? buildIBSCBSTot(totIbs) : ''}${vNFTot != null ? `<vNFTot>${fmtDec(vNFTot)}</vNFTot>\n` : ''}</total>`
 }
 

@@ -13,7 +13,9 @@ import { prisma } from '../../../../lib/prisma'
 import { CodigoErroFiscal, ErroFiscal } from '../../erros'
 import { motorTributarioService } from '../../motor-tributario/motor-tributario.service'
 import { preencherCamposTributarios } from '../../motor-tributario/preenchimento-tributario'
-import { aplicarCenarioNosItens } from '../../motor-tributario/cenario-fiscal.service'
+import { aliquotasIbpt, aplicarCenarioNosItens, tabelaDifalDaEmpresa } from '../../motor-tributario/cenario-fiscal.service'
+import { calcularDifal, tributosAproximados } from '../../motor-tributario/cenario-fiscal'
+import { textoTributosAproximados } from '../../cadastros/ibpt'
 import { RegimeTributario } from '../../motor-tributario/tipos'
 import { buildNFeXml, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
 import { aplicarReformaNaNFe } from '../../reforma-tributaria/reforma-tributaria-nfe'
@@ -254,6 +256,12 @@ export class NFeEmissaoService {
           itens: aCalcular,
         })
       : null
+    const perfisDest = dadosNFe.destinatario?.perfisFiscais ?? (dadosNFe.destinatario?.indIEDest === 9 ? ['NAO_CONTRIBUINTE' as const] : [])
+    // DIFAL (consumidor não contribuinte de outra UF) e valor aproximado dos tributos (Lei 12.741, consumidor final).
+    const consumidorFinal = dadosNFe.destinatario?.consumidorFinal === true || dadosNFe.destinatario?.indIEDest === 9
+    const tabelaDifal = cenarios && consumidorFinal ? await tabelaDifalDaEmpresa(empresaId) : null
+    const ibpt = consumidorFinal ? await aliquotasIbpt(empresaId, dadosNFe.itens.map((i) => i.ncm)) : null
+    const tributosAproxNota = { federal: 0, estadual: 0, municipal: 0, total: 0, fonte: 'IBPT' }
 
     for (const original of dadosNFe.itens) {
       // Nota de crédito/débito de IBS/CBS: o item não leva ICMS/IPI/PIS/Cofins.
@@ -345,8 +353,40 @@ export class NFeEmissaoService {
           ...(doCenario?.cenario.ipiEnquadramento ? { cEnq: doCenario.cenario.ipiEnquadramento } : {}),
         },
       }
+      if (doCenario && tabelaDifal && preenchido.icmsValor > 0) {
+        const difal = calcularDifal({
+          idDest: doCenario.cenario.idDest,
+          perfis: perfisDest,
+          consumidorFinal: dadosNFe.destinatario?.consumidorFinal,
+          ufDestino,
+          base: preenchido.icmsBase,
+          aliquotaInterestadual: preenchido.icmsAliquota,
+          tabela: tabelaDifal,
+        })
+        if (difal) itemComTributos.icmsUfDest = difal
+      }
+      const aproximado = tributosAproximados(item.valorTotal - (item.valorDesconto || 0), item.origem ?? 0, ibpt?.get(item.ncm))
+      if (aproximado) {
+        itemComTributos.vTotTrib = aproximado.total
+        tributosAproxNota.federal += aproximado.federal
+        tributosAproxNota.estadual += aproximado.estadual
+        tributosAproxNota.municipal += aproximado.municipal
+        tributosAproxNota.total += aproximado.total
+        const fonte = ibpt?.get(item.ncm)
+        if (fonte) tributosAproxNota.fonte = `${fonte.fonte}${fonte.chave ? ` ${fonte.chave}` : ''}`
+      }
 
       itensComTributos.push(itemComTributos)
+    }
+
+    // Lei 12.741: total aproximado dos tributos nas informações complementares (venda a consumidor final).
+    if (tributosAproxNota.total > 0) {
+      const r = (v: number) => Math.round(v * 100) / 100
+      const texto = textoTributosAproximados(
+        { federal: r(tributosAproxNota.federal), estadual: r(tributosAproxNota.estadual), municipal: r(tributosAproxNota.municipal), total: r(tributosAproxNota.total) },
+        tributosAproxNota.fonte,
+      )
+      dadosNFe.informacoesAdicionais = [dadosNFe.informacoesAdicionais, texto].filter(Boolean).join(' ').slice(0, 5000)
     }
 
     return itensComTributos

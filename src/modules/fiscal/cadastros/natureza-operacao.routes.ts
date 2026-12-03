@@ -3,8 +3,11 @@ import { z } from 'zod'
 import { cfopSchema, ufSchema } from '../schemas'
 import { naturezaOperacaoService, TIPOS_OPERACAO } from './natureza-operacao.service'
 import { prisma } from '../../../lib/prisma'
-import { PERFIS_DESTINATARIO, perfisDoDestinatario, resolverCenario, type PerfilDestinatario } from '../motor-tributario/cenario-fiscal'
-import { carregarNaturezaFiscal } from '../motor-tributario/cenario-fiscal.service'
+import {
+  ALIQUOTA_INTERNA_PADRAO, FCP_DESTINO_PADRAO, PERFIS_DESTINATARIO, perfisDoDestinatario, resolverCenario, type PerfilDestinatario,
+} from '../motor-tributario/cenario-fiscal'
+import { carregarNaturezaFiscal, tabelaDifalDaEmpresa } from '../motor-tributario/cenario-fiscal.service'
+import { lerCsvIbpt } from './ibpt'
 import { crtDaEmpresa } from '../reforma-tributaria/reforma-tributaria-config.service'
 import { RegimeTributario } from '../motor-tributario/tipos'
 
@@ -43,6 +46,8 @@ const camposFiscaisSchema = z.object({
   cofinsCst: codigo(2),
   cofinsAliquota: perc,
   cBenef: z.string().trim().max(10).nullable().optional(),
+  cstIbsCbs: codigo(3),
+  cClassTrib: codigo(6),
   devolucao: z.boolean().optional(),
   exportacao: z.boolean().optional(),
   movimentaEstoque: z.boolean().optional(),
@@ -90,6 +95,8 @@ const excecaoBodySchema = z.object({
   cofinsCst: codigo(2),
   cofinsAliquota: perc,
   cBenef: z.string().trim().max(10).nullable().optional(),
+  cstIbsCbs: codigo(3),
+  cClassTrib: codigo(6),
 })
 
 const simularBodySchema = z.object({
@@ -405,6 +412,79 @@ export async function naturezaOperacaoRoutes(app: FastifyInstance) {
     const r = await prisma.excecaoFiscalNatureza.deleteMany({ where: { id: excecaoId, naturezaOperacaoId: id, empresaId } })
     if (r.count === 0) return reply.status(404).send({ message: 'Exceção não encontrada' })
     return reply.status(204).send()
+  })
+
+  // ── DIFAL: alíquota interna e FCP por UF de destino (padrão 2026 + ajustes da empresa) ──
+  app.get('/difal', async (request, reply) => {
+    const empresaId = empresaDe(request)
+    if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    const p = await prisma.parametro.findFirst({ where: { empresaId, chave: 'fiscal.difal.ufs' }, select: { valor: true } })
+    let ajustes: Record<string, unknown> = {}
+    try { ajustes = p?.valor ? JSON.parse(p.valor) : {} } catch { ajustes = {} }
+    return { tabela: await tabelaDifalDaEmpresa(empresaId), ajustes, padrao: { interna: ALIQUOTA_INTERNA_PADRAO, fcp: FCP_DESTINO_PADRAO } }
+  })
+
+  app.put('/difal', async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const perc = z.number().min(0).max(40).nullable().optional()
+      const body = z.object({ ajustes: z.record(z.string().regex(/^[A-Z]{2}$/), z.object({ interna: perc, fcp: perc })) }).parse(request.body ?? {})
+      const limpo: Record<string, { interna?: number; fcp?: number }> = {}
+      for (const [uf, a] of Object.entries(body.ajustes)) {
+        if (!(uf in ALIQUOTA_INTERNA_PADRAO)) continue
+        const x: { interna?: number; fcp?: number } = {}
+        if (a.interna != null) x.interna = a.interna
+        if (a.fcp != null) x.fcp = a.fcp
+        if (Object.keys(x).length) limpo[uf] = x
+      }
+      await prisma.parametro.upsert({
+        where: { empresaId_chave: { empresaId, chave: 'fiscal.difal.ufs' } },
+        update: { valor: JSON.stringify(limpo) },
+        create: { empresaId, chave: 'fiscal.difal.ufs', valor: JSON.stringify(limpo) },
+      })
+      return { tabela: await tabelaDifalDaEmpresa(empresaId) }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  // ── IBPT (Lei 12.741): importação do CSV oficial e resumo ──
+  app.get('/ibpt', async (request, reply) => {
+    const empresaId = empresaDe(request)
+    if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    const [total, ultimo] = await Promise.all([
+      prisma.ibptNcm.count({ where: { empresaId } }),
+      prisma.ibptNcm.findFirst({ where: { empresaId }, orderBy: { atualizadoEm: 'desc' }, select: { versao: true, vigenciaFim: true, fonte: true, atualizadoEm: true } }),
+    ])
+    return { total, versao: ultimo?.versao ?? null, vigenciaFim: ultimo?.vigenciaFim ?? null, fonte: ultimo?.fonte ?? null, atualizadoEm: ultimo?.atualizadoEm ?? null }
+  })
+
+  app.post('/ibpt/importar', { bodyLimit: 40 * 1024 * 1024 }, async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const { conteudo } = z.object({ conteudo: z.string().min(10) }).parse(request.body ?? {})
+      const { linhas, ignoradas } = lerCsvIbpt(conteudo)
+      if (linhas.length === 0) return reply.status(400).send({ message: 'Nenhuma linha de NCM no arquivo. Use o CSV da tabela do IBPT da UF da empresa.' })
+      const LOTE = 500
+      for (let i = 0; i < linhas.length; i += LOTE) {
+        await prisma.$transaction(
+          linhas.slice(i, i + LOTE).map((l) =>
+            prisma.ibptNcm.upsert({
+              where: { empresaId_ncm_ex: { empresaId, ncm: l.ncm, ex: l.ex } },
+              create: { empresaId, ...l },
+              update: { ...l, atualizadoEm: new Date() },
+            }),
+          ),
+        )
+      }
+      return { importadas: linhas.length, ignoradas, versao: linhas[0].versao, vigenciaFim: linhas[0].vigenciaFim }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
   })
 
   /** Simula a tributação de um produto para um cliente (ou UF + perfis) nesta natureza. Não grava. */

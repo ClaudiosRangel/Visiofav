@@ -38,6 +38,9 @@ export interface CamposTributarios {
   cofinsCst?: string | null
   cofinsAliquota?: number | null
   cBenef?: string | null
+  /** Reforma: CST e cClassTrib de IBS/CBS (vazio = do produto, senão da configuração da empresa). */
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
 }
 
 export interface NaturezaFiscal extends CamposTributarios {
@@ -100,6 +103,9 @@ export interface ResultadoCenario {
   ipiEnquadramento: string | null
   /** Origem da mercadoria (tag orig), do produto. */
   origem: number
+  /** IBS/CBS: o da exceção vence o do produto; o da natureza só vale quando o produto não tem. */
+  ibsCbsExcecao: { cst: string | null; cClassTrib: string | null }
+  ibsCbsNatureza: { cst: string | null; cClassTrib: string | null }
   excecoesAplicadas: string[]
   avisos: string[]
 }
@@ -171,7 +177,96 @@ export function excecaoCasa(e: ExcecaoFiscal, produto: ProdutoFiscal, dest: Dest
 const CAMPOS: (keyof CamposTributarios)[] = [
   'cfop', 'icmsCst', 'icmsCsosn', 'icmsAliquota', 'icmsReducao', 'fcpAliquota', 'icmsStMva', 'icmsStAliqInterna',
   'ipiCst', 'ipiAliquota', 'ipiEnquadramento', 'pisCst', 'pisAliquota', 'cofinsCst', 'cofinsAliquota', 'cBenef',
+  'cstIbsCbs', 'cClassTrib',
 ]
+
+// ============================================================================
+// DIFAL — venda a consumidor final não contribuinte de outra UF (EC 87/2015, LC 190/2022)
+// ============================================================================
+
+/** Alíquota interna modal (%) por UF em 2026 (revisão de 22/08/2026). Editável em `fiscal.difal.ufs`. */
+export const ALIQUOTA_INTERNA_PADRAO: Readonly<Record<string, number>> = {
+  AC: 19, AL: 20.5, AM: 20, AP: 18, BA: 20.5, CE: 20, DF: 20, ES: 17, GO: 19, MA: 23, MG: 18, MS: 17, MT: 17, PA: 19,
+  PB: 20, PE: 20.5, PI: 22.5, PR: 19.5, RJ: 20, RN: 20, RO: 19.5, RR: 20, RS: 17, SC: 17, SE: 19, SP: 18, TO: 20,
+}
+/** FCP generalizado (%) da UF de destino (nas demais o adicional só vale para produtos listados). */
+export const FCP_DESTINO_PADRAO: Readonly<Record<string, number>> = { RJ: 2, SE: 1 }
+
+export interface AliquotaUf { interna: number; fcp: number }
+
+/** Tabela efetiva: padrão + ajustes da empresa. Puro. */
+export function tabelaDifal(ajustes?: Record<string, Partial<AliquotaUf>> | null): Record<string, AliquotaUf> {
+  const t: Record<string, AliquotaUf> = {}
+  for (const uf of Object.keys(ALIQUOTA_INTERNA_PADRAO)) {
+    const a = ajustes?.[uf] ?? {}
+    t[uf] = {
+      interna: Number.isFinite(Number(a.interna)) && a.interna != null ? Number(a.interna) : ALIQUOTA_INTERNA_PADRAO[uf],
+      fcp: Number.isFinite(Number(a.fcp)) && a.fcp != null ? Number(a.fcp) : (FCP_DESTINO_PADRAO[uf] ?? 0),
+    }
+  }
+  return t
+}
+
+export interface Difal {
+  vBCUFDest: number
+  pFCPUFDest: number
+  pICMSUFDest: number
+  pICMSInter: number
+  vFCPUFDest: number
+  vICMSUFDest: number
+  vICMSUFRemet: number
+}
+
+/**
+ * DIFAL do item: base única (a base do ICMS da operação), 100% para a UF de destino desde 2019.
+ * `null` quando não se aplica: operação interna, exterior, destinatário contribuinte, ou sem ICMS na operação.
+ */
+export function calcularDifal(p: {
+  idDest: 1 | 2 | 3
+  perfis: readonly PerfilDestinatario[]
+  consumidorFinal?: boolean
+  ufDestino: string
+  base: number
+  aliquotaInterestadual: number
+  tabela: Record<string, AliquotaUf>
+}): Difal | null {
+  if (p.idDest !== 2 || !(p.base > 0) || !(p.aliquotaInterestadual > 0)) return null
+  const naoContribuinte = p.perfis.includes('NAO_CONTRIBUINTE') || (p.consumidorFinal === true && !p.perfis.includes('CONTRIBUINTE'))
+  if (!naoContribuinte) return null
+  const uf = p.tabela[p.ufDestino.toUpperCase()]
+  if (!uf) return null
+  const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
+  const dif = Math.max(0, uf.interna - p.aliquotaInterestadual)
+  return {
+    vBCUFDest: r2(p.base),
+    pFCPUFDest: uf.fcp,
+    pICMSUFDest: uf.interna,
+    pICMSInter: p.aliquotaInterestadual,
+    vFCPUFDest: r2((p.base * uf.fcp) / 100),
+    vICMSUFDest: r2((p.base * dif) / 100),
+    vICMSUFRemet: 0,
+  }
+}
+
+// ============================================================================
+// Valor aproximado dos tributos (Lei 12.741/2012 — tabela IBPT)
+// ============================================================================
+
+export interface AliquotaIbpt { federalNacional: number; federalImportado: number; estadual: number; municipal: number }
+
+/** Origens tratadas como importadas na tabela do IBPT (1, 2, 3, 8 e as de conteúdo importado 6/7 contam como importado). */
+const ORIGEM_IMPORTADA_IBPT = new Set([1, 2, 3, 6, 7, 8])
+
+/** Tributos aproximados de um item (federal + estadual + municipal). Puro. */
+export function tributosAproximados(valor: number, origem: number, a: AliquotaIbpt | null | undefined) {
+  if (!a || !(valor > 0)) return null
+  const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
+  const fed = ORIGEM_IMPORTADA_IBPT.has(origem) ? a.federalImportado : a.federalNacional
+  const federal = r2((valor * fed) / 100)
+  const estadual = r2((valor * a.estadual) / 100)
+  const municipal = r2((valor * a.municipal) / 100)
+  return { federal, estadual, municipal, total: r2(federal + estadual + municipal) }
+}
 const preenchido = (v: unknown) => v !== null && v !== undefined && v !== ''
 
 /** Resolve a tributação de um item. Puro e determinístico. */
@@ -256,6 +351,11 @@ export function resolverCenario(e: EntradaCenario): ResultadoCenario {
     cBenef: cBenef || null,
     ipiEnquadramento: ipiEnquadramento || null,
     origem: Number(produto.origem ?? 0),
+    ibsCbsExcecao: {
+      cst: (daExcecao('cstIbsCbs') as string | undefined) || null,
+      cClassTrib: (daExcecao('cClassTrib') as string | undefined) || null,
+    },
+    ibsCbsNatureza: { cst: natureza.cstIbsCbs || null, cClassTrib: natureza.cClassTrib || null },
     excecoesAplicadas: aplicadas.map((x) => x.id),
     avisos,
   }

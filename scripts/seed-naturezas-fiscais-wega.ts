@@ -30,7 +30,7 @@ if (!empresaId || !process.env.DATABASE_URL) {
 type Def = Omit<NaturezaFiscal, 'id'> & { tipoOperacao: string; excecoes?: Array<Omit<ExcecaoFiscal, 'id'> & { descricao: string }> }
 const SEM_TRIBUTO = { icmsCst: '41', ipiCst: '53', pisCst: '08', pisAliquota: 0, cofinsCst: '08', cofinsAliquota: 0 }
 const TRIBUTADO = { icmsCst: '00', icmsAliquotaInterna: 20, fcpAliquota: 2, ipiCst: '50', pisCst: '01', pisAliquota: 1.65, cofinsCst: '01', cofinsAliquota: 7.6 }
-const EXTERIOR = { descricao: 'Exportação: ICMS não tributado, IPI e PIS/COFINS sem incidência', perfil: 'EXTERIOR' as const, ...SEM_TRIBUTO, ipiAliquota: 0 }
+const EXTERIOR = { descricao: 'Exportação: ICMS não tributado, IPI e PIS/COFINS sem incidência', perfil: 'EXTERIOR' as const, ...SEM_TRIBUTO, ipiAliquota: 0, cstIbsCbs: '410', cClassTrib: '410004' }
 
 const DEFS: Def[] = [
   {
@@ -123,11 +123,11 @@ try {
         for (const x of d.excecoes ?? []) {
           await db.query(
             `INSERT INTO excecao_fiscal_natureza (id, empresa_id, natureza_operacao_id, descricao, ncm_prefixo, uf_destino, perfil,
-               icms_cst, icms_aliquota, ipi_cst, ipi_aliquota, pis_cst, pis_aliquota, cofins_cst, cofins_aliquota)
-             VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+               icms_cst, icms_aliquota, ipi_cst, ipi_aliquota, pis_cst, pis_aliquota, cofins_cst, cofins_aliquota, cst_ibs_cbs, c_class_trib)
+             VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
             [empresaId, id, x.descricao, x.ncmPrefixo ?? null, x.ufDestino ?? null, x.perfil ?? null, x.icmsCst ?? null,
               x.icmsAliquota ?? null, x.ipiCst ?? null, x.ipiAliquota ?? null, x.pisCst ?? null, x.pisAliquota ?? null,
-              x.cofinsCst ?? null, x.cofinsAliquota ?? null],
+              x.cofinsCst ?? null, x.cofinsAliquota ?? null, x.cstIbsCbs ?? null, x.cClassTrib ?? null],
           )
         }
         console.log(`  + ${d.descricao}`)

@@ -9,6 +9,8 @@ import type { ResultadoBuscaRegra } from './motor-tributario.service'
 import {
   PERFIS_DESTINATARIO,
   resolverCenario,
+  tabelaDifal,
+  type AliquotaIbpt,
   type ExcecaoFiscal,
   type NaturezaFiscal,
   type PerfilDestinatario,
@@ -47,6 +49,8 @@ export async function carregarNaturezaFiscal(
     cofinsCst: n.cofinsCst,
     cofinsAliquota: num(n.cofinsAliquota),
     cBenef: n.cBenef,
+    cstIbsCbs: n.cstIbsCbs,
+    cClassTrib: n.cClassTrib,
   }
   const excecoes: ExcecaoFiscal[] = n.excecoesFiscais.map((x) => ({
     id: x.id,
@@ -71,6 +75,8 @@ export async function carregarNaturezaFiscal(
     cofinsCst: x.cofinsCst,
     cofinsAliquota: num(x.cofinsAliquota),
     cBenef: x.cBenef,
+    cstIbsCbs: x.cstIbsCbs,
+    cClassTrib: x.cClassTrib,
   }))
   return { natureza, excecoes }
 }
@@ -93,6 +99,38 @@ export async function naturezaDeVenda(empresaId: string): Promise<{ id: string; 
     orderBy: { criadoEm: 'asc' },
     select: { id: true, descricao: true },
   })
+}
+
+/** Tabela de DIFAL da empresa: padrão 2026 + ajustes de `fiscal.difal.ufs` (JSON {UF:{interna,fcp}}). */
+export async function tabelaDifalDaEmpresa(empresaId: string) {
+  const p = await prisma.parametro.findFirst({ where: { empresaId, chave: 'fiscal.difal.ufs' }, select: { valor: true } })
+  let ajustes: Record<string, { interna?: number; fcp?: number }> | null = null
+  try {
+    ajustes = p?.valor ? JSON.parse(p.valor) : null
+  } catch {
+    ajustes = null
+  }
+  return tabelaDifal(ajustes)
+}
+
+/** Alíquotas do IBPT por NCM (vigentes) para os NCMs informados. */
+export async function aliquotasIbpt(empresaId: string, ncms: string[]) {
+  const lista = [...new Set(ncms.map((n) => n.replace(/\D/g, '')).filter((n) => n.length === 8))]
+  if (lista.length === 0) return new Map<string, AliquotaIbpt & { fonte: string; chave: string | null }>()
+  const rows = await prisma.ibptNcm.findMany({ where: { empresaId, ncm: { in: lista }, ex: '' } })
+  return new Map(
+    rows.map((r) => [
+      r.ncm,
+      {
+        federalNacional: Number(r.federalNacional),
+        federalImportado: Number(r.federalImportado),
+        estadual: Number(r.estadual),
+        municipal: Number(r.municipal),
+        fonte: r.fonte,
+        chave: r.chave,
+      },
+    ]),
+  )
 }
 
 export interface ItemParaCenario {
@@ -175,7 +213,11 @@ export async function aplicarCenarioNosItens(params: {
     saida.set(item.nItem, {
       busca: { regra: cenario.regra, nivelFallback: 'CENARIO' },
       cenario,
-      ibsCbs: { cst: p?.cstIbsCbs || undefined, cClassTrib: p?.cClassTrib || undefined },
+      // Precedência: exceção > produto > natureza > configuração da empresa.
+      ibsCbs: {
+        cst: cenario.ibsCbsExcecao.cst || p?.cstIbsCbs || cenario.ibsCbsNatureza.cst || undefined,
+        cClassTrib: cenario.ibsCbsExcecao.cClassTrib || p?.cClassTrib || cenario.ibsCbsNatureza.cClassTrib || undefined,
+      },
     })
   }
   return saida

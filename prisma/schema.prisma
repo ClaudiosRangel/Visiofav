@@ -7156,6 +7156,9 @@ model NaturezaOperacao {
   cofinsCst           String?  @map("cofins_cst") @db.VarChar(2)
   cofinsAliquota      Decimal? @map("cofins_aliquota") @db.Decimal(6, 4)
   cBenef              String?  @map("c_benef") @db.VarChar(10)
+  /// Reforma: CST/cClassTrib de IBS/CBS da operação (vazio = do produto, senão da configuração).
+  cstIbsCbs           String?  @map("cst_ibs_cbs") @db.VarChar(3)
+  cClassTrib          String?  @map("c_class_trib") @db.VarChar(6)
   devolucao           Boolean  @default(false)
   exportacao          Boolean  @default(false)
   movimentaEstoque    Boolean  @default(true) @map("movimenta_estoque")
@@ -7200,6 +7203,8 @@ model ExcecaoFiscalNatureza {
   cofinsCst          String?  @map("cofins_cst") @db.VarChar(2)
   cofinsAliquota     Decimal? @map("cofins_aliquota") @db.Decimal(6, 4)
   cBenef             String?  @map("c_benef") @db.VarChar(10)
+  cstIbsCbs          String?  @map("cst_ibs_cbs") @db.VarChar(3)
+  cClassTrib         String?  @map("c_class_trib") @db.VarChar(6)
   criadoEm           DateTime @default(now()) @map("criado_em")
   atualizadoEm       DateTime @updatedAt @map("atualizado_em")
 
@@ -7207,6 +7212,27 @@ model ExcecaoFiscalNatureza {
 
   @@index([empresaId, naturezaOperacaoId])
   @@map("excecao_fiscal_natureza")
+}
+
+/// Tabela do IBPT (Lei 12.741/2012) por NCM, importada do CSV oficial da UF da empresa.
+model IbptNcm {
+  id               String    @id @default(uuid())
+  empresaId        String    @map("empresa_id")
+  ncm              String    @db.VarChar(8)
+  ex               String    @default("") @db.VarChar(3)
+  federalNacional  Decimal   @map("federal_nacional") @db.Decimal(8, 4)
+  federalImportado Decimal   @map("federal_importado") @db.Decimal(8, 4)
+  estadual         Decimal   @db.Decimal(8, 4)
+  municipal        Decimal   @db.Decimal(8, 4)
+  vigenciaInicio   DateTime? @map("vigencia_inicio")
+  vigenciaFim      DateTime? @map("vigencia_fim")
+  chave            String?   @db.VarChar(20)
+  versao           String?   @db.VarChar(20)
+  fonte            String    @default("IBPT") @db.VarChar(60)
+  atualizadoEm     DateTime  @default(now()) @map("atualizado_em")
+
+  @@unique([empresaId, ncm, ex])
+  @@map("ibpt_ncm")
 }
 
 // ============================================================================

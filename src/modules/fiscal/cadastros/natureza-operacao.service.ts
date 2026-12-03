@@ -40,6 +40,8 @@ export interface CamposFiscaisNatureza {
   cofinsCst?: string | null
   cofinsAliquota?: number | null
   cBenef?: string | null
+  cstIbsCbs?: string | null
+  cClassTrib?: string | null
   devolucao?: boolean
   exportacao?: boolean
   movimentaEstoque?: boolean
@@ -57,7 +59,7 @@ export interface NaturezaOperacaoInput extends CamposFiscaisNatureza {
 const CAMPOS_FISCAIS: (keyof CamposFiscaisNatureza)[] = [
   'usaCenarioFiscal', 'finalidade', 'cfopInterno', 'cfopInterestadual', 'cfopExterior', 'icmsCst', 'icmsCsosn',
   'icmsAliquotaInterna', 'icmsReducao', 'fcpAliquota', 'ipiCst', 'ipiEnquadramento', 'pisCst', 'pisAliquota',
-  'cofinsCst', 'cofinsAliquota', 'cBenef', 'devolucao', 'exportacao', 'movimentaEstoque', 'geraFinanceiro', 'referenciaNota',
+  'cofinsCst', 'cofinsAliquota', 'cBenef', 'cstIbsCbs', 'cClassTrib', 'devolucao', 'exportacao', 'movimentaEstoque', 'geraFinanceiro', 'referenciaNota',
 ]
 
 /** Só os campos fiscais informados (undefined fica de fora). */
