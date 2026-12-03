@@ -276,6 +276,8 @@ export class NFeEmissaoService {
             cest: doCenario.cenario.cest ?? original.cest,
             cBenef: doCenario.cenario.cBenef ?? original.cBenef,
             origem: doCenario.cenario.origem,
+            cstIbsCbs: doCenario.ibsCbs.cst ?? original.cstIbsCbs,
+            cClassTrib: doCenario.ibsCbs.cClassTrib ?? original.cClassTrib,
           }
         : original
 

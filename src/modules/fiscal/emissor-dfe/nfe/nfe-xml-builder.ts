@@ -62,6 +62,8 @@ export interface DadosNFe extends DadosDocumentoFiscal {
    * não das regras por NCM. Ausente = motor antigo. Não vai para o XML.
    */
   naturezaOperacaoId?: string
+  /** Exportação direta (CFOP 7.xxx): grupo exporta. */
+  exportacao?: DadosExportacaoNFe
 }
 
 export interface DadosRespTec {
@@ -86,6 +88,24 @@ export interface DadosDestinatarioNFe extends DadosDestinatario {
   perfisFiscais?: Array<'CONTRIBUINTE' | 'ISENTO' | 'NAO_CONTRIBUINTE' | 'SIMPLES' | 'SUFRAMA' | 'EXTERIOR'>
   /** Alíquota de ICMS própria do cliente (vazia = automática). Não vai para o XML. */
   aliquotaIcmsPropria?: number | null
+  /** Indicador da IE veio do cadastro do cliente: o saneamento mantém o informado em vez de deduzir da IE. */
+  indIEDestInformado?: boolean
+  /** Consumidor final marcado no cadastro (indFinal = 1). */
+  consumidorFinal?: boolean
+  /** Destinatário no exterior: documento do estrangeiro (tag idEstrangeiro; pode ser vazio). */
+  idEstrangeiro?: string
+}
+
+/** Grupo exporta da NF-e (exportação direta): UF e local de embarque; local de despacho opcional. */
+export interface DadosExportacaoNFe {
+  ufSaidaPais: string
+  localExportacao: string
+  localDespacho?: string
+}
+
+/** Destinatário no exterior (UF "EX"). Puro. */
+export function destinatarioNoExterior(dest: Pick<DadosDestinatarioNFe, 'uf' | 'endereco'> | undefined): boolean {
+  return !!dest && (dest.uf === 'EX' || dest.endereco?.uf === 'EX')
 }
 
 export interface EnderecoNFe {
@@ -114,6 +134,9 @@ export interface DadosItemNFe extends DadosItemDocumento {
   ibsCbs?: GrupoIbsCbs | null
   /** Nota de crédito/débito de IBS/CBS: o item leva só o grupo IBSCBS (sem ICMS, IPI, PIS e Cofins — rejeição 1001). */
   somenteIbsCbs?: boolean
+  /** CST e cClassTrib de IBS/CBS do cadastro do produto (vazios = os da configuração da empresa). Não vão direto ao XML. */
+  cstIbsCbs?: string
+  cClassTrib?: string
 }
 
 export interface TributosICMS {
@@ -301,16 +324,24 @@ ${dados.dataSaida ? `<dhSaiEnt>${fmtDataHora(dados.dataSaida)}</dhSaiEnt>\n` : '
 <cDV>${dv}</cDV>
 <tpAmb>${dados.ambiente}</tpAmb>
 <finNFe>${dados.finalidade}</finNFe>
-${dados.finalidade === 6 && dados.tpNFDebito ? `<tpNFDebito>${dados.tpNFDebito}</tpNFDebito>\n` : ''}${dados.finalidade === 5 && dados.tpNFCredito ? `<tpNFCredito>${dados.tpNFCredito}</tpNFCredito>\n` : ''}<indFinal>${dados.destinatario?.indIEDest === 9 ? '1' : '0'}</indFinal>
+${dados.finalidade === 6 && dados.tpNFDebito ? `<tpNFDebito>${dados.tpNFDebito}</tpNFDebito>\n` : ''}${dados.finalidade === 5 && dados.tpNFCredito ? `<tpNFCredito>${dados.tpNFCredito}</tpNFCredito>\n` : ''}<indFinal>${indFinal(dados.destinatario)}</indFinal>
 <indPres>${dados.indPres ?? 1}</indPres>
 <procEmi>0</procEmi>
 <verProc>VisioFab-1.0.0</verProc>${nfRefBlock}
 </ide>`
 }
 
+/** Consumidor final: marcado no cadastro; senão não contribuinte do país (exterior não). */
+function indFinal(dest: DadosDestinatarioNFe | undefined): '0' | '1' {
+  if (!dest) return '1'
+  if (dest.consumidorFinal) return '1'
+  if (destinatarioNoExterior(dest)) return '0'
+  return dest.indIEDest === 9 ? '1' : '0'
+}
+
 function getIdDest(dados: DadosNFe): number {
+  if (destinatarioNoExterior(dados.destinatario)) return 3
   if (!dados.destinatario?.uf) return 1
-  if (dados.destinatario.uf === 'EX') return 3
   if (dados.emitente.uf !== dados.destinatario.uf) return 2
   return 1
 }
@@ -338,6 +369,26 @@ ${emit.ie ? `<IE>${emit.ie}</IE>\n` : ''}<CRT>${emit.crt}</CRT>
 function buildDest(dest: DadosDestinatarioNFe | undefined): string {
   if (!dest) return ''
   let xml = '<dest>\n'
+
+  if (destinatarioNoExterior(dest)) {
+    // Estrangeiro: idEstrangeiro no lugar de CNPJ/CPF (vazio é aceito), município 9999999, UF EX, sem CEP e sem IE.
+    const id = String(dest.idEstrangeiro ?? '').trim()
+    xml += id ? `<idEstrangeiro>${escXml(id)}</idEstrangeiro>\n` : `<idEstrangeiro/>\n`
+    xml += `<xNome>${escXml(dest.razaoSocial)}</xNome>\n`
+    const end = dest.endereco
+    xml += `<enderDest>\n`
+    xml += `<xLgr>${escXml(end?.logradouro || 'EXTERIOR')}</xLgr>\n`
+    xml += `<nro>${escXml(end?.numero || 'S/N')}</nro>\n`
+    if (end?.complemento) xml += `<xCpl>${escXml(end.complemento)}</xCpl>\n`
+    xml += `<xBairro>${escXml(end?.bairro || 'EXTERIOR')}</xBairro>\n`
+    xml += `<cMun>9999999</cMun>\n<xMun>EXTERIOR</xMun>\n<UF>EX</UF>\n`
+    xml += `<cPais>${end?.codigoPais || ''}</cPais>\n`
+    xml += `<xPais>${escXml(end?.pais || '')}</xPais>\n`
+    if (end?.telefone) xml += `<fone>${end.telefone}</fone>\n`
+    xml += `</enderDest>\n<indIEDest>9</indIEDest>\n`
+    if (dest.email) xml += `<email>${escXml(dest.email)}</email>\n`
+    return xml + '</dest>'
+  }
 
   if (dest.cpfCnpj) {
     if (dest.cpfCnpj.length === 11) {
@@ -801,6 +852,14 @@ function buildInfAdic(info: string | undefined): string {
   return `<infAdic>\n<infCpl>${escXml(info)}</infCpl>\n</infAdic>`
 }
 
+/** Grupo exporta (após infAdic): UF e local de embarque/transposição de fronteira. */
+export function buildExporta(exp: DadosExportacaoNFe | undefined): string {
+  if (!exp) return ''
+  return `<exporta>\n<UFSaidaPais>${escXml(exp.ufSaidaPais)}</UFSaidaPais>\n<xLocExporta>${escXml(exp.localExportacao)}</xLocExporta>\n${
+    exp.localDespacho ? `<xLocDespacho>${escXml(exp.localDespacho)}</xLocDespacho>\n` : ''
+  }</exporta>`
+}
+
 /**
  * Grupo infRespTec (responsável técnico) — obrigatório na NF-e/NFC-e 4.00.
  * Só é emitido quando há CNPJ do responsável técnico cadastrado.
@@ -849,6 +908,7 @@ export function buildNFeXml(dadosEntrada: DadosNFe): string {
     buildCobr(dados.cobranca),
     buildPag(dados.pagamento),
     buildInfAdic(dados.informacoesAdicionais),
+    buildExporta(dados.exportacao),
     buildInfRespTec(dados.respTec),
   ].filter(Boolean).join('\n')
 

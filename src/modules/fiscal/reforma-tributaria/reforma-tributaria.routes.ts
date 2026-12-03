@@ -18,6 +18,7 @@ import {
 } from './creditos-ibs-cbs.service'
 import { MODOS_LIBERACAO } from './creditos-ibs-cbs'
 import { ConferenciaFiscoError } from './conferencia-fisco'
+import { resumoNaoPago } from './nao-pago'
 import { NotaAjusteError, TIPOS_NOTA_CREDITO, TIPOS_NOTA_DEBITO } from './nota-ajuste-ibs-cbs'
 import { emitirNotaAjuste } from './nota-ajuste-ibs-cbs.service'
 import { reaplicarReformaNosOrcamentosAbertos } from '../../orcamento-grafico/reforma-tributaria-orcamento.service'
@@ -252,6 +253,25 @@ export async function reformaTributariaRoutes(app: FastifyInstance) {
     const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
     try {
       return await conferenciaFisco(user.empresaId, competencia)
+    } catch (err) {
+      if (err instanceof ConferenciaFiscoError || err instanceof ApuracaoError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  // ── Apuração assistida: o que não foi pago (saldo devedor, notas não processadas, crédito retido) ──
+  app.get('/nao-pago/:competencia', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    const { competencia } = z.object({ competencia: z.string() }).parse(request.params)
+    try {
+      const c = await conferenciaFisco(user.empresaId, competencia)
+      return {
+        competencia,
+        importadoEm: c.importadoEm,
+        ...resumoNaoPago(c.debitos.itens, c.creditos.itens),
+        avisos: c.avisos,
+      }
     } catch (err) {
       if (err instanceof ConferenciaFiscoError || err instanceof ApuracaoError) return reply.status(err.statusCode).send({ message: err.message })
       throw err

@@ -122,7 +122,7 @@ export async function aplicarCenarioNosItens(params: {
   regime: RegimeTributario
   destinatario: DestinatarioParaCenario
   itens: ItemParaCenario[]
-}): Promise<Map<number, { busca: ResultadoBuscaRegra; cenario: ResultadoCenario }>> {
+}): Promise<Map<number, { busca: ResultadoBuscaRegra; cenario: ResultadoCenario; ibsCbs: { cst?: string; cClassTrib?: string } }>> {
   const { empresaId } = params
   const carregada = await carregarNaturezaFiscal(empresaId, params.naturezaOperacaoId)
   if (!carregada) {
@@ -137,7 +137,7 @@ export async function aplicarCenarioNosItens(params: {
     where: { empresaId, codigo: { in: codigos } },
     select: {
       id: true, codigo: true, ncm: true, cest: true, origemProd: true, aliqIPI: true,
-      ipiCst: true, ipiEnquadramento: true, cBenef: true,
+      ipiCst: true, ipiEnquadramento: true, cBenef: true, cstIbsCbs: true, cClassTrib: true,
     },
   })
   const porCodigo = new Map(produtos.map((p) => [p.codigo, p]))
@@ -146,7 +146,7 @@ export async function aplicarCenarioNosItens(params: {
     ? new Map((await prisma.ncm.findMany({ where: { codigo: { in: ncms } }, select: { codigo: true, aliqIPI: true } })).map((n) => [n.codigo, num(n.aliqIPI)]))
     : new Map<string, number | null>()
 
-  const saida = new Map<number, { busca: ResultadoBuscaRegra; cenario: ResultadoCenario }>()
+  const saida = new Map<number, { busca: ResultadoBuscaRegra; cenario: ResultadoCenario; ibsCbs: { cst?: string; cClassTrib?: string } }>()
   for (const item of params.itens) {
     const p = porCodigo.get(item.codigoProd)
     const ncm = (p?.ncm || item.ncm || '').replace(/\D/g, '')
@@ -172,7 +172,11 @@ export async function aplicarCenarioNosItens(params: {
     if (cenario.avisos.length > 0) {
       throw new ErroFiscal(CodigoErroFiscal.REGRA_NAO_ENCONTRADA, cenario.avisos.join(' '), { nItem: item.nItem })
     }
-    saida.set(item.nItem, { busca: { regra: cenario.regra, nivelFallback: 'CENARIO' }, cenario })
+    saida.set(item.nItem, {
+      busca: { regra: cenario.regra, nivelFallback: 'CENARIO' },
+      cenario,
+      ibsCbs: { cst: p?.cstIbsCbs || undefined, cClassTrib: p?.cClassTrib || undefined },
+    })
   }
   return saida
 }

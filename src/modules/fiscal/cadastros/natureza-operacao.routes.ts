@@ -298,6 +298,52 @@ export async function naturezaOperacaoRoutes(app: FastifyInstance) {
   // ==========================================================================
   const empresaDe = (request: { user?: unknown }) => (request.user as { empresaId?: string } | undefined)?.empresaId
 
+  // Configuração do cálculo por natureza: natureza usada na venda e dados da exportação (tabela Parametro).
+  const CHAVES_CFG = {
+    naturezaVendaId: 'fiscal.naturezaVendaId',
+    ufEmbarque: 'fiscal.exportacao.ufEmbarque',
+    localEmbarque: 'fiscal.exportacao.localEmbarque',
+    localDespacho: 'fiscal.exportacao.localDespacho',
+  } as const
+
+  app.get('/natureza-operacao-configuracao', async (request, reply) => {
+    const empresaId = empresaDe(request)
+    if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    const ps = await prisma.parametro.findMany({ where: { empresaId, chave: { in: Object.values(CHAVES_CFG) } }, select: { chave: true, valor: true } })
+    const v = (k: string) => ps.find((p) => p.chave === k)?.valor ?? ''
+    return Object.fromEntries(Object.entries(CHAVES_CFG).map(([campo, chave]) => [campo, v(chave)]))
+  })
+
+  app.put('/natureza-operacao-configuracao', async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const body = z.object({
+        naturezaVendaId: z.string().uuid().or(z.literal('')).optional(),
+        ufEmbarque: z.string().trim().toUpperCase().regex(/^([A-Z]{2})?$/, 'UF com 2 letras').optional(),
+        localEmbarque: z.string().trim().max(60).optional(),
+        localDespacho: z.string().trim().max(60).optional(),
+      }).parse(request.body ?? {})
+      if (body.naturezaVendaId) {
+        const n = await prisma.naturezaOperacao.findFirst({ where: { id: body.naturezaVendaId, empresaId }, select: { id: true } })
+        if (!n) return reply.status(422).send({ message: 'Natureza de operação não encontrada' })
+      }
+      for (const [campo, chave] of Object.entries(CHAVES_CFG)) {
+        const valor = (body as Record<string, string | undefined>)[campo]
+        if (valor === undefined) continue
+        await prisma.parametro.upsert({
+          where: { empresaId_chave: { empresaId, chave } },
+          update: { valor },
+          create: { empresaId, chave, valor },
+        })
+      }
+      return { ok: true }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
   app.get('/natureza-operacao/:id/excecoes', async (request, reply) => {
     const empresaId = empresaDe(request)
     if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })

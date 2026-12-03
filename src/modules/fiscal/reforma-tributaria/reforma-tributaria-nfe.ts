@@ -39,7 +39,7 @@ export async function aplicarReformaNaNFe(empresaId: string, dados: DadosNFe): P
     const valorPisCofins = (item.pis?.valor ?? 0) + (item.cofins?.valor ?? 0)
     item.ibsCbs = calcularIbsCbs(
       // Na NF-e o PIS/Cofins do item é conhecido: usa o valor real (0 quando o item não tem PIS/Cofins).
-      { valor, valorIcms, valorPisCofins, ano, cst: cfg.nfeCst, cClassTrib: cfg.nfeCClassTrib },
+      { valor, valorIcms, valorPisCofins, ano, cst: item.cstIbsCbs || cfg.nfeCst, cClassTrib: item.cClassTrib || cfg.nfeCClassTrib },
       cfg,
     )
   }

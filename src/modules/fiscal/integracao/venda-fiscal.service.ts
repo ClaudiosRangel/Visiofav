@@ -413,6 +413,10 @@ export async function emitirParaVenda(params: {
       aliquotaIcms: true,
       exterior: true,
       emailNfe: true,
+      consumidorFinal: true,
+      codigoPais: true,
+      nomePais: true,
+      documentoEstrangeiro: true,
     },
   })
 
@@ -481,6 +485,22 @@ export async function emitirParaVenda(params: {
   if (dadosNFe.destinatario) {
     if (cliente.indicadorIe === 1 || cliente.indicadorIe === 2 || cliente.indicadorIe === 9) {
       dadosNFe.destinatario.indIEDest = cliente.indicadorIe
+      dadosNFe.destinatario.indIEDestInformado = true
+    }
+    if (cliente.consumidorFinal) dadosNFe.destinatario.consumidorFinal = true
+    if (cliente.exterior) {
+      // Exportação direta: destinatário estrangeiro + grupo exporta (UF e local de embarque da configuração).
+      dadosNFe.destinatario.uf = 'EX'
+      dadosNFe.destinatario.idEstrangeiro = cliente.documentoEstrangeiro?.trim() || ''
+      if (dadosNFe.destinatario.endereco) {
+        dadosNFe.destinatario.endereco = {
+          ...dadosNFe.destinatario.endereco,
+          uf: 'EX',
+          codigoPais: cliente.codigoPais?.replace(/\D/g, '') || undefined,
+          pais: cliente.nomePais?.trim() || undefined,
+        }
+      }
+      dadosNFe.exportacao = await configuracaoExportacao(empresaId)
     }
     dadosNFe.destinatario.perfisFiscais = perfisDoDestinatario({
       uf: dadosNFe.destinatario.uf,
@@ -498,6 +518,11 @@ export async function emitirParaVenda(params: {
   if (natureza) {
     dadosNFe.naturezaOperacaoId = natureza.id
     dadosNFe.naturezaOp = natureza.descricao.toUpperCase().slice(0, 60)
+  } else if (cliente.exterior) {
+    throw Object.assign(
+      new Error('Venda para o exterior exige a natureza de venda com o cálculo dos impostos ligado e CFOP de exterior (7.101).'),
+      { statusCode: 422 },
+    )
   }
 
   // Obter próximo número da NF-e
@@ -542,6 +567,20 @@ export async function emitirParaVenda(params: {
   })
 
   return resultado
+}
+
+/** UF e local de embarque da exportação (parâmetros `fiscal.exportacao.*`). Vazio = a emissão aponta a pendência. */
+export async function configuracaoExportacao(empresaId: string) {
+  const ps = await prisma.parametro.findMany({
+    where: { empresaId, chave: { in: ['fiscal.exportacao.ufEmbarque', 'fiscal.exportacao.localEmbarque', 'fiscal.exportacao.localDespacho'] } },
+    select: { chave: true, valor: true },
+  })
+  const v = (k: string) => ps.find((p) => p.chave === k)?.valor?.trim() || ''
+  return {
+    ufSaidaPais: v('fiscal.exportacao.ufEmbarque').toUpperCase(),
+    localExportacao: v('fiscal.exportacao.localEmbarque'),
+    ...(v('fiscal.exportacao.localDespacho') ? { localDespacho: v('fiscal.exportacao.localDespacho') } : {}),
+  }
 }
 
 // Exportar instância como objeto para manter padrão do projeto

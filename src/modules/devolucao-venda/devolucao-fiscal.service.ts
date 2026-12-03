@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma'
 import { nfeEmissaoService } from '../fiscal/emissor-dfe/nfe/nfe-emissao.service'
 import { crtDaEmpresa } from '../fiscal/reforma-tributaria/reforma-tributaria-config.service'
 import { UF_CODES, type DadosNFe, type DadosItemNFe, type DadosEmitenteNFe, type DadosDestinatarioNFe } from '../fiscal/emissor-dfe/nfe/nfe-xml-builder'
+import { cfopDevolucaoDeVenda, tributosDaDevolucao, type ItemOriginal } from './devolucao-tributos'
 
 function gerarCNF(): string {
   return String(Math.floor(Math.random() * 99999999)).padStart(8, '0')
@@ -46,8 +47,31 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
       status: 'AUTORIZADO',
       tipoOperacao: 1, // Saída
     },
-    select: { chaveAcesso: true, destCpfCnpj: true, destRazao: true, destUf: true, destIe: true },
+    select: {
+      chaveAcesso: true, destCpfCnpj: true, destRazao: true, destUf: true, destIe: true,
+      itens: {
+        select: {
+          produtoId: true, cfop: true, quantidade: true, icmsOrigem: true, icmsCst: true, icmsCsosn: true, icmsBase: true,
+          icmsAliquota: true, icmsValor: true, icmsReducao: true, fcpAliquota: true, fcpValor: true, ipiCst: true, ipiBase: true,
+          ipiAliquota: true, ipiValor: true, pisCst: true, pisBase: true, pisAliquota: true, pisValor: true, cofinsCst: true,
+          cofinsBase: true, cofinsAliquota: true, cofinsValor: true,
+        },
+      },
+    },
   })
+  const n = (v: unknown) => (v == null ? 0 : Number(v))
+  const originaisPorProduto = new Map<string, ItemOriginal & { cfop: string | null }>()
+  for (const i of docFiscalOriginal?.itens ?? []) {
+    if (!i.produtoId || originaisPorProduto.has(i.produtoId)) continue
+    originaisPorProduto.set(i.produtoId, {
+      produtoId: i.produtoId, cfop: i.cfop, quantidade: n(i.quantidade), icmsOrigem: i.icmsOrigem ?? 0,
+      icmsCst: i.icmsCst, icmsCsosn: i.icmsCsosn, icmsBase: n(i.icmsBase), icmsAliquota: n(i.icmsAliquota),
+      icmsValor: n(i.icmsValor), icmsReducao: n(i.icmsReducao), fcpAliquota: i.fcpAliquota == null ? null : n(i.fcpAliquota),
+      fcpValor: i.fcpValor == null ? null : n(i.fcpValor), ipiCst: i.ipiCst, ipiBase: n(i.ipiBase), ipiAliquota: n(i.ipiAliquota),
+      ipiValor: n(i.ipiValor), pisCst: i.pisCst, pisBase: n(i.pisBase), pisAliquota: n(i.pisAliquota), pisValor: n(i.pisValor),
+      cofinsCst: i.cofinsCst, cofinsBase: n(i.cofinsBase), cofinsAliquota: n(i.cofinsAliquota), cofinsValor: n(i.cofinsValor),
+    })
+  }
 
   // Se não encontrar NF-e autorizada, emite sem referência (fallback)
   const chaveReferenciada = docFiscalOriginal?.chaveAcesso || undefined
@@ -57,19 +81,24 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
     where: { id: empresaId },
     select: {
       id: true, cnpj: true, razaoSocial: true, nomeFantasia: true, inscEstadual: true,
-      logradouro: true, numero: true, complemento: true, bairro: true, cidade: true,
+      logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, codigoMunicipio: true,
       uf: true, cep: true, telefone: true, regimeTributario: true, ambienteNFe: true, serieNFe: true,
     },
   })
 
   // 3. Buscar dados do cliente da venda
-  const venda = await prisma.vendaEfetivada.findUniqueOrThrow({
-    where: { id: vendaEfetivadaId },
+  const venda = await prisma.vendaEfetivada.findFirstOrThrow({
+    where: { id: vendaEfetivadaId, empresaId },
     select: {
       pedidoVenda: {
         select: {
           clienteId: true,
-          cliente: { select: { cpfCnpj: true, razaoSocial: true, inscEstadual: true, logradouro: true, numero: true, bairro: true, cidade: true, uf: true, cep: true } },
+          cliente: {
+            select: {
+              cpfCnpj: true, razaoSocial: true, inscEstadual: true, logradouro: true, numero: true, bairro: true, cidade: true,
+              uf: true, cep: true, codigoMunicipio: true, indicadorIe: true,
+            },
+          },
         },
       },
     },
@@ -83,7 +112,7 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
   // 4. Buscar produtos para montar itens
   const produtoIds = itens.map(i => i.produtoId)
   const produtos = await prisma.produto.findMany({
-    where: { id: { in: produtoIds } },
+    where: { id: { in: produtoIds }, empresaId },
     select: { id: true, codigo: true, nome: true, ncm: true, unidade: true },
   })
   const produtoMap = new Map(produtos.map(p => [p.id, p]))
@@ -101,7 +130,7 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
       numero: empresa.numero || '',
       complemento: empresa.complemento || undefined,
       bairro: empresa.bairro || '',
-      codigoMunicipio: '',
+      codigoMunicipio: empresa.codigoMunicipio || '',
       municipio: empresa.cidade || '',
       uf: ufEmitente,
       cep: empresa.cep || '',
@@ -114,33 +143,36 @@ export async function emitirNFeDevolucao(dados: DadosDevolucaoParaNFe) {
     razaoSocial: cliente.razaoSocial,
     uf: ufCliente,
     ie: cliente.inscEstadual || undefined,
-    indIEDest: cliente.inscEstadual ? 1 : 9,
+    indIEDest: cliente.indicadorIe === 1 || cliente.indicadorIe === 2 || cliente.indicadorIe === 9 ? cliente.indicadorIe : cliente.inscEstadual ? 1 : 9,
+    indIEDestInformado: cliente.indicadorIe != null,
     endereco: {
       logradouro: cliente.logradouro || '',
       numero: cliente.numero || '',
       bairro: cliente.bairro || '',
-      codigoMunicipio: '',
+      codigoMunicipio: cliente.codigoMunicipio || '',
       municipio: cliente.cidade || '',
       uf: ufCliente,
       cep: cliente.cep || '',
     },
   }
 
-  // CFOPs de devolução de venda: 1202 (estadual) / 2202 (interestadual)
-  const cfopDevolucao = isInterestadual ? '2202' : '1202'
-
+  // Devolução de venda: CFOP de entrada pelo CFOP da venda (5.101 → 1.201, 6.101 → 2.201, 5.102 → 1.202) e os
+  // tributos da nota original, proporcionais à quantidade devolvida. Sem nota original, o motor calcula.
   const itensNFe: DadosItemNFe[] = itens.map((item, index) => {
     const produto = produtoMap.get(item.produtoId)
+    const original = originaisPorProduto.get(item.produtoId)
+    const tributos = tributosDaDevolucao(original, item.quantidade)
     return {
       nItem: index + 1,
       codigoProd: produto?.codigo || item.produtoId,
       descricao: produto?.nome || 'Produto',
       ncm: produto?.ncm || '00000000',
-      cfop: cfopDevolucao,
+      cfop: cfopDevolucaoDeVenda(original?.cfop, isInterestadual),
       unidade: produto?.unidade || 'UN',
       quantidade: item.quantidade,
       valorUnitario: item.precoUnitario,
       valorTotal: item.valorTotal,
+      ...(tributos ?? {}),
     }
   })
 
