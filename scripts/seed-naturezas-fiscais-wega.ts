@@ -48,7 +48,14 @@ const DEFS: Def[] = [
   { descricao: 'Remessa para conserto ou reparo', tipoOperacao: 'CONSERTO', finalidade: 1, cfopInterno: '5915', cfopInterestadual: '6915', ...SEM_TRIBUTO },
   { descricao: 'Remessa para industrialização por encomenda', tipoOperacao: 'INDUSTRIALIZACAO', finalidade: 1, cfopInterno: '5901', cfopInterestadual: '6901', ...SEM_TRIBUTO },
   { descricao: 'Remessa para depósito fechado ou armazém geral', tipoOperacao: 'REMESSA', finalidade: 1, cfopInterno: '5905', cfopInterestadual: '6905', ...SEM_TRIBUTO },
-  { descricao: 'Outra saída de mercadoria', tipoOperacao: 'OUTRAS', finalidade: 1, cfopInterno: '5949', cfopInterestadual: '6949', ...SEM_TRIBUTO },
+  {
+    descricao: 'Outra saída de mercadoria', tipoOperacao: 'OUTRAS', finalidade: 1, cfopInterno: '5949', cfopInterestadual: '6949', ...SEM_TRIBUTO,
+    excecoes: [
+      // Venda de tubetes de papelão usados: tributada como nas notas já emitidas (ICMS 20% + FCP 2%).
+      // Confirmar com o contador se cabe o diferimento de sucata do RJ (Livro XII), que mudaria para CST 51.
+      { descricao: 'Venda de tubetes de papelão usados (NCM 4822): ICMS tributado', ncmPrefixo: '4822', icmsCst: '00', icmsAliquota: 20, fcpAliquota: 2 },
+    ],
+  },
 ]
 
 async function main() {
@@ -123,11 +130,11 @@ try {
         for (const x of d.excecoes ?? []) {
           await db.query(
             `INSERT INTO excecao_fiscal_natureza (id, empresa_id, natureza_operacao_id, descricao, ncm_prefixo, uf_destino, perfil,
-               icms_cst, icms_aliquota, ipi_cst, ipi_aliquota, pis_cst, pis_aliquota, cofins_cst, cofins_aliquota, cst_ibs_cbs, c_class_trib)
-             VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+               icms_cst, icms_aliquota, ipi_cst, ipi_aliquota, pis_cst, pis_aliquota, cofins_cst, cofins_aliquota, cst_ibs_cbs, c_class_trib, fcp_aliquota)
+             VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
             [empresaId, id, x.descricao, x.ncmPrefixo ?? null, x.ufDestino ?? null, x.perfil ?? null, x.icmsCst ?? null,
               x.icmsAliquota ?? null, x.ipiCst ?? null, x.ipiAliquota ?? null, x.pisCst ?? null, x.pisAliquota ?? null,
-              x.cofinsCst ?? null, x.cofinsAliquota ?? null, x.cstIbsCbs ?? null, x.cClassTrib ?? null],
+              x.cofinsCst ?? null, x.cofinsAliquota ?? null, x.cstIbsCbs ?? null, x.cClassTrib ?? null, x.fcpAliquota ?? null],
           )
         }
         console.log(`  + ${d.descricao}`)
