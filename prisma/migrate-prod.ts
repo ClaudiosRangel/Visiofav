@@ -6421,6 +6421,83 @@ async function seedMateriaisFromOPs() {
   await migrarSerieDocumento()
 
   await migrarPedidosParaStatusFiel()
+
+  await migrarCenarioFiscal()
+}
+
+/**
+ * Motor fiscal por natureza de operação + cadastro fiscal de produto e cliente
+ * (docs/fiscal-analise-calcgraf-vs-vizor.md). ADITIVO e idempotente: colunas nulas ou com DEFAULT,
+ * tabela nova de exceções. Natureza com `usa_cenario_fiscal = false` mantém o motor antigo.
+ */
+async function migrarCenarioFiscal() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  const add = (tabela: string, coluna: string, tipo: string) =>
+    exec(`ALTER TABLE "${tabela}" ADD COLUMN IF NOT EXISTS "${coluna}" ${tipo}`)
+
+  for (const [c, t] of [
+    ['cest', 'VARCHAR(7)'], ['ex_tipi', 'VARCHAR(3)'], ['unidade_tributavel', 'VARCHAR(6)'],
+    ['fator_tributavel', 'DECIMAL(14,6)'], ['gtin_tributavel', 'VARCHAR(14)'], ['numero_fci', 'VARCHAR(36)'],
+    ['percentual_importado', 'DECIMAL(6,2)'], ['escala_relevante', 'BOOLEAN NOT NULL DEFAULT true'],
+    ['cnpj_fabricante', 'VARCHAR(14)'], ['ipi_cst', 'VARCHAR(2)'], ['ipi_enquadramento', 'VARCHAR(3)'],
+    ['c_benef', 'VARCHAR(10)'], ['cst_ibs_cbs', 'VARCHAR(3)'], ['c_class_trib', 'VARCHAR(6)'], ['tipo_item_sped', 'VARCHAR(2)'],
+  ]) await add('produto', c, t)
+
+  for (const [c, t] of [
+    ['indicador_ie', 'INTEGER'], ['consumidor_final', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['optante_simples', 'BOOLEAN NOT NULL DEFAULT false'], ['inscricao_suframa', 'VARCHAR(12)'],
+    ['inscricao_municipal', 'VARCHAR(20)'], ['aliquota_icms', 'DECIMAL(6,2)'], ['exterior', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['codigo_pais', 'VARCHAR(4)'], ['nome_pais', 'VARCHAR(60)'], ['documento_estrangeiro', 'VARCHAR(20)'], ['email_nfe', 'VARCHAR(200)'],
+  ]) await add('cliente', c, t)
+
+  for (const [c, t] of [
+    ['usa_cenario_fiscal', 'BOOLEAN NOT NULL DEFAULT false'], ['finalidade', 'INTEGER NOT NULL DEFAULT 1'],
+    ['cfop_interno', 'VARCHAR(4)'], ['cfop_interestadual', 'VARCHAR(4)'], ['cfop_exterior', 'VARCHAR(4)'],
+    ['icms_cst', 'VARCHAR(3)'], ['icms_csosn', 'VARCHAR(3)'], ['icms_aliquota_interna', 'DECIMAL(6,2)'],
+    ['icms_reducao', 'DECIMAL(6,2)'], ['fcp_aliquota', 'DECIMAL(6,2)'], ['ipi_cst', 'VARCHAR(2)'],
+    ['ipi_enquadramento', 'VARCHAR(3)'], ['pis_cst', 'VARCHAR(2)'], ['pis_aliquota', 'DECIMAL(6,4)'],
+    ['cofins_cst', 'VARCHAR(2)'], ['cofins_aliquota', 'DECIMAL(6,4)'], ['c_benef', 'VARCHAR(10)'],
+    ['devolucao', 'BOOLEAN NOT NULL DEFAULT false'], ['exportacao', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['movimenta_estoque', 'BOOLEAN NOT NULL DEFAULT true'], ['gera_financeiro', 'BOOLEAN NOT NULL DEFAULT true'],
+    ['referencia_nota', 'BOOLEAN NOT NULL DEFAULT false'],
+  ]) await add('natureza_operacao', c, t)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "excecao_fiscal_natureza" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "natureza_operacao_id" TEXT NOT NULL,
+    "descricao" VARCHAR(120),
+    "prioridade" INTEGER NOT NULL DEFAULT 0,
+    "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "produto_id" TEXT,
+    "ncm_prefixo" VARCHAR(8),
+    "uf_destino" VARCHAR(2),
+    "perfil" VARCHAR(20),
+    "cfop" VARCHAR(4),
+    "icms_cst" VARCHAR(3),
+    "icms_csosn" VARCHAR(3),
+    "icms_aliquota" DECIMAL(6,2),
+    "icms_reducao" DECIMAL(6,2),
+    "fcp_aliquota" DECIMAL(6,2),
+    "icms_st_mva" DECIMAL(8,4),
+    "icms_st_aliq_interna" DECIMAL(6,2),
+    "ipi_cst" VARCHAR(2),
+    "ipi_aliquota" DECIMAL(6,2),
+    "ipi_enquadramento" VARCHAR(3),
+    "pis_cst" VARCHAR(2),
+    "pis_aliquota" DECIMAL(6,4),
+    "cofins_cst" VARCHAR(2),
+    "cofins_aliquota" DECIMAL(6,4),
+    "c_benef" VARCHAR(10),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "excecao_fiscal_natureza_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE INDEX IF NOT EXISTS "excecao_fiscal_natureza_empresa_id_natureza_operacao_id_idx" ON "excecao_fiscal_natureza"("empresa_id","natureza_operacao_id")`)
+  try {
+    await exec(`ALTER TABLE "excecao_fiscal_natureza" ADD CONSTRAINT "excecao_fiscal_natureza_natureza_operacao_id_fkey" FOREIGN KEY ("natureza_operacao_id") REFERENCES "natureza_operacao"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* já existe */ }
+  console.log('✅ cenário fiscal: natureza_operacao + excecao_fiscal_natureza + fiscal de produto/cliente')
 }
 
 /**

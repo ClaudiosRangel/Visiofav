@@ -27,6 +27,8 @@ export interface DadosItemParaPreenchimento {
   quantidade: number
   /** Cliente com diferimento total do ICMS: em venda interna, CST 00 vira 51 (vICMS = 0). */
   diferimentoIcms?: boolean
+  /** Regra já resolvida (cenário fiscal por natureza). Presente = não busca regra por NCM. */
+  regraResolvida?: ResultadoBuscaRegra
 }
 
 export interface ItemTributadoPreenchido {
@@ -96,7 +98,7 @@ export async function preencherCamposTributarios(
   dados: DadosItemParaPreenchimento,
 ): Promise<ItemTributadoPreenchido> {
   // 1. Buscar regra com fallback hierárquico
-  const resultado: ResultadoBuscaRegra = await motorTributarioService.buscarRegraComFallback({
+  const resultado: ResultadoBuscaRegra = dados.regraResolvida ?? await motorTributarioService.buscarRegraComFallback({
     ncm: dados.ncm,
     cfop: dados.cfop,
     ufOrigem: dados.ufOrigem,

@@ -5,6 +5,26 @@ import { authenticate } from '../../middleware/authenticate'
 import { peekProximoCodigo, gerarProximoCodigo, CodigoSequencialEsgotadoError } from './codigo-sequencial.service'
 import { resolverFolhasDoNivel } from '../hierarquia-mercadologica/resolver-folhas-nivel.service'
 
+const so = (max: number) => z.string().trim().max(max).regex(/^\d*$/, 'Use só números').nullable().optional()
+/** Cadastro fiscal do produto (docs/fiscal-analise-calcgraf-vs-vizor.md §3.2). Todos opcionais. */
+const camposFiscaisProdutoSchema = z.object({
+  cest: so(7),
+  exTipi: so(3),
+  unidadeTributavel: z.string().trim().max(6).nullable().optional(),
+  fatorTributavel: z.number().positive().nullable().optional(),
+  gtinTributavel: z.string().trim().max(14).nullable().optional(),
+  numeroFci: z.string().trim().max(36).nullable().optional(),
+  percentualImportado: z.number().min(0).max(100).nullable().optional(),
+  escalaRelevante: z.boolean().optional(),
+  cnpjFabricante: so(14),
+  ipiCst: so(2),
+  ipiEnquadramento: so(3),
+  cBenef: z.string().trim().max(10).nullable().optional(),
+  cstIbsCbs: so(3),
+  cClassTrib: so(6),
+  tipoItemSped: so(2),
+})
+
 export async function produtoRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
 
@@ -133,7 +153,7 @@ export async function produtoRoutes(app: FastifyInstance) {
       shelfLifeTotalDias: z.number().int().positive().nullable().optional(),
       percentualVidaUtilMinimoRecebimento: z.number().min(0).max(100).nullable().optional(),
       diasQuarentenaVencimento: z.number().int().min(0).nullable().optional(),
-    }).parse(request.body)
+    }).merge(camposFiscaisProdutoSchema).parse(request.body)
 
     if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
     const empresaId = user.empresaId
@@ -237,7 +257,7 @@ export async function produtoRoutes(app: FastifyInstance) {
       shelfLifeTotalDias: z.number().int().positive().nullable().optional(),
       percentualVidaUtilMinimoRecebimento: z.number().min(0).max(100).nullable().optional(),
       diasQuarentenaVencimento: z.number().int().min(0).nullable().optional(),
-    }).parse(request.body)
+    }).merge(camposFiscaisProdutoSchema).parse(request.body)
 
     // Separar campos de ConfigConferenciaProduto dos campos do Produto
     const { aceitarSenha, aceitarCcePendente, ...produtoData } = data

@@ -57,6 +57,11 @@ export interface DadosNFe extends DadosDocumentoFiscal {
   tpNFCredito?: string
   /** Responsável técnico (grupo infRespTec, obrigatório na 4.00) */
   respTec?: DadosRespTec
+  /**
+   * Natureza de operação com cenário fiscal: os tributos saem da natureza + exceções (motor por operação),
+   * não das regras por NCM. Ausente = motor antigo. Não vai para o XML.
+   */
+  naturezaOperacaoId?: string
 }
 
 export interface DadosRespTec {
@@ -77,6 +82,10 @@ export interface DadosDestinatarioNFe extends DadosDestinatario {
   indIEDest?: number // 1=Contribuinte, 2=Isento, 9=Não contribuinte
   /** Cliente com diferimento total do ICMS nas vendas internas (cadastro do cliente). Não vai para o XML. */
   diferimentoIcms?: boolean
+  /** Perfil fiscal do cliente para as exceções do cenário (contribuinte, Simples, Suframa…). Não vai para o XML. */
+  perfisFiscais?: Array<'CONTRIBUINTE' | 'ISENTO' | 'NAO_CONTRIBUINTE' | 'SIMPLES' | 'SUFRAMA' | 'EXTERIOR'>
+  /** Alíquota de ICMS própria do cliente (vazia = automática). Não vai para o XML. */
+  aliquotaIcmsPropria?: number | null
 }
 
 export interface EnderecoNFe {

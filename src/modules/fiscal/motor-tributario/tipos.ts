@@ -19,7 +19,7 @@ export enum RegimeTributario {
  * - MESMA_OPERACAO: mesmo CFOP + UFs + regime, outro NCM (prefere o mesmo capítulo)
  * - PADRAO_REGIME: regra padrão explícita do regime (NCM 00000000 + CFOP 0000)
  */
-export type NivelFallback = 'EXATO' | 'NCM_PARCIAL' | 'CFOP_GENERICO' | 'MESMA_OPERACAO' | 'PADRAO_REGIME'
+export type NivelFallback = 'EXATO' | 'NCM_PARCIAL' | 'CFOP_GENERICO' | 'MESMA_OPERACAO' | 'PADRAO_REGIME' | 'CENARIO'
 
 // === Interfaces ===
 

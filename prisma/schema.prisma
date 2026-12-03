@@ -434,6 +434,20 @@ model Cliente {
   // Cliente com diferimento total do ICMS nas vendas internas (ex.: RJ, Decreto 46.543/2018): a emissÃ£o
   // troca o CST 00 por 51 (vICMS = 0, cBenefRBC). Definido pela contabilidade cliente a cliente.
   icmsDiferimento Boolean @default(false) @map("icms_diferimento")
+  // Fiscal do cliente (docs/fiscal-analise-calcgraf-vs-vizor.md §3.3). Todos opcionais.
+  /// 1 contribuinte, 2 isento, 9 não contribuinte. Vazio = deduzido da IE.
+  indicadorIe         Int?     @map("indicador_ie")
+  consumidorFinal     Boolean  @default(false) @map("consumidor_final")
+  optanteSimples      Boolean  @default(false) @map("optante_simples")
+  inscricaoSuframa    String?  @map("inscricao_suframa") @db.VarChar(12)
+  inscricaoMunicipal  String?  @map("inscricao_municipal") @db.VarChar(20)
+  /// Alíquota de ICMS própria do cliente. Vazia = automática pela UF.
+  aliquotaIcms        Decimal? @map("aliquota_icms") @db.Decimal(6, 2)
+  exterior            Boolean  @default(false)
+  codigoPais          String?  @map("codigo_pais") @db.VarChar(4)
+  nomePais            String?  @map("nome_pais") @db.VarChar(60)
+  documentoEstrangeiro String? @map("documento_estrangeiro") @db.VarChar(20)
+  emailNfe            String?  @map("email_nfe") @db.VarChar(200)
 
   @@unique([empresaId, cpfCnpj])
   @@map("cliente")
@@ -517,6 +531,22 @@ model Produto {
   aliqCOFINS   Decimal @default(0) @map("aliq_cofins") @db.Decimal(5, 2)
   origemProd   Int     @default(0) @map("origem_prod")
   cEAN         String? @map("c_ean") @db.VarChar(14)
+  // Fiscal do produto (docs/fiscal-analise-calcgraf-vs-vizor.md §3.2). Todos opcionais.
+  cest                 String?  @db.VarChar(7)
+  exTipi               String?  @map("ex_tipi") @db.VarChar(3)
+  unidadeTributavel    String?  @map("unidade_tributavel") @db.VarChar(6)
+  fatorTributavel      Decimal? @map("fator_tributavel") @db.Decimal(14, 6)
+  gtinTributavel       String?  @map("gtin_tributavel") @db.VarChar(14)
+  numeroFci            String?  @map("numero_fci") @db.VarChar(36)
+  percentualImportado  Decimal? @map("percentual_importado") @db.Decimal(6, 2)
+  escalaRelevante      Boolean  @default(true) @map("escala_relevante")
+  cnpjFabricante       String?  @map("cnpj_fabricante") @db.VarChar(14)
+  ipiCst               String?  @map("ipi_cst") @db.VarChar(2)
+  ipiEnquadramento     String?  @map("ipi_enquadramento") @db.VarChar(3)
+  cBenef               String?  @map("c_benef") @db.VarChar(10)
+  cstIbsCbs            String?  @map("cst_ibs_cbs") @db.VarChar(3)
+  cClassTrib           String?  @map("c_class_trib") @db.VarChar(6)
+  tipoItemSped         String?  @map("tipo_item_sped") @db.VarChar(2)
 
   motivoFalhaEnriquecimentoSku String? @map("motivo_falha_enriquecimento_sku") @db.Text
 
@@ -7105,10 +7135,78 @@ model NaturezaOperacao {
   tipoOperacao String   @map("tipo_operacao") @db.VarChar(30)
   ativo        Boolean  @default(true)
   criadoEm     DateTime @default(now()) @map("criado_em")
+  // Cenário fiscal (motor por natureza — docs/fiscal-analise-calcgraf-vs-vizor.md §3.1). Com
+  // `usaCenarioFiscal` ligado, a NF-e é tributada por esta natureza + exceções (sem regra por NCM).
+  usaCenarioFiscal    Boolean  @default(false) @map("usa_cenario_fiscal")
+  /// 1 normal, 2 complementar, 3 ajuste, 4 devolução.
+  finalidade          Int      @default(1)
+  cfopInterno         String?  @map("cfop_interno") @db.VarChar(4)
+  cfopInterestadual   String?  @map("cfop_interestadual") @db.VarChar(4)
+  cfopExterior        String?  @map("cfop_exterior") @db.VarChar(4)
+  icmsCst             String?  @map("icms_cst") @db.VarChar(3)
+  icmsCsosn           String?  @map("icms_csosn") @db.VarChar(3)
+  /// Alíquota interna (mesma UF). Interestadual é automática (4/7/12).
+  icmsAliquotaInterna Decimal? @map("icms_aliquota_interna") @db.Decimal(6, 2)
+  icmsReducao         Decimal? @map("icms_reducao") @db.Decimal(6, 2)
+  fcpAliquota         Decimal? @map("fcp_aliquota") @db.Decimal(6, 2)
+  ipiCst              String?  @map("ipi_cst") @db.VarChar(2)
+  ipiEnquadramento    String?  @map("ipi_enquadramento") @db.VarChar(3)
+  pisCst              String?  @map("pis_cst") @db.VarChar(2)
+  pisAliquota         Decimal? @map("pis_aliquota") @db.Decimal(6, 4)
+  cofinsCst           String?  @map("cofins_cst") @db.VarChar(2)
+  cofinsAliquota      Decimal? @map("cofins_aliquota") @db.Decimal(6, 4)
+  cBenef              String?  @map("c_benef") @db.VarChar(10)
+  devolucao           Boolean  @default(false)
+  exportacao          Boolean  @default(false)
+  movimentaEstoque    Boolean  @default(true) @map("movimenta_estoque")
+  geraFinanceiro      Boolean  @default(true) @map("gera_financeiro")
+  /// Exige chave de NF-e referenciada (devolução, retorno, complementar).
+  referenciaNota      Boolean  @default(false) @map("referencia_nota")
 
   empresa Empresa @relation(fields: [empresaId], references: [id])
+  excecoesFiscais ExcecaoFiscalNatureza[]
 
   @@map("natureza_operacao")
+}
+
+/// Exceção do cenário fiscal: sobrescreve campos da natureza quando TODAS as condições preenchidas casam.
+model ExcecaoFiscalNatureza {
+  id                 String   @id @default(uuid())
+  empresaId          String   @map("empresa_id")
+  naturezaOperacaoId String   @map("natureza_operacao_id")
+  descricao          String?  @db.VarChar(120)
+  prioridade         Int      @default(0)
+  ativo              Boolean  @default(true)
+  // Condições
+  produtoId          String?  @map("produto_id")
+  ncmPrefixo         String?  @map("ncm_prefixo") @db.VarChar(8)
+  ufDestino          String?  @map("uf_destino") @db.VarChar(2)
+  /// CONTRIBUINTE | ISENTO | NAO_CONTRIBUINTE | SIMPLES | SUFRAMA | EXTERIOR
+  perfil             String?  @db.VarChar(20)
+  // Sobrescritas (vazio = mantém a natureza)
+  cfop               String?  @db.VarChar(4)
+  icmsCst            String?  @map("icms_cst") @db.VarChar(3)
+  icmsCsosn          String?  @map("icms_csosn") @db.VarChar(3)
+  icmsAliquota       Decimal? @map("icms_aliquota") @db.Decimal(6, 2)
+  icmsReducao        Decimal? @map("icms_reducao") @db.Decimal(6, 2)
+  fcpAliquota        Decimal? @map("fcp_aliquota") @db.Decimal(6, 2)
+  icmsStMva          Decimal? @map("icms_st_mva") @db.Decimal(8, 4)
+  icmsStAliqInterna  Decimal? @map("icms_st_aliq_interna") @db.Decimal(6, 2)
+  ipiCst             String?  @map("ipi_cst") @db.VarChar(2)
+  ipiAliquota        Decimal? @map("ipi_aliquota") @db.Decimal(6, 2)
+  ipiEnquadramento   String?  @map("ipi_enquadramento") @db.VarChar(3)
+  pisCst             String?  @map("pis_cst") @db.VarChar(2)
+  pisAliquota        Decimal? @map("pis_aliquota") @db.Decimal(6, 4)
+  cofinsCst          String?  @map("cofins_cst") @db.VarChar(2)
+  cofinsAliquota     Decimal? @map("cofins_aliquota") @db.Decimal(6, 4)
+  cBenef             String?  @map("c_benef") @db.VarChar(10)
+  criadoEm           DateTime @default(now()) @map("criado_em")
+  atualizadoEm       DateTime @updatedAt @map("atualizado_em")
+
+  naturezaOperacao NaturezaOperacao @relation(fields: [naturezaOperacaoId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, naturezaOperacaoId])
+  @@map("excecao_fiscal_natureza")
 }
 
 // ============================================================================

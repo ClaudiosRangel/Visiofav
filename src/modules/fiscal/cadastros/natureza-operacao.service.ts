@@ -21,11 +21,50 @@ export const TIPOS_OPERACAO = [
 
 export type TipoOperacao = (typeof TIPOS_OPERACAO)[number]
 
-export interface NaturezaOperacaoInput {
+/** Campos do cenário fiscal (motor por natureza) — opcionais. */
+export interface CamposFiscaisNatureza {
+  usaCenarioFiscal?: boolean
+  finalidade?: number
+  cfopInterno?: string | null
+  cfopInterestadual?: string | null
+  cfopExterior?: string | null
+  icmsCst?: string | null
+  icmsCsosn?: string | null
+  icmsAliquotaInterna?: number | null
+  icmsReducao?: number | null
+  fcpAliquota?: number | null
+  ipiCst?: string | null
+  ipiEnquadramento?: string | null
+  pisCst?: string | null
+  pisAliquota?: number | null
+  cofinsCst?: string | null
+  cofinsAliquota?: number | null
+  cBenef?: string | null
+  devolucao?: boolean
+  exportacao?: boolean
+  movimentaEstoque?: boolean
+  geraFinanceiro?: boolean
+  referenciaNota?: boolean
+}
+
+export interface NaturezaOperacaoInput extends CamposFiscaisNatureza {
   descricao: string
   cfopEntrada?: string | null
   cfopSaida?: string | null
   tipoOperacao: string
+}
+
+const CAMPOS_FISCAIS: (keyof CamposFiscaisNatureza)[] = [
+  'usaCenarioFiscal', 'finalidade', 'cfopInterno', 'cfopInterestadual', 'cfopExterior', 'icmsCst', 'icmsCsosn',
+  'icmsAliquotaInterna', 'icmsReducao', 'fcpAliquota', 'ipiCst', 'ipiEnquadramento', 'pisCst', 'pisAliquota',
+  'cofinsCst', 'cofinsAliquota', 'cBenef', 'devolucao', 'exportacao', 'movimentaEstoque', 'geraFinanceiro', 'referenciaNota',
+]
+
+/** Só os campos fiscais informados (undefined fica de fora). */
+function camposFiscais(input: Partial<NaturezaOperacaoInput>): CamposFiscaisNatureza {
+  const out: Record<string, unknown> = {}
+  for (const k of CAMPOS_FISCAIS) if (input[k] !== undefined) out[k] = input[k]
+  return out as CamposFiscaisNatureza
 }
 
 interface ListNaturezaFiltros {
@@ -102,6 +141,7 @@ export class NaturezaOperacaoService {
         cfopEntrada: input.cfopEntrada ?? null,
         cfopSaida: input.cfopSaida ?? null,
         tipoOperacao: input.tipoOperacao,
+        ...camposFiscais(input),
       },
     })
   }
@@ -126,6 +166,7 @@ export class NaturezaOperacaoService {
         cfopEntrada: input.cfopEntrada !== undefined ? input.cfopEntrada : existente.cfopEntrada,
         cfopSaida: input.cfopSaida !== undefined ? input.cfopSaida : existente.cfopSaida,
         tipoOperacao: input.tipoOperacao ?? existente.tipoOperacao,
+        ...camposFiscais(input),
       },
     })
   }

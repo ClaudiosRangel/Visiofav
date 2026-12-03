@@ -11,6 +11,8 @@ import { UF_CODES, type DadosNFe, type DadosItemNFe, type DadosEmitenteNFe, type
 import type { DadosTransporte } from '../emissor-dfe/tipos'
 import { diasDosVencimentos, diasPadrao, montarCobranca, montarVolumes } from './nfe-cobranca'
 import { buscarMunicipiosIBGE } from '../emissor-dfe/cte/cte-municipios.routes'
+import { naturezaDeVenda } from '../motor-tributario/cenario-fiscal.service'
+import { perfisDoDestinatario } from '../motor-tributario/cenario-fiscal'
 
 /**
  * Resolve o código IBGE de município (7 dígitos) a partir do nome + UF quando
@@ -405,6 +407,12 @@ export async function emitirParaVenda(params: {
       cep: true,
       email: true,
       icmsDiferimento: true,
+      indicadorIe: true,
+      optanteSimples: true,
+      inscricaoSuframa: true,
+      aliquotaIcms: true,
+      exterior: true,
+      emailNfe: true,
     },
   })
 
@@ -467,6 +475,30 @@ export async function emitirParaVenda(params: {
 
   // Montar dados da NF-e
   const dadosNFe = montarDadosNFe({ pedidoVenda: pedidoParaMontar, empresa: empresaComMun, cliente: clienteComMun, pagamento })
+
+  // Cadastro fiscal do cliente: indicador de IE informado vence o deduzido da IE; perfil e alíquota própria
+  // alimentam o cenário fiscal (exceções por Simples/Suframa/não contribuinte).
+  if (dadosNFe.destinatario) {
+    if (cliente.indicadorIe === 1 || cliente.indicadorIe === 2 || cliente.indicadorIe === 9) {
+      dadosNFe.destinatario.indIEDest = cliente.indicadorIe
+    }
+    dadosNFe.destinatario.perfisFiscais = perfisDoDestinatario({
+      uf: dadosNFe.destinatario.uf,
+      indicadorIe: cliente.indicadorIe,
+      inscEstadual: cliente.inscEstadual,
+      optanteSimples: cliente.optanteSimples,
+      inscricaoSuframa: cliente.inscricaoSuframa,
+      exterior: cliente.exterior,
+    })
+    dadosNFe.destinatario.aliquotaIcmsPropria = cliente.aliquotaIcms != null ? Number(cliente.aliquotaIcms) : null
+    if (cliente.emailNfe?.trim()) dadosNFe.destinatario.email = cliente.emailNfe.trim()
+  }
+  // Natureza de venda com cenário fiscal (motor por operação). Sem ela, segue o motor por NCM.
+  const natureza = await naturezaDeVenda(empresaId)
+  if (natureza) {
+    dadosNFe.naturezaOperacaoId = natureza.id
+    dadosNFe.naturezaOp = natureza.descricao.toUpperCase().slice(0, 60)
+  }
 
   // Obter próximo número da NF-e
   const ultimoDoc = await prisma.documentoFiscal.findFirst({

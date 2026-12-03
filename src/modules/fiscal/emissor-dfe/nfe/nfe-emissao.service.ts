@@ -13,6 +13,7 @@ import { prisma } from '../../../../lib/prisma'
 import { CodigoErroFiscal, ErroFiscal } from '../../erros'
 import { motorTributarioService } from '../../motor-tributario/motor-tributario.service'
 import { preencherCamposTributarios } from '../../motor-tributario/preenchimento-tributario'
+import { aplicarCenarioNosItens } from '../../motor-tributario/cenario-fiscal.service'
 import { RegimeTributario } from '../../motor-tributario/tipos'
 import { buildNFeXml, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
 import { aplicarReformaNaNFe } from '../../reforma-tributaria/reforma-tributaria-nfe'
@@ -236,19 +237,50 @@ export class NFeEmissaoService {
 
     const itensComTributos: DadosItemNFe[] = []
 
-    for (const item of dadosNFe.itens) {
+    // Motor por natureza de operação (cenário fiscal): CFOP/CSTs da natureza, IPI/CEST/origem do produto,
+    // alíquota de ICMS pela UF e perfil do cliente. Sem natureza → regras por NCM (motor antigo).
+    const aCalcular = dadosNFe.itens.filter((i) => !i.somenteIbsCbs && !(i.icms && i.pis && i.cofins))
+    const cenarios = dadosNFe.naturezaOperacaoId && aCalcular.length > 0
+      ? await aplicarCenarioNosItens({
+          empresaId,
+          naturezaOperacaoId: dadosNFe.naturezaOperacaoId,
+          ufOrigem,
+          regime: regimeTributario,
+          destinatario: {
+            uf: ufDestino,
+            perfis: dadosNFe.destinatario?.perfisFiscais ?? (dadosNFe.destinatario?.indIEDest === 1 ? ['CONTRIBUINTE'] : dadosNFe.destinatario?.indIEDest === 2 ? ['ISENTO'] : ['NAO_CONTRIBUINTE']),
+            aliquotaIcmsPropria: dadosNFe.destinatario?.aliquotaIcmsPropria ?? null,
+          },
+          itens: aCalcular,
+        })
+      : null
+
+    for (const original of dadosNFe.itens) {
       // Nota de crédito/débito de IBS/CBS: o item não leva ICMS/IPI/PIS/Cofins.
-      if (item.somenteIbsCbs) {
-        itensComTributos.push(item)
+      if (original.somenteIbsCbs) {
+        itensComTributos.push(original)
         continue
       }
       // Se o item já possui tributos preenchidos manualmente, respeitar
-      if (item.icms && item.pis && item.cofins) {
-        itensComTributos.push(item)
+      if (original.icms && original.pis && original.cofins) {
+        itensComTributos.push(original)
         continue
       }
 
+      const doCenario = cenarios?.get(original.nItem)
+      const item: DadosItemNFe = doCenario
+        ? {
+            ...original,
+            cfop: doCenario.cenario.cfop,
+            ncm: doCenario.cenario.regra.ncm || original.ncm,
+            cest: doCenario.cenario.cest ?? original.cest,
+            cBenef: doCenario.cenario.cBenef ?? original.cBenef,
+            origem: doCenario.cenario.origem,
+          }
+        : original
+
       const preenchido = await preencherCamposTributarios({
+        ...(doCenario ? { regraResolvida: doCenario.busca } : {}),
         ncm: item.ncm,
         cfop: item.cfop,
         ufOrigem,
@@ -308,6 +340,7 @@ export class NFeEmissaoService {
           baseCalculo: preenchido.ipiBase,
           aliquota: preenchido.ipiAliquota,
           valor: preenchido.ipiValor,
+          ...(doCenario?.cenario.ipiEnquadramento ? { cEnq: doCenario.cenario.ipiEnquadramento } : {}),
         },
       }
 

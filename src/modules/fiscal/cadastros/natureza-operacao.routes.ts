@@ -2,6 +2,11 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { cfopSchema, ufSchema } from '../schemas'
 import { naturezaOperacaoService, TIPOS_OPERACAO } from './natureza-operacao.service'
+import { prisma } from '../../../lib/prisma'
+import { PERFIS_DESTINATARIO, perfisDoDestinatario, resolverCenario, type PerfilDestinatario } from '../motor-tributario/cenario-fiscal'
+import { carregarNaturezaFiscal } from '../motor-tributario/cenario-fiscal.service'
+import { crtDaEmpresa } from '../reforma-tributaria/reforma-tributaria-config.service'
+import { RegimeTributario } from '../motor-tributario/tipos'
 
 // === Schemas de validação ===
 
@@ -16,6 +21,35 @@ const idParamsSchema = z.object({
   id: z.string().uuid('ID deve ser um UUID válido'),
 })
 
+const codigo = (max: number) => z.string().trim().max(max).regex(/^\d*$/, 'Use só números').nullable().optional()
+const perc = z.number().min(0).max(100).nullable().optional()
+
+/** Campos do cenário fiscal (motor por natureza). Todos opcionais. */
+const camposFiscaisSchema = z.object({
+  usaCenarioFiscal: z.boolean().optional(),
+  finalidade: z.number().int().min(1).max(4).optional(),
+  cfopInterno: cfopSchema.nullable().optional(),
+  cfopInterestadual: cfopSchema.nullable().optional(),
+  cfopExterior: cfopSchema.nullable().optional(),
+  icmsCst: codigo(3),
+  icmsCsosn: codigo(3),
+  icmsAliquotaInterna: perc,
+  icmsReducao: perc,
+  fcpAliquota: perc,
+  ipiCst: codigo(2),
+  ipiEnquadramento: codigo(3),
+  pisCst: codigo(2),
+  pisAliquota: perc,
+  cofinsCst: codigo(2),
+  cofinsAliquota: perc,
+  cBenef: z.string().trim().max(10).nullable().optional(),
+  devolucao: z.boolean().optional(),
+  exportacao: z.boolean().optional(),
+  movimentaEstoque: z.boolean().optional(),
+  geraFinanceiro: z.boolean().optional(),
+  referenciaNota: z.boolean().optional(),
+})
+
 const naturezaOperacaoBodySchema = z.object({
   descricao: z.string().min(1, 'Descrição é obrigatória').max(100, 'Descrição deve ter no máximo 100 caracteres'),
   cfopEntrada: cfopSchema.nullable().optional(),
@@ -23,13 +57,47 @@ const naturezaOperacaoBodySchema = z.object({
   tipoOperacao: z.enum(TIPOS_OPERACAO, {
     errorMap: () => ({ message: `Tipo de operação deve ser um dos valores: ${TIPOS_OPERACAO.join(', ')}` }),
   }),
-})
+}).merge(camposFiscaisSchema)
 
 const naturezaOperacaoUpdateSchema = z.object({
   descricao: z.string().min(1).max(100).optional(),
   cfopEntrada: cfopSchema.nullable().optional(),
   cfopSaida: cfopSchema.nullable().optional(),
   tipoOperacao: z.enum(TIPOS_OPERACAO).optional(),
+}).merge(camposFiscaisSchema)
+
+const excecaoBodySchema = z.object({
+  descricao: z.string().trim().max(120).nullable().optional(),
+  prioridade: z.number().int().min(0).max(2).optional(),
+  ativo: z.boolean().optional(),
+  produtoId: z.string().uuid().nullable().optional(),
+  ncmPrefixo: codigo(8),
+  ufDestino: ufSchema.nullable().optional(),
+  perfil: z.enum(PERFIS_DESTINATARIO as unknown as [string, ...string[]]).nullable().optional(),
+  cfop: cfopSchema.nullable().optional(),
+  icmsCst: codigo(3),
+  icmsCsosn: codigo(3),
+  icmsAliquota: perc,
+  icmsReducao: perc,
+  fcpAliquota: perc,
+  icmsStMva: z.number().min(0).max(1000).nullable().optional(),
+  icmsStAliqInterna: perc,
+  ipiCst: codigo(2),
+  ipiAliquota: perc,
+  ipiEnquadramento: codigo(3),
+  pisCst: codigo(2),
+  pisAliquota: perc,
+  cofinsCst: codigo(2),
+  cofinsAliquota: perc,
+  cBenef: z.string().trim().max(10).nullable().optional(),
+})
+
+const simularBodySchema = z.object({
+  produtoId: z.string().uuid().optional(),
+  ncm: codigo(8),
+  clienteId: z.string().uuid().optional(),
+  ufDestino: ufSchema.or(z.literal('EX')).optional(),
+  perfis: z.array(z.enum(PERFIS_DESTINATARIO as unknown as [string, ...string[]])).optional(),
 })
 
 const cfopPorNaturezaQuerySchema = z.object({
@@ -106,10 +174,9 @@ export async function naturezaOperacaoRoutes(app: FastifyInstance) {
 
       const body = naturezaOperacaoBodySchema.parse(request.body)
       const natureza = await naturezaOperacaoService.criar(user.empresaId, {
-        descricao: body.descricao,
+        ...body,
         cfopEntrada: body.cfopEntrada ?? null,
         cfopSaida: body.cfopSaida ?? null,
-        tipoOperacao: body.tipoOperacao,
       })
 
       return reply.status(201).send(natureza)
@@ -222,6 +289,131 @@ export async function naturezaOperacaoRoutes(app: FastifyInstance) {
       if (err.name === 'ZodError') {
         return reply.status(400).send({ message: 'Parâmetros inválidos', erros: err.errors })
       }
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  // ==========================================================================
+  // Exceções do cenário fiscal (produto / NCM / UF / perfil do cliente)
+  // ==========================================================================
+  const empresaDe = (request: { user?: unknown }) => (request.user as { empresaId?: string } | undefined)?.empresaId
+
+  app.get('/natureza-operacao/:id/excecoes', async (request, reply) => {
+    const empresaId = empresaDe(request)
+    if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    const { id } = idParamsSchema.parse(request.params)
+    const natureza = await prisma.naturezaOperacao.findFirst({ where: { id, empresaId }, select: { id: true } })
+    if (!natureza) return reply.status(404).send({ message: 'Natureza de Operação não encontrada' })
+    return prisma.excecaoFiscalNatureza.findMany({
+      where: { empresaId, naturezaOperacaoId: id },
+      orderBy: [{ prioridade: 'desc' }, { criadoEm: 'asc' }],
+    })
+  })
+
+  app.post('/natureza-operacao/:id/excecoes', async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const { id } = idParamsSchema.parse(request.params)
+      const body = excecaoBodySchema.parse(request.body)
+      const natureza = await prisma.naturezaOperacao.findFirst({ where: { id, empresaId }, select: { id: true } })
+      if (!natureza) return reply.status(404).send({ message: 'Natureza de Operação não encontrada' })
+      if (body.produtoId) {
+        const p = await prisma.produto.findFirst({ where: { id: body.produtoId, empresaId }, select: { id: true } })
+        if (!p) return reply.status(422).send({ message: 'Produto não encontrado' })
+      }
+      if (!body.produtoId && !body.ncmPrefixo && !body.ufDestino && !body.perfil) {
+        return reply.status(400).send({ message: 'Informe ao menos uma condição: produto, NCM, UF de destino ou perfil do cliente.' })
+      }
+      const criada = await prisma.excecaoFiscalNatureza.create({ data: { ...body, empresaId, naturezaOperacaoId: id } })
+      return reply.status(201).send(criada)
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  app.put('/natureza-operacao/:id/excecoes/:excecaoId', async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const { id, excecaoId } = z.object({ id: z.string().uuid(), excecaoId: z.string().uuid() }).parse(request.params)
+      const body = excecaoBodySchema.parse(request.body)
+      if (body.produtoId) {
+        const p = await prisma.produto.findFirst({ where: { id: body.produtoId, empresaId }, select: { id: true } })
+        if (!p) return reply.status(422).send({ message: 'Produto não encontrado' })
+      }
+      const r = await prisma.excecaoFiscalNatureza.updateMany({ where: { id: excecaoId, naturezaOperacaoId: id, empresaId }, data: body })
+      if (r.count === 0) return reply.status(404).send({ message: 'Exceção não encontrada' })
+      return prisma.excecaoFiscalNatureza.findFirst({ where: { id: excecaoId, empresaId } })
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  app.delete('/natureza-operacao/:id/excecoes/:excecaoId', async (request, reply) => {
+    const empresaId = empresaDe(request)
+    if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    const { id, excecaoId } = z.object({ id: z.string().uuid(), excecaoId: z.string().uuid() }).parse(request.params)
+    const r = await prisma.excecaoFiscalNatureza.deleteMany({ where: { id: excecaoId, naturezaOperacaoId: id, empresaId } })
+    if (r.count === 0) return reply.status(404).send({ message: 'Exceção não encontrada' })
+    return reply.status(204).send()
+  })
+
+  /** Simula a tributação de um produto para um cliente (ou UF + perfis) nesta natureza. Não grava. */
+  app.post('/natureza-operacao/:id/simular', async (request, reply) => {
+    try {
+      const empresaId = empresaDe(request)
+      if (!empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+      const { id } = idParamsSchema.parse(request.params)
+      const body = simularBodySchema.parse(request.body ?? {})
+      const carregada = await carregarNaturezaFiscal(empresaId, id)
+      if (!carregada) return reply.status(422).send({ message: 'Ligue o cenário fiscal da natureza para simular.' })
+      const empresa = await prisma.empresa.findFirst({ where: { id: empresaId }, select: { uf: true } })
+      const produto = body.produtoId
+        ? await prisma.produto.findFirst({
+            where: { id: body.produtoId, empresaId },
+            select: { id: true, ncm: true, cest: true, origemProd: true, aliqIPI: true, ipiCst: true, ipiEnquadramento: true, cBenef: true },
+          })
+        : null
+      if (body.produtoId && !produto) return reply.status(404).send({ message: 'Produto não encontrado' })
+      const cliente = body.clienteId
+        ? await prisma.cliente.findFirst({
+            where: { id: body.clienteId, empresaId },
+            select: { uf: true, inscEstadual: true, indicadorIe: true, optanteSimples: true, inscricaoSuframa: true, exterior: true, aliquotaIcms: true },
+          })
+        : null
+      if (body.clienteId && !cliente) return reply.status(404).send({ message: 'Cliente não encontrado' })
+      const ncm = (produto?.ncm ?? body.ncm ?? '').replace(/\D/g, '')
+      const ncmCad = ncm ? await prisma.ncm.findFirst({ where: { codigo: ncm }, select: { aliqIPI: true } }) : null
+      const uf = cliente?.exterior ? 'EX' : (cliente?.uf ?? body.ufDestino ?? empresa?.uf ?? '')
+      const crt = await crtDaEmpresa(empresaId)
+      const r = resolverCenario({
+        natureza: carregada.natureza,
+        excecoes: carregada.excecoes,
+        produto: {
+          id: produto?.id ?? null,
+          ncm,
+          cest: produto?.cest ?? null,
+          origem: produto?.origemProd ?? 0,
+          ipiAliquota: Number(produto?.aliqIPI ?? 0) > 0 ? Number(produto?.aliqIPI) : null,
+          ipiCst: produto?.ipiCst ?? null,
+          ipiEnquadramento: produto?.ipiEnquadramento ?? null,
+          cBenef: produto?.cBenef ?? null,
+        },
+        destinatario: {
+          uf,
+          perfis: cliente ? perfisDoDestinatario({ ...cliente, uf }) : ((body.perfis as PerfilDestinatario[] | undefined) ?? ['CONTRIBUINTE']),
+          aliquotaIcmsPropria: cliente?.aliquotaIcms != null ? Number(cliente.aliquotaIcms) : null,
+        },
+        ufOrigem: empresa?.uf ?? '',
+        regime: crt === 3 ? RegimeTributario.NORMAL : crt === 2 ? RegimeTributario.SIMPLES_NACIONAL_EXCESSO : RegimeTributario.SIMPLES_NACIONAL,
+        ipiAliquotaNcm: ncmCad?.aliqIPI != null ? Number(ncmCad.aliqIPI) : null,
+      })
+      return r
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
       return reply.status(500).send({ message: err.message || 'Erro interno' })
     }
   })

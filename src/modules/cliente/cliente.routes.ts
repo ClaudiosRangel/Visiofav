@@ -4,6 +4,21 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { coordenadasOptionalSchema } from '../geolocalizacao/coord-validation'
 
+/** Cadastro fiscal do cliente (docs/fiscal-analise-calcgraf-vs-vizor.md §3.3). Todos opcionais. */
+const camposFiscaisClienteSchema = z.object({
+  indicadorIe: z.union([z.literal(1), z.literal(2), z.literal(9)]).nullable().optional(),
+  consumidorFinal: z.boolean().optional(),
+  optanteSimples: z.boolean().optional(),
+  inscricaoSuframa: z.string().trim().max(12).nullable().optional(),
+  inscricaoMunicipal: z.string().trim().max(20).nullable().optional(),
+  aliquotaIcms: z.number().min(0).max(100).nullable().optional(),
+  exterior: z.boolean().optional(),
+  codigoPais: z.string().trim().max(4).nullable().optional(),
+  nomePais: z.string().trim().max(60).nullable().optional(),
+  documentoEstrangeiro: z.string().trim().max(20).nullable().optional(),
+  emailNfe: z.string().trim().max(200).nullable().optional(),
+})
+
 export async function clienteRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
 
@@ -81,7 +96,7 @@ export async function clienteRoutes(app: FastifyInstance) {
       observacao: z.string().max(1000).optional().nullable(),
       // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
       icmsDiferimento: z.boolean().optional(),
-    })
+    }).merge(camposFiscaisClienteSchema)
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(
       (data) => {
@@ -133,7 +148,7 @@ export async function clienteRoutes(app: FastifyInstance) {
       observacao: z.string().max(1000).optional().nullable(),
       // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
       icmsDiferimento: z.boolean().optional(),
-    })
+    }).merge(camposFiscaisClienteSchema)
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(
       (data) => {
@@ -155,6 +170,9 @@ export async function clienteRoutes(app: FastifyInstance) {
       if (!rota) return reply.status(422).send({ message: 'Rota não encontrada ou não pertence a esta empresa' })
     }
 
+    // Isolamento por empresa: só altera cliente da empresa do usuário.
+    const doUsuario = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId }, select: { id: true } })
+    if (!doUsuario) return reply.status(404).send({ message: 'Cliente não encontrado' })
     const updated = await prisma.cliente.update({ where: { id }, data })
 
     // Invalidar sequências de entrega quando coordenadas são alteradas
