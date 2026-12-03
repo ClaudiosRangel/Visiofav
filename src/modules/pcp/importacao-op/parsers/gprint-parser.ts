@@ -117,6 +117,10 @@ export interface EtapaOp {
   // Cortadeira) processa vários planos numa passagem. [] quando não é
   // multi-plano. Spec pcp-planos-frente-costa-rc (modelo Opção 1).
   planosNomes?: string[]
+  // Linhas visuais de continuação da operação, na ordem do PDF (também são
+  // anexadas a `detalhes`). Usadas para reconhecer o grupo de planos que
+  // quebrou de linha, ex.: "Jato ... (Cartão" + "01,Cartão 02)" (OP 3270).
+  continuacoes?: string[]
   // Só para etapas de COLAGEM: o texto exato do tipo de colagem extraído do
   // PDF (o trecho após a "/" na linha da coladeira, ex.: "Colagem Lateral",
   // "Fundo Automático"). null para etapas que não são de colagem.
@@ -220,8 +224,19 @@ export function parseGprintPdf(texto: string): DadosOpGprint {
         // 2477B - Tampa / 2478B - Bolsa", que não é o plano real da operação).
         nomes = extrairPlanosSufixoFinal(e.detalhes, nomesPlanosValidos)
       }
+      // Grupo de planos que QUEBROU de linha no PDF (OP 3270):
+      //   "Jato (acoplagem) ... (Cartão" + continuação "01,Cartão 02)"
+      //   "Bobst E ... Repetição / Matriz: ..." + continuação "(Cartão 01,Cartão 02)  2"
+      const quebra = nomes.length === 0 ? planosDeGrupoQuebrado(e, nomesPlanosValidos) : null
+      if (quebra) nomes = quebra.nomes
+      // "(Todos os planos)" no nome ou no detalhe: a operação vale para CADA
+      // plano da OS (mesmo desmembramento do sufixo com todos os planos).
+      if (nomes.length === 0 && reTodosPlanos.test(`${e.descricao} ${e.detalhes ?? ''}`)) {
+        nomes = planos.map((p) => p.nome)
+      }
       // Nome base da operação SEM o sufixo de planos (ex.: "Cortadeira (Grande)").
-      const nomeBase = removerSufixoPlanos(e.descricao, nomesPlanosValidos)
+      let nomeBase = removerSufixoPlanos(e.descricao, nomesPlanosValidos).replace(reTodosPlanosGlobal, '').trim()
+      if (quebra?.cortarNomeEmParentese) nomeBase = nomeBase.replace(/\s*\([^()]*$/, '').trim()
       // `maquina` é a fonte do NOME DO CENTRO na confirmação — tem que ser o
       // nome-base LIMPO (sem o sufixo de planos), senão o centro é criado como
       // "Destacar (BOLSA,CAIXA,TAMPA)" em vez de "Destacar".
@@ -850,6 +865,7 @@ function extrairEtapas(texto: string, avisos: string[]): EtapaOp[] {
         if (ultimaEtapaIdx !== null) {
           const etapaAnterior = etapas[ultimaEtapaIdx]
           etapaAnterior.detalhes = etapaAnterior.detalhes ? `${etapaAnterior.detalhes} ${linha}` : linha
+          etapaAnterior.continuacoes = [...(etapaAnterior.continuacoes ?? []), linha]
         }
         continue
       }
@@ -929,6 +945,43 @@ function extrairPlanosSufixoFinal(detalhe: string, nomesValidos: Set<string>): s
     if (todosSaoPlanos) return itens
   }
   return []
+}
+
+const reTodosPlanos = /\(\s*todos\s+os\s+planos\s*\)/i
+const reTodosPlanosGlobal = /\s*\(\s*todos\s+os\s+planos\s*\)/gi
+
+/**
+ * Reconhece o grupo "(PLANO1,PLANO2)" que o PDF quebrou em duas linhas. Só olha
+ * a 1ª linha de continuação da operação e só aceita quando todos os itens são
+ * planos conhecidos — assim continuações que trazem um grupo NO MEIO do texto
+ * (ex.: Dayuan da OP-3133, "...Repetição (BOLSA,CAIXA,TAMPA) 2477B") ficam de fora.
+ *  - Nome termina com "(" aberto e a continuação fecha o grupo:
+ *      "... (Cartão" + "01,Cartão 02)"  →  ["Cartão 01", "Cartão 02"]
+ *  - A continuação COMEÇA com o grupo inteiro:
+ *      "(Cartão 01,Cartão 02)  2"       →  ["Cartão 01", "Cartão 02"]
+ */
+function planosDeGrupoQuebrado(
+  e: EtapaOp,
+  nomesValidos: Set<string>,
+): { nomes: string[]; cortarNomeEmParentese: boolean } | null {
+  const norm = (s: string) => s.toUpperCase().replace(/\s*\(M\)\s*$/i, '').replace(/\s+/g, ' ').trim()
+  const prox = e.continuacoes?.[0]?.trim()
+  if (!prox) return null
+  const validos = (itens: string[]) => itens.length > 0 && itens.every((it) => nomesValidos.has(norm(it)))
+
+  const aberto = e.descricao.match(/\(([^()]*)$/)
+  const fecha = prox.match(/^([^()]*)\)/)
+  if (aberto && fecha) {
+    const itens = `${aberto[1]} ${fecha[1]}`.split(',').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (validos(itens)) return { nomes: itens, cortarNomeEmParentese: true }
+  }
+
+  const inicio = prox.match(/^\(([^()]+)\)/)
+  if (inicio) {
+    const itens = inicio[1].split(',').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (validos(itens)) return { nomes: itens, cortarNomeEmParentese: false }
+  }
+  return null
 }
 
 function extrairPlanosDoSufixo(descricao: string, nomesValidos: Set<string>): string[] {
