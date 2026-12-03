@@ -401,6 +401,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       motivoPerda: z.enum(['ACERTO', 'REFUGO', 'DEFEITO', 'APARA']).optional(),
       funcionarioId: z.string().uuid().optional(),
       observacao: z.string().optional(),
+      posterior: z.preprocess((v) => v === true || v === 'true', z.boolean()).optional(),
     })
 
     let body: z.infer<typeof bodySchema>
@@ -430,7 +431,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     }
 
     try {
-      const apontamento = await apontarProducao(id, user.empresaId, { ...body, fotoUrl })
+      const apontamento = await apontarProducao(id, user.empresaId, { ...body, fotoUrl, usuarioId: user.id })
       return reply.status(201).send(apontamento)
     } catch (err) {
       if (err instanceof EtapaOperacionalError) {

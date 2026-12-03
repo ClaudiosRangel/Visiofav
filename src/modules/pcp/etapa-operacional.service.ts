@@ -279,15 +279,31 @@ export async function apontarProducao(
     funcionarioId?: string
     observacao?: string
     fotoUrl?: string
+    /**
+     * Apontamento posterior (tela da OP): permite registrar quantidade/perda em etapa
+     * PENDENTE (nunca iniciada) ou CONCLUIDA (finalizada sem apontar). Não muda o status
+     * da etapa nem os totais/entrada WMS da OP; fica marcado no apontamento e no log.
+     */
+    posterior?: boolean
+    usuarioId?: string
   },
 ) {
   const etapa = await prisma.etapaOrdemProducao.findFirst({
     where: { id: etapaId, ordemProducao: { empresaId } },
+    include: {
+      ordemProducao: { select: { status: true } },
+      centroProducao: { select: { codigo: true, descricao: true } },
+    },
   })
   if (!etapa) throw new EtapaOperacionalError(404, 'Etapa não encontrada')
 
-  if (!['EM_ANDAMENTO', 'PAUSADA'].includes(etapa.status)) {
+  const emCurso = ['EM_ANDAMENTO', 'PAUSADA'].includes(etapa.status)
+  const posterior = !emCurso && dados.posterior === true && ['PENDENTE', 'CONCLUIDA'].includes(etapa.status)
+  if (!emCurso && !posterior) {
     throw new EtapaOperacionalError(400, 'Etapa precisa estar em andamento ou pausada para apontar')
+  }
+  if (posterior && etapa.ordemProducao.status === 'CANCELADA') {
+    throw new EtapaOperacionalError(400, 'OP cancelada: não é possível apontar')
   }
 
   // Registra apontamento
@@ -300,7 +316,9 @@ export async function apontarProducao(
       quantidadeProduzida: dados.quantidadeProduzida,
       quantidadePerda: dados.quantidadePerda,
       motivoPerda: dados.motivoPerda,
-      observacao: dados.observacao,
+      observacao: posterior
+        ? `Apontamento posterior (etapa ${etapa.status === 'CONCLUIDA' ? 'concluída' : 'não iniciada'})${dados.observacao ? ` — ${dados.observacao}` : ''}`
+        : dados.observacao,
       fotoUrl: dados.fotoUrl,
       // Requirement 15.2 (spec checkout-apontamento) — gravado
       // explicitamente (mesmo já sendo o default do schema) para manter
@@ -318,6 +336,25 @@ export async function apontarProducao(
       quantidadePerda: { increment: dados.quantidadePerda },
     },
   })
+
+  if (posterior && dados.usuarioId) {
+    try {
+      const centro = etapa.centroProducao ? `${etapa.centroProducao.codigo} - ${etapa.centroProducao.descricao}` : 'sem centro'
+      await prisma.logOrdemProducao.create({
+        data: {
+          ordemProducaoId: etapa.ordemProducaoId,
+          statusAnterior: etapa.ordemProducao.status,
+          statusNovo: etapa.ordemProducao.status,
+          usuarioId: dados.usuarioId,
+          observacao:
+            `Apontamento posterior na etapa "${etapa.descricao}" (${centro}, ${etapa.status === 'CONCLUIDA' ? 'concluída' : 'não iniciada'}): ` +
+            `produzido +${dados.quantidadeProduzida}, perda +${dados.quantidadePerda}.`,
+        },
+      })
+    } catch (err) {
+      console.error('[PCP] Erro ao registrar log de apontamento posterior:', err)
+    }
+  }
 
   return apontamento
 }
