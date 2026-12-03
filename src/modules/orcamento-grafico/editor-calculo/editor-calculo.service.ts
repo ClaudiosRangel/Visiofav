@@ -708,6 +708,16 @@ export async function atualizarFolha(empresaId: string, itemId: string, folhaId:
     where: { id: folhaId, empresaId },
     data: { ...data, camposManuais: [...manuais] as unknown as Prisma.InputJsonValue, alteradaNoEditor: manuais.size > 0 || f.papel === 'AVULSO' } as Prisma.FolhaCalculoGraficoUpdateManyMutationInput,
   })
+  // Máquina escolhida no Editor: o item sem máquina passa a usá-la (a tela do item e o cálculo do
+  // item deixam de usar a máquina provisória).
+  const maquinaEscolhida = Array.isArray(data.impressao)
+    ? (data.impressao as Array<{ maquinaId?: unknown }>).map((i) => i?.maquinaId).find((m): m is string => typeof m === 'string' && m !== '')
+    : undefined
+  if (maquinaEscolhida) {
+    const valida = await prisma.centroProducao.findFirst({ where: { id: maquinaEscolhida, empresaId }, select: { id: true } })
+    if (!valida) throw new EditorCalculoError(422, 'Máquina de impressão não encontrada.')
+    await prisma.itemOrcamentoGrafico.updateMany({ where: { id: itemId, empresaId, maquinaId: null }, data: { maquinaId: maquinaEscolhida } })
+  }
 }
 
 /** "Voltar ao calculado": tira o campo da lista de manuais (a próxima geração repõe o valor do Tipo de Plano). */

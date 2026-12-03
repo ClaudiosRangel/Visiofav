@@ -515,11 +515,13 @@ export async function montarParamsDoItem(
       400,
     )
   }
+  let maquinaProvisoria = false
   if (!maquina) {
     maquina = await prisma.centroProducao.findFirst({
       where: { empresaId, status: true, tipoProcesso: { codigo: 'IMPRESSAO' } },
       orderBy: { posicao: 'asc' },
     })
+    maquinaProvisoria = !!maquina && (input.cores?.length ?? 0) > 0
   }
   if (!maquina) {
     throw new ItemOrcamentoError(
@@ -810,11 +812,19 @@ export async function montarParamsDoItem(
 
   const nomeMaquina = String((maquina as { descricao?: unknown }).descricao ?? '').trim()
   if (nomeMaquina) NOME_MAQUINA_DOS_PARAMS.set(params, nomeMaquina)
+  if (maquinaProvisoria) MAQUINA_PROVISORIA.add(params)
   return params
 }
 
 /** Nome da máquina de impressão usada em cada params montado (só exibição; fora do motor). */
 const NOME_MAQUINA_DOS_PARAMS = new WeakMap<ParamsOrcamento, string>()
+/** Params calculados sem máquina escolhida (usou a 1ª de impressão só para dar um custo provisório). */
+const MAQUINA_PROVISORIA = new WeakSet<ParamsOrcamento>()
+
+/** Aviso exibido quando o item foi calculado sem máquina de impressão escolhida. */
+export function avisoMaquinaProvisoria(nome: string): string {
+  return `Máquina de impressão não escolhida: custo provisório com ${nome || 'a 1ª máquina de impressão'}. Escolha a máquina no Editor (Detalhes da impressão).`
+}
 
 /**
  * Estrutura de custo: a etapa de impressão passa a mostrar a máquina ("Impressão — KBA 6 cores").
@@ -822,6 +832,11 @@ const NOME_MAQUINA_DOS_PARAMS = new WeakMap<ParamsOrcamento, string>()
  */
 export function rotularImpressaoComMaquina(resultado: ResultadoOrcamento, params: ParamsOrcamento): ResultadoOrcamento {
   const nome = NOME_MAQUINA_DOS_PARAMS.get(params)
+  if (MAQUINA_PROVISORIA.has(params)) {
+    const r = resultado as unknown as { avisos?: string[]; maquinaProvisoria?: boolean }
+    r.maquinaProvisoria = true
+    r.avisos = [...(Array.isArray(r.avisos) ? r.avisos : []), avisoMaquinaProvisoria(nome ?? '')]
+  }
   const etapas = resultado.maquinas?.detalhePorEtapa
   if (!nome || !Array.isArray(etapas)) return resultado
   const i = etapas.findIndex((e) => /^impress/i.test(String(e.etapa ?? '')))

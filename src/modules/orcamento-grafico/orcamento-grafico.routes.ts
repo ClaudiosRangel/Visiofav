@@ -610,8 +610,9 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     precoKgPapel: body.precoKgPapel,
     precoKg: body.precoKg,
     maquinaId: body.maquinaId ?? null,
-    // Cálculo pedido pelo usuário: a máquina de impressão é obrigatória (sem escolha automática).
-    exigirMaquinaImpressao: true,
+    // Salvar o item nunca trava pela máquina (ela é escolhida no Editor, que só abre com o item salvo).
+    // Sem máquina, o custo sai provisório e o resultado traz o aviso; a prévia do Editor é que exige.
+    exigirMaquinaImpressao: false,
     aproveitamentoManual: body.aproveitamentoManual,
     // Frente A (Task 2/3) — montagem/formatos que AFETAM o cálculo. Os campos de
     // PARIDADE (sigla/tributação/etc.) NÃO vão para o input do motor.
@@ -6264,7 +6265,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         throw err
       }
     }
-    return reply.status(201).send(item)
+    const avisosNovo = (resultado as unknown as { avisos?: string[] }).avisos
+    return reply.status(201).send(Array.isArray(avisosNovo) && avisosNovo.length > 0 ? { ...item, avisos: avisosNovo } : item)
   })
 
   /**
@@ -6766,7 +6768,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // Passo aditivo: cálculo próprio do item do zero acompanha a gravação.
     await sincronizarCalculoProprioSemFalhar(request, user, itemId, body.aproveitamentoManual)
 
-    return item
+    const avisosItem = (resultado as unknown as { avisos?: string[] }).avisos
+    return Array.isArray(avisosItem) && avisosItem.length > 0 ? { ...item, avisos: avisosItem } : item
   })
 
   /**
