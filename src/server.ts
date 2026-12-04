@@ -194,6 +194,7 @@ import { apontamentosBiRoutes } from './modules/pcp/apontamentos-bi/apontamentos
 import { gerencialCadastrosRoutes } from './modules/pcp/gerencial/gerencial-cadastros.routes'
 import { relatorioProducaoRoutes } from './modules/pcp/gerencial/relatorio-producao.routes'
 import { timelineProducaoRoutes } from './modules/pcp/timeline-producao.routes'
+import { visaoGeralProgramacaoRoutes } from './modules/pcp/visao-geral-programacao.routes'
 import { excecaoTurnoRoutes } from './modules/pcp/excecao-turno.routes'
 import { orcamentoGraficoRoutes } from './modules/orcamento-grafico/orcamento-grafico.routes'
 import { hierarquiaRoutes } from './modules/orcamento-grafico/hierarquia/hierarquia.routes'
@@ -547,6 +548,7 @@ async function bootstrap() {
   await app.register(gerencialCadastrosRoutes, { prefix: '/api/pcp' })
   await app.register(relatorioProducaoRoutes, { prefix: '/api/pcp' })
   await app.register(timelineProducaoRoutes, { prefix: '/api/pcp' })
+  await app.register(visaoGeralProgramacaoRoutes, { prefix: '/api/pcp' })
   await app.register(excecaoTurnoRoutes, { prefix: '/api/pcp' })
   await app.register(orcamentoGraficoRoutes, { prefix: '/api/orcamento-grafico' })
   // Hierarquia Orçamento → Item → Plano (leituras, totalizador, cópia). Rotas novas, sem conflito

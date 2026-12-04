@@ -1,0 +1,416 @@
+/**
+ * Visão Geral da Programação — SOMENTE CONSULTA.
+ *
+ * Replica, com os dados reais do Vizor (OPs importadas + Programação + Apontamentos),
+ * as consultas do antigo app "Controle de Produção" (planilha de programação):
+ *  - Painel (KPIs, carga por semana de entrega, lista de OS com filtros/visões)
+ *  - Programação das máquinas (fila por máquina, previsão de início/término, etapa anterior)
+ *  - Consulta de OP (etapas, posição na fila, feito/tiragem, histórico)
+ *  - Carga das máquinas (horas por dia nas próximas 2 semanas)
+ *
+ * Nenhuma ação de escrita: as filas/datas vêm da Programação e do motor de agenda
+ * do Gantt (`calcularAgenda`), e o feito vem dos apontamentos.
+ * Isolamento multi-tenant: `empresaId` explícito em todas as queries.
+ */
+import { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { prisma } from '../../lib/prisma'
+import { authenticate } from '../../middleware/authenticate'
+import { moduloGuard } from '../../middleware/modulo-guard'
+import { calcularAgenda, janelaDoDia, type EtapaAgenda, type ExcecaoCalendario, type TurnoAgenda } from './timeline-agenda.service'
+import { baseContagem, resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
+import { minutosDentroDoTurno } from './tempo-trabalhavel.service'
+
+const STATUS_FILA = ['PROGRAMADA', 'LIBERADA', 'EM_PRODUCAO']
+const ETAPA_ATIVA = ['PENDENTE', 'EM_ANDAMENTO', 'PAUSADA']
+
+function tag(obs: string | null | undefined, nome: string): string | null {
+  if (!obs) return null
+  const m = obs.match(new RegExp(`\\[${nome}\\]\\s*(.+?)(?:\\n|$)`))
+  return m ? m[1].trim() : null
+}
+
+function chaveDia(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Horas de [inicio, fim] dentro da janela trabalhável de cada dia (mesma regra do motor de agenda). */
+function segmentosPorDia(inicio: Date, fim: Date, turno: TurnoAgenda | null, excecoes: ExcecaoCalendario[]) {
+  const out: Array<{ dia: string; horas: number }> = []
+  if (!(fim > inicio)) return out
+  let dia = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate())
+  for (let i = 0; i < 400 && dia < fim; i++) {
+    const jan = janelaDoDia(dia, turno, excecoes)
+    let ini: Date
+    let fi: Date
+    if (jan === null) {
+      ini = dia
+      fi = new Date(dia.getTime() + 24 * 3600000)
+    } else if (!jan.trabalha) {
+      dia = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() + 1)
+      continue
+    } else {
+      ini = new Date(dia.getTime() + jan.inicioMin * 60000)
+      fi = new Date(dia.getTime() + jan.fimMin * 60000)
+    }
+    const a = Math.max(ini.getTime(), inicio.getTime())
+    const b = Math.min(fi.getTime(), fim.getTime())
+    if (b > a) out.push({ dia: chaveDia(dia), horas: Math.round(((b - a) / 3600000) * 100) / 100 })
+    dia = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() + 1)
+  }
+  return out
+}
+
+function temEncomendado(obs: string | null, itens: Array<{ descricaoProduto: string }>): boolean {
+  return (!!obs && /encomendad/i.test(obs)) || itens.some((i) => /encomendad/i.test(i.descricaoProduto))
+}
+
+function cartaoDaOp(obs: string | null, itens: Array<{ descricaoProduto: string; tipoMaterial: string | null }>): string | null {
+  const papel =
+    itens.find((i) => i.tipoMaterial === 'PAPEL' && !/micro\s*(pardo|maculado|ondulad)/i.test(i.descricaoProduto)) ||
+    itens.find((i) => i.tipoMaterial === 'PAPEL')
+  if (papel) return papel.descricaoProduto
+  const bob = tag(obs, 'Bobina')
+  return bob ? bob.replace(/\s*-\s*(em estoque|encomendad[oa]).*$/i, '').trim() : null
+}
+
+function pantonesDaOp(itens: Array<{ descricaoProduto: string; tipoMaterial: string | null }>): string {
+  const out: string[] = []
+  for (const i of itens) {
+    if (i.tipoMaterial !== 'TINTA') continue
+    const m = i.descricaoProduto.match(/\(([^)]+)\)\s*\(\d+%\)/)
+    const cor = m ? m[1].trim() : null
+    if (cor && !/^C[YM][YM]K$/i.test(cor)) out.push(cor)
+  }
+  return out.join(' · ')
+}
+
+export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
+  app.addHook('onRequest', authenticate)
+  app.addHook('preHandler', moduloGuard('PCP'))
+
+  /** Carrega tudo o que as 4 telas precisam (uma chamada, atualizada pelo front a cada minuto). */
+  async function carregar(empresaId: string, desde: Date) {
+    const agora = new Date()
+
+    const centros = await prisma.centroProducao.findMany({
+      where: { empresaId, status: true, disponivelProgramacao: true },
+      select: {
+        id: true, codigo: true, descricao: true, posicao: true, velocidade: true, unidadeVelocidade: true,
+        tipoProcesso: { select: { codigo: true, descricao: true, posicao: true } },
+        turnoProducao: { select: { horaInicio: true, horaFim: true, diasSemana: true, duracaoMinutos: true } },
+      },
+      orderBy: [{ posicao: 'asc' }, { codigo: 'asc' }],
+    })
+    const centroMap = new Map(centros.map((c) => [c.id, c]))
+
+    const excecoesRows = await prisma.excecaoTurno.findMany({
+      where: { empresaId },
+      select: { centroProducaoId: true, data: true, tipo: true, horaInicio: true, horaFim: true },
+    })
+    const excecoesPorCentro: Record<string, ExcecaoCalendario[]> = {}
+    for (const ex of excecoesRows) {
+      const d = new Date(ex.data)
+      const chave = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+      ;(excecoesPorCentro[ex.centroProducaoId] ??= []).push({ data: chave, tipo: ex.tipo as ExcecaoCalendario['tipo'], horaInicio: ex.horaInicio, horaFim: ex.horaFim })
+    }
+
+    // OPs: abertas (qualquer entrega) + finalizadas com entrega a partir de `desde`.
+    const ops = await prisma.ordemProducao.findMany({
+      where: {
+        empresaId,
+        status: { not: 'CANCELADA' },
+        OR: [
+          { status: { not: 'CONCLUIDA' } },
+          { dataEntregaPrevista: { gte: desde } },
+        ],
+      },
+      select: {
+        id: true, numero: true, referenciaExterna: true, status: true, quantidade: true, quantidadeProduzida: true,
+        dataEntregaPrevista: true, dataFimReal: true, observacoes: true, clienteId: true, produtoId: true, cartaoLiberadoEm: true,
+        itens: { where: { tipoMaterial: { in: ['PAPEL', 'TINTA'] } }, select: { descricaoProduto: true, tipoMaterial: true } },
+        etapas: {
+          orderBy: { sequencia: 'asc' },
+          select: {
+            id: true, sequencia: true, descricao: true, status: true, posicaoFila: true, centroProducaoId: true,
+            tempoSetupMinutos: true, tempoOperacaoCalculado: true, tempoEsperaMinutos: true,
+            dataInicioReal: true, dataFimReal: true, quantidadePrevista: true, quantidadeProduzida: true, quantidadePerda: true,
+            agendaTravada: true, inicioAgendadoManual: true,
+            plano: { select: { tiragem: true } },
+          },
+        },
+      },
+    })
+
+    const clienteIds = [...new Set(ops.map((o) => o.clienteId).filter(Boolean))] as string[]
+    const produtoIds = [...new Set(ops.map((o) => o.produtoId).filter(Boolean))] as string[]
+    const [clientes, produtos] = await Promise.all([
+      clienteIds.length ? prisma.cliente.findMany({ where: { id: { in: clienteIds }, empresaId }, select: { id: true, razaoSocial: true, nomeFantasia: true } }) : [],
+      produtoIds.length ? prisma.produto.findMany({ where: { id: { in: produtoIds }, empresaId }, select: { id: true, nome: true } }) : [],
+    ])
+    const clienteMap = new Map(clientes.map((c) => [c.id, c.nomeFantasia || c.razaoSocial]))
+    const produtoMap = new Map(produtos.map((p) => [p.id, p.nome]))
+
+    // Motor de agenda (o mesmo do Gantt) só para OPs na fila e centros visíveis.
+    const etapasAgenda: EtapaAgenda[] = []
+    for (const op of ops) {
+      if (!STATUS_FILA.includes(op.status)) continue
+      for (const e of op.etapas) {
+        if (!e.centroProducaoId || !centroMap.has(e.centroProducaoId)) continue
+        const c = centroMap.get(e.centroProducaoId)!
+        etapasAgenda.push({
+          id: e.id, ordemProducaoId: op.id, centroProducaoId: e.centroProducaoId, posicaoFila: e.posicaoFila, sequencia: e.sequencia,
+          tempoSetupMinutos: Number(e.tempoSetupMinutos) || 0, tempoOperacaoMinutos: Number(e.tempoOperacaoCalculado) || 0,
+          tempoEsperaMinutos: Number(e.tempoEsperaMinutos) || 0, status: e.status,
+          dataInicioReal: e.dataInicioReal, dataFimReal: e.dataFimReal,
+          turno: c.turnoProducao || null, excecoes: excecoesPorCentro[e.centroProducaoId],
+          agendaTravada: Boolean(e.agendaTravada), inicioAgendadoManual: e.inicioAgendadoManual,
+        })
+      }
+    }
+    const agenda = calcularAgenda(etapasAgenda, agora)
+
+    return { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda }
+  }
+
+  app.get('/visao-geral-programacao', async (request) => {
+    const user = request.user as { empresaId: string }
+    const q = z.object({ desde: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(request.query)
+    const [ano, mes] = (q.desde ?? `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`).split('-').map(Number)
+    const desde = new Date(Date.UTC(ano, mes - 1, 1))
+
+    const { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda } = await carregar(user.empresaId, desde)
+
+    const filas = new Map<string, any[]>()
+    const aguardando: any[] = []
+    const opsSaida = ops.map((op) => {
+      const os = op.referenciaExterna || String(op.numero)
+      const obs = op.observacoes
+      const cliente = tag(obs, 'Cliente') || (op.clienteId && clienteMap.get(op.clienteId)) || null
+      const produto = tag(obs, 'Produto') || (op.produtoId && produtoMap.get(op.produtoId)) || null
+      const aberta = op.status !== 'CONCLUIDA'
+      const naFila = STATUS_FILA.includes(op.status)
+      const encomendado = naFila && !op.cartaoLiberadoEm && temEncomendado(obs, op.itens)
+      const temEstoque = !!obs && /em estoque/i.test(obs)
+      const retidaTotal = encomendado && !temEstoque
+
+      const etapaImpressao = op.etapas.find((e) => e.centroProducaoId && centroMap.get(e.centroProducaoId)?.tipoProcesso?.codigo === 'IMPRESSAO')
+      const maquina = etapaImpressao?.centroProducaoId ? centroMap.get(etapaImpressao.centroProducaoId)?.descricao ?? null : null
+
+      // Feito: OP concluída usa o total da OP; aberta usa o apontado da última etapa.
+      const ultima = op.etapas[op.etapas.length - 1]
+      const produzido = !aberta ? Number(op.quantidadeProduzida) || Number(ultima?.quantidadeProduzida) || 0 : Number(ultima?.quantidadeProduzida) || 0
+
+      let previsao: Date | null = null
+      let programada = encomendado
+      for (const e of op.etapas) {
+        if (!naFila || !ETAPA_ATIVA.includes(e.status) || !e.centroProducaoId) continue
+        const c = centroMap.get(e.centroProducaoId)
+        if (!c) continue
+        programada = true
+        if (retidaTotal) continue
+        const ag = agenda.get(e.id)
+        if (ag && (!previsao || ag.fimPrevisto > previsao)) previsao = ag.fimPrevisto
+        const contagem = resolverPlanejadoDaEtapa(
+          { tipoProcessoCodigo: c.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(e.quantidadePrevista) || 0, quantidadeProduzida: Number(e.quantidadeProduzida) || 0 },
+          { tiragem: tiragemDaEtapa(obs, Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(op.quantidade), e.plano?.tiragem != null ? Number(e.plano.tiragem) : null) },
+          { quantidade: Number(op.quantidade) || 0 },
+        )
+        const turno = c.turnoProducao || null
+        const minRest = ag ? minutosDentroDoTurno(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno) : 0
+        const anteriores = op.etapas
+          .filter((x) => x.sequencia < e.sequencia && x.centroProducaoId && centroMap.has(x.centroProducaoId))
+          .map((x) => {
+            const cx = centroMap.get(x.centroProducaoId!)!
+            const ct = resolverPlanejadoDaEtapa(
+              { tipoProcessoCodigo: cx.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(x.quantidadePrevista) || 0, quantidadeProduzida: Number(x.quantidadeProduzida) || 0 },
+              { tiragem: tiragemDaEtapa(obs, Number(x.quantidadePrevista) > 0 ? Number(x.quantidadePrevista) : Number(op.quantidade), x.plano?.tiragem != null ? Number(x.plano.tiragem) : null) },
+              { quantidade: Number(op.quantidade) || 0 },
+            )
+            const agx = agenda.get(x.id)
+            return {
+              maquina: cx.descricao, status: x.status, produzido: ct.apontado, planejado: ct.planejado, progresso: ct.progresso,
+              fimPrevisto: x.status === 'CONCLUIDA' ? (x.dataFimReal?.toISOString() ?? null) : (agx?.fimPrevisto.toISOString() ?? null),
+            }
+          })
+        const lista = filas.get(c.id) ?? []
+        lista.push({
+          etapaId: e.id, opId: op.id, os, cliente, produto, descricao: e.descricao, status: e.status, posicaoFila: e.posicaoFila, sequencia: e.sequencia,
+          entrega: op.dataEntregaPrevista?.toISOString() ?? null,
+          base: contagem.base, planejado: contagem.planejado, produzido: contagem.apontado, progresso: contagem.progresso,
+          setupMin: Number(e.tempoSetupMinutos) || 0, operacaoMin: Number(e.tempoOperacaoCalculado) || 0,
+          horasRestantes: Math.round((minRest / 60) * 10) / 10,
+          inicioPrevisto: ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: ag?.fimPrevisto.toISOString() ?? null,
+          segmentos: ag ? segmentosPorDia(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno, excecoesPorCentro[c.id] ?? []) : [],
+          etapaAnterior: anteriores,
+        })
+        filas.set(c.id, lista)
+      }
+      if (encomendado) {
+        aguardando.push({ opId: op.id, os, cliente, produto, entrega: op.dataEntregaPrevista?.toISOString() ?? null, cartao: cartaoDaOp(obs, op.itens), parcial: temEstoque })
+      }
+
+      return {
+        id: op.id, os, cliente, produto,
+        quantidade: Number(op.quantidade) || 0,
+        produzido,
+        entrega: op.dataEntregaPrevista?.toISOString() ?? null,
+        status: op.status,
+        aberta,
+        tipoOp: tag(obs, 'TipoOp')?.toUpperCase() ?? null,
+        maquina,
+        cartao: cartaoDaOp(obs, op.itens),
+        matriz: tag(obs, 'Matriz'),
+        montagem: tag(obs, 'Montagem'),
+        formato: tag(obs, 'Formato'),
+        cores: tag(obs, 'Cores'),
+        pantones: pantonesDaOp(op.itens),
+        programada,
+        aguardandoCartao: encomendado,
+        previsao: previsao?.toISOString() ?? null,
+        concluidaEm: op.dataFimReal?.toISOString() ?? null,
+      }
+    })
+
+    // Capacidade (horas/dia) das próximas 2 semanas por máquina, para a Carga das máquinas.
+    const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())
+    const dias = Array.from({ length: 14 }, (_, i) => new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + i))
+
+    const maquinas = centros.map((c) => {
+      const fila = (filas.get(c.id) ?? []).sort((a, b) =>
+        (a.posicaoFila ?? 1e9) - (b.posicaoFila ?? 1e9) || String(a.inicioPrevisto ?? '').localeCompare(String(b.inicioPrevisto ?? '')),
+      )
+      const turno = c.turnoProducao || null
+      const capacidade = dias.map((d) => {
+        const jan = janelaDoDia(d, turno, excecoesPorCentro[c.id] ?? [])
+        return { dia: chaveDia(d), horas: jan === null ? 24 : jan.trabalha ? Math.round(((jan.fimMin - jan.inicioMin) / 60) * 10) / 10 : 0 }
+      })
+      return {
+        id: c.id, codigo: c.codigo, nome: c.descricao,
+        grupo: c.tipoProcesso?.descricao ?? 'Sem tipo', grupoCodigo: c.tipoProcesso?.codigo ?? null, grupoPosicao: c.tipoProcesso?.posicao ?? 999,
+        posicao: c.posicao ?? 999,
+        unidade: baseContagem(c.tipoProcesso?.codigo) === 'UNIDADE' ? 'unid.' : 'folhas',
+        velocidade: c.velocidade != null ? Number(c.velocidade) : null,
+        horasDia: turno ? Math.round((turno.duracaoMinutos / 60) * 10) / 10 : null,
+        capacidade,
+        fila,
+      }
+    })
+
+    return {
+      geradoEm: agora.toISOString(),
+      desde: desde.toISOString(),
+      dias: dias.map(chaveDia),
+      ops: opsSaida,
+      maquinas,
+      aguardandoCartao: aguardando,
+    }
+  })
+
+  /** Consulta de OP: todas as etapas (inclusive concluídas), posição na fila e histórico. */
+  app.get('/visao-geral-programacao/op/:os', async (request, reply) => {
+    const user = request.user as { empresaId: string }
+    const { os } = z.object({ os: z.string().min(1) }).parse(request.params)
+    const numero = Number(os)
+    const op = await prisma.ordemProducao.findFirst({
+      where: {
+        empresaId: user.empresaId,
+        OR: [{ referenciaExterna: os }, ...(Number.isInteger(numero) ? [{ numero }] : [])],
+      },
+      orderBy: { criadoEm: 'desc' },
+      select: { id: true },
+    })
+    if (!op) return reply.status(404).send({ message: `OS ${os} não encontrada` })
+
+    const { agora, centroMap, ops, clienteMap, produtoMap, agenda } = await carregar(user.empresaId, new Date(Date.UTC(2000, 0, 1)))
+    const alvo = ops.find((o) => o.id === op.id)
+    if (!alvo) return reply.status(404).send({ message: `OS ${os} não encontrada` })
+    const obs = alvo.observacoes
+
+    // Posição na fila: mesma ordem da Programação (posicaoFila) entre as etapas ativas do centro.
+    const filaPorCentro = new Map<string, Array<{ id: string; pos: number | null }>>()
+    for (const o of ops) {
+      if (!STATUS_FILA.includes(o.status)) continue
+      for (const e of o.etapas) {
+        if (!e.centroProducaoId || !ETAPA_ATIVA.includes(e.status)) continue
+        const l = filaPorCentro.get(e.centroProducaoId) ?? []
+        l.push({ id: e.id, pos: e.posicaoFila })
+        filaPorCentro.set(e.centroProducaoId, l)
+      }
+    }
+    for (const l of filaPorCentro.values()) l.sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9))
+
+    const etapas = alvo.etapas.map((e) => {
+      const c = e.centroProducaoId ? centroMap.get(e.centroProducaoId) : undefined
+      const ct = resolverPlanejadoDaEtapa(
+        { tipoProcessoCodigo: c?.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(e.quantidadePrevista) || 0, quantidadeProduzida: Number(e.quantidadeProduzida) || 0 },
+        { tiragem: tiragemDaEtapa(obs, Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(alvo.quantidade), e.plano?.tiragem != null ? Number(e.plano.tiragem) : null) },
+        { quantidade: Number(alvo.quantidade) || 0 },
+      )
+      const fila = e.centroProducaoId ? filaPorCentro.get(e.centroProducaoId) : undefined
+      const idx = fila ? fila.findIndex((x) => x.id === e.id) : -1
+      const ag = agenda.get(e.id)
+      return {
+        id: e.id, sequencia: e.sequencia, descricao: e.descricao, status: e.status,
+        grupo: c?.tipoProcesso?.descricao ?? null, maquina: c?.descricao ?? null,
+        posicaoFila: idx >= 0 ? `${idx + 1}/${fila!.length}` : null,
+        base: ct.base, planejado: ct.planejado, produzido: ct.apontado, perda: Number(e.quantidadePerda) || 0, progresso: ct.progresso,
+        inicio: e.dataInicioReal?.toISOString() ?? ag?.inicioPrevisto.toISOString() ?? null,
+        fim: e.dataFimReal?.toISOString() ?? ag?.fimPrevisto.toISOString() ?? null,
+        inicioReal: !!e.dataInicioReal, fimReal: !!e.dataFimReal,
+      }
+    })
+
+    const [logs, apontamentos] = await Promise.all([
+      prisma.logOrdemProducao.findMany({
+        where: { ordemProducaoId: alvo.id, ordemProducao: { empresaId: user.empresaId } },
+        orderBy: { criadoEm: 'desc' }, take: 200,
+        select: { criadoEm: true, statusAnterior: true, statusNovo: true, observacao: true, usuarioId: true },
+      }),
+      prisma.apontamentoEtapa.findMany({
+        where: { empresaId: user.empresaId, etapaOrdemProducao: { ordemProducaoId: alvo.id } },
+        orderBy: { dataHora: 'desc' }, take: 300,
+        select: {
+          dataHora: true, tipo: true, quantidadeProduzida: true, quantidadePerda: true, motivoPerda: true, motivoParada: true, observacao: true,
+          etapaOrdemProducao: { select: { centroProducao: { select: { descricao: true } } } },
+        },
+      }),
+    ])
+    const usuarioIds = [...new Set(logs.map((l) => l.usuarioId).filter(Boolean))] as string[]
+    const usuarios = usuarioIds.length ? await prisma.usuario.findMany({ where: { id: { in: usuarioIds } }, select: { id: true, nome: true } }) : []
+    const nomes = new Map(usuarios.map((u) => [u.id, u.nome]))
+
+    const historico = [
+      ...logs.map((l) => ({
+        data: l.criadoEm.toISOString(),
+        texto: l.observacao || (l.statusAnterior !== l.statusNovo ? `Status ${l.statusAnterior} → ${l.statusNovo}` : 'Registro'),
+        usuario: nomes.get(l.usuarioId) ?? null,
+      })),
+      ...apontamentos.map((a) => {
+        const maq = a.etapaOrdemProducao?.centroProducao?.descricao ?? ''
+        const t =
+          a.tipo === 'PRODUCAO' ? `Produção apontada: ${Number(a.quantidadeProduzida).toLocaleString('pt-BR')}`
+          : a.tipo === 'PERDA' ? `Perda apontada: ${Number(a.quantidadePerda).toLocaleString('pt-BR')}${a.motivoPerda ? ` (${a.motivoPerda})` : ''}`
+          : a.tipo === 'PARADA' ? `Parada${a.motivoParada ? `: ${a.motivoParada}` : ''}`
+          : a.tipo === 'RETOMADA' ? 'Retomada' : a.tipo
+        return { data: a.dataHora.toISOString(), texto: `${maq ? maq + ': ' : ''}${t}${a.observacao ? ` — ${a.observacao}` : ''}`, usuario: null }
+      }),
+    ].sort((a, b) => b.data.localeCompare(a.data))
+
+    return {
+      geradoEm: agora.toISOString(),
+      op: {
+        id: alvo.id, os: alvo.referenciaExterna || String(alvo.numero), status: alvo.status,
+        cliente: tag(obs, 'Cliente') || (alvo.clienteId && clienteMap.get(alvo.clienteId)) || null,
+        produto: tag(obs, 'Produto') || (alvo.produtoId && produtoMap.get(alvo.produtoId)) || null,
+        quantidade: Number(alvo.quantidade) || 0,
+        tiragem: tiragemDaEtapa(obs, Number(alvo.quantidade) || 0, null),
+        entrega: alvo.dataEntregaPrevista?.toISOString() ?? null,
+        produzido: Number(alvo.quantidadeProduzida) || 0,
+        aguardandoCartao: STATUS_FILA.includes(alvo.status) && !alvo.cartaoLiberadoEm && temEncomendado(obs, alvo.itens),
+      },
+      etapas,
+      historico,
+    }
+  })
+}
