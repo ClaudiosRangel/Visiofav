@@ -14,7 +14,7 @@ import { CodigoErroFiscal, ErroFiscal } from '../../erros'
 import { motorTributarioService } from '../../motor-tributario/motor-tributario.service'
 import { preencherCamposTributarios } from '../../motor-tributario/preenchimento-tributario'
 import { aliquotasIbpt, aplicarCenarioNosItens, tabelaDifalDaEmpresa } from '../../motor-tributario/cenario-fiscal.service'
-import { calcularDifal, tributosAproximados } from '../../motor-tributario/cenario-fiscal'
+import { calcularDifal, tributosAproximados, tributosDoProprioItem } from '../../motor-tributario/cenario-fiscal'
 import { textoTributosAproximados } from '../../cadastros/ibpt'
 import { RegimeTributario } from '../../motor-tributario/tipos'
 import { buildNFeXml, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
@@ -365,8 +365,22 @@ export class NFeEmissaoService {
         })
         if (difal) itemComTributos.icmsUfDest = difal
       }
-      const aproximado = tributosAproximados(item.valorTotal - (item.valorDesconto || 0), item.origem ?? 0, ibpt?.get(item.ncm))
-      if (aproximado) {
+      // Lei 12.741: pela tabela IBPT quando houver alíquota do NCM; senão, a soma dos impostos do próprio
+      // item (ICMS + IPI + PIS + COFINS), como o sistema de referência fazia em todas as notas.
+      const pelaTabela = tributosAproximados(item.valorTotal - (item.valorDesconto || 0), item.origem ?? 0, ibpt?.get(item.ncm))
+      const aproximado =
+        pelaTabela ??
+        tributosDoProprioItem({ icms: preenchido.icmsValor, ipi: preenchido.ipiValor, pis: preenchido.pisValor, cofins: preenchido.cofinsValor })
+      if (!pelaTabela && aproximado) {
+        // Sem tabela, só o vTotTrib do item; o texto das informações complementares fica para consumidor final.
+        itemComTributos.vTotTrib = aproximado.total
+        if (consumidorFinal) {
+          tributosAproxNota.federal += aproximado.federal
+          tributosAproxNota.estadual += aproximado.estadual
+          tributosAproxNota.total += aproximado.total
+          if (tributosAproxNota.fonte === 'IBPT') tributosAproxNota.fonte = 'impostos destacados nesta nota'
+        }
+      } else if (aproximado) {
         itemComTributos.vTotTrib = aproximado.total
         tributosAproxNota.federal += aproximado.federal
         tributosAproxNota.estadual += aproximado.estadual

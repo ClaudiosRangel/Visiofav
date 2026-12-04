@@ -108,3 +108,20 @@ describe('resolverCenario', () => {
     )
   })
 })
+
+describe('valor aproximado sem tabela IBPT (impostos do próprio item)', () => {
+  it('reproduz a nota do sistema de referência: ICMS + PIS + COFINS', async () => {
+    const { tributosDoProprioItem } = await import('./cenario-fiscal')
+    expect(tributosDoProprioItem({ icms: 2019.6, ipi: 0, pis: 244.37, cofins: 1125.59 })).toEqual({
+      federal: 1369.96, estadual: 2019.6, municipal: 0, total: 3389.56,
+    })
+  })
+  it('inclui o IPI no federal', async () => {
+    const { tributosDoProprioItem } = await import('./cenario-fiscal')
+    expect(tributosDoProprioItem({ icms: 1109.64, ipi: 1545.58, pis: 243.25, cofins: 1120.42 })?.total).toBe(4018.89)
+  })
+  it('sem imposto → nulo (não escreve vTotTrib)', async () => {
+    const { tributosDoProprioItem } = await import('./cenario-fiscal')
+    expect(tributosDoProprioItem({})).toBeNull()
+  })
+})

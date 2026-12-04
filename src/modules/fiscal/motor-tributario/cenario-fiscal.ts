@@ -267,6 +267,18 @@ export function tributosAproximados(valor: number, origem: number, a: AliquotaIb
   const municipal = r2((valor * a.municipal) / 100)
   return { federal, estadual, municipal, total: r2(federal + estadual + municipal) }
 }
+/**
+ * Valor aproximado sem tabela IBPT: soma dos impostos do próprio item (ICMS + IPI + PIS + COFINS),
+ * como o sistema de referência fazia. Federal = IPI + PIS + COFINS; estadual = ICMS. Puro.
+ */
+export function tributosDoProprioItem(v: { icms?: number; ipi?: number; pis?: number; cofins?: number }) {
+  const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+  const federal = r2((v.ipi || 0) + (v.pis || 0) + (v.cofins || 0))
+  const estadual = r2(v.icms || 0)
+  const total = r2(federal + estadual)
+  return total > 0 ? { federal, estadual, municipal: 0, total } : null
+}
+
 const preenchido = (v: unknown) => v !== null && v !== undefined && v !== ''
 
 /** Resolve a tributação de um item. Puro e determinístico. */
