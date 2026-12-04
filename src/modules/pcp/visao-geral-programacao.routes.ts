@@ -218,8 +218,15 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         )
         const turno = c.turnoProducao || null
         const minRest = ag ? minutosDentroDoTurno(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno) : 0
+        // Etapa anterior = etapas do tipo de processo imediatamente anterior (ordem dos tipos, como na
+        // Programação), não a sequência da OP — a sequência do PDF nem sempre segue o processo.
+        const posAtual = c.tipoProcesso?.posicao ?? 999
+        const posAnteriores = op.etapas
+          .map((x) => (x.centroProducaoId ? centroMap.get(x.centroProducaoId)?.tipoProcesso?.posicao : undefined))
+          .filter((p): p is number => p != null && p < posAtual)
+        const posAnterior = posAnteriores.length ? Math.max(...posAnteriores) : null
         const anteriores = op.etapas
-          .filter((x) => x.sequencia < e.sequencia && x.centroProducaoId && centroMap.has(x.centroProducaoId))
+          .filter((x) => posAnterior != null && x.centroProducaoId && centroMap.get(x.centroProducaoId)?.tipoProcesso?.posicao === posAnterior)
           .map((x) => {
             const cx = centroMap.get(x.centroProducaoId!)!
             const ct = resolverPlanejadoDaEtapa(
@@ -340,7 +347,10 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     }
     for (const l of filaPorCentro.values()) l.sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9))
 
-    const etapas = alvo.etapas.map((e) => {
+    // Ordem do processo (posição do tipo de processo) e, dentro dele, a sequência da OP.
+    const posTipo = (id: string | null) => (id ? centroMap.get(id)?.tipoProcesso?.posicao ?? 999 : 999)
+    const etapasOrdenadas = [...alvo.etapas].sort((a, b) => posTipo(a.centroProducaoId) - posTipo(b.centroProducaoId) || a.sequencia - b.sequencia)
+    const etapas = etapasOrdenadas.map((e) => {
       const c = e.centroProducaoId ? centroMap.get(e.centroProducaoId) : undefined
       const ct = resolverPlanejadoDaEtapa(
         { tipoProcessoCodigo: c?.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(e.quantidadePrevista) || 0, quantidadeProduzida: Number(e.quantidadeProduzida) || 0 },
