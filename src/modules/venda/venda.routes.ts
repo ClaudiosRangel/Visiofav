@@ -6,6 +6,7 @@ import { moduloGuard } from '../../middleware/modulo-guard'
 import { vendaFiscalService } from '../fiscal/integracao/venda-fiscal.service'
 import { CodigoErroFiscal, ErroFiscal } from '../fiscal/erros'
 import { amarrarPosAutorizacaoNfe } from '../financeiro/gerar-titulo-de-documento.service'
+import { reconciliarPorVenda } from '../comissao-agentes/comissao-agentes.service'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -273,6 +274,8 @@ export async function vendaRoutes(app: FastifyInstance) {
       where: { id },
       data: updateData,
     })
+    // Comissão de agentes paga na entrega.
+    await reconciliarPorVenda(user.empresaId, id).catch(() => {})
 
     return atualizada
   })

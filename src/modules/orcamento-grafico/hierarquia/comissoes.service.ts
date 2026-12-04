@@ -1,57 +1,74 @@
 import { prisma } from '../../../lib/prisma'
 import { arred2, exigirOrcamentoDaEmpresa, paraNumero, type DbClient } from './hierarquia-common'
+import { listarAgentesDoOrcamento } from '../../comissao-agentes/comissao-agentes.service'
+import { obterFechamentoTotalizador } from './fechamento-totalizador.service'
 
 /**
- * GET /:id/comissoes (Fase 1) — fonte confirmada (P6, 17/11/2026):
- * comissão = Vendedor.comissao (percentual) × OrcamentoGrafico.valorTotalConsolidado,
- * 2 casas, calculada no back. Sem vendedor ou sem percentual (nulo/0) → `linhas: []`.
- * Somente leitura; não chama o motor.
+ * GET /:id/comissoes — agentes de comissão do orçamento (carregados do cliente na 1ª abertura,
+ * % editável) e o valor da comissão de cada agente por tiragem (preço da tiragem × %).
+ * A soma dos % entra no CEV do preço quando os itens são recalculados.
  */
 
 export interface ComissaoLinhaDTO {
-  origem: 'VENDEDOR'
+  origem: 'AGENTE'
+  agenteId: string
+  vendedorId: string
   descricao: string
+  papel: string
   percentual: number
   base: number
   valor: number
 }
 
+export interface ComissaoTiragemDTO {
+  tiragem: number
+  valorTotal: number
+  /** Valor por agente, na mesma ordem de `linhas`. */
+  valores: number[]
+  total: number
+}
+
 export interface ComissoesDTO {
   linhas: ComissaoLinhaDTO[]
+  percentualTotal: number
+  tiragens: ComissaoTiragemDTO[]
 }
 
-/** Função pura da regra. */
-export function calcularComissaoVendedor(
-  vendedor: { nome: string; comissao: unknown } | null,
-  valorTotalConsolidado: unknown,
+/** Função pura: comissão de cada agente sobre uma base. */
+export function calcularComissoesAgentes(
+  agentes: Array<{ id: string; vendedorId: string; vendedorNome: string; papel: string; percentual: number }>,
+  base: unknown,
 ): ComissaoLinhaDTO[] {
-  if (!vendedor) return []
-  const percentual = paraNumero(vendedor.comissao)
-  if (percentual === null || percentual <= 0) return []
-  const base = arred2(paraNumero(valorTotalConsolidado) ?? 0)
-  return [
-    {
-      origem: 'VENDEDOR',
-      descricao: vendedor.nome,
-      percentual,
-      base,
-      valor: arred2((base * percentual) / 100),
-    },
-  ]
+  const b = arred2(paraNumero(base) ?? 0)
+  return agentes
+    .filter((a) => a.percentual > 0)
+    .map((a) => ({
+      origem: 'AGENTE',
+      agenteId: a.id,
+      vendedorId: a.vendedorId,
+      descricao: a.vendedorNome,
+      papel: a.papel,
+      percentual: a.percentual,
+      base: b,
+      valor: arred2((b * a.percentual) / 100),
+    }))
 }
 
-export async function obterComissoes(
-  orcamentoId: string,
-  empresaId: string,
-  db: DbClient = prisma,
-): Promise<ComissoesDTO> {
+export async function obterComissoes(orcamentoId: string, empresaId: string, db: DbClient = prisma): Promise<ComissoesDTO> {
   const orc = await exigirOrcamentoDaEmpresa(db, orcamentoId, empresaId)
-  if (!orc.vendedorId) return { linhas: [] }
+  const agentes = await listarAgentesDoOrcamento(db as never, empresaId, orcamentoId)
+  const linhas = calcularComissoesAgentes(agentes, orc.valorTotalConsolidado)
+  const percentualTotal = Math.round(linhas.reduce((s, l) => s + l.percentual, 0) * 10000) / 10000
 
-  // Vendedor lido com empresaId explícito: vendedor de outra empresa nunca é considerado.
-  const vendedor = await db.vendedor.findFirst({
-    where: { id: orc.vendedorId, empresaId },
-    select: { nome: true, comissao: true },
-  })
-  return { linhas: calcularComissaoVendedor(vendedor, orc.valorTotalConsolidado) }
+  let tiragens: ComissaoTiragemDTO[] = []
+  try {
+    const fech = await obterFechamentoTotalizador(orcamentoId, empresaId)
+    tiragens = fech.linhas.map((t) => {
+      const valores = linhas.map((l) => arred2((t.valorTotal * l.percentual) / 100))
+      return { tiragem: t.tiragem, valorTotal: t.valorTotal, valores, total: arred2(valores.reduce((s, v) => s + v, 0)) }
+    })
+  } catch {
+    tiragens = []
+  }
+  return { linhas, percentualTotal, tiragens }
 }

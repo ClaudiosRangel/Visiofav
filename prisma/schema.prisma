@@ -4655,6 +4655,8 @@ model OrcamentoGrafico {
   // nullable/aditivos (nÃ£o-regressÃ£o). Os campos texto-livre prÃ©-existentes
   // (coberturaTintaTexto/processoImpressao no item) continuam para orÃ§amentos antigos.
   linhaProdutoId      String? @map("linha_produto_id")
+  /// Agentes de comissão já carregados do cliente (a soma dos % deles entra no CEV).
+  comissaoAgentesCarregados Boolean @default(false) @map("comissao_agentes_carregados")
   coberturaTintaId    String? @map("cobertura_tinta_id")
   processoImpressaoId String? @map("processo_impressao_id")
   // VariaÃ§Ãµes de tiragem (simulaÃ§Ãµes)
@@ -8496,4 +8498,126 @@ model EnvioLinkAprovacao {
   @@index([empresaId, pedidoPropostaId, criadoEm], map: "envio_link_aprovacao_empresa_pedido_criado_idx")
   @@index([linkId])
   @@map("envio_link_aprovacao")
+}
+
+// ============================================================================
+// COMISSÕES DE AGENTES (vendedor / representante) — orçamento → pedido → extrato
+// ============================================================================
+
+/// Agentes de comissão do cliente (papel V/V1/V2/P1/P2/A/C). % vazio = o % do vendedor.
+/// Linha de produto vazia = vale para todas as linhas.
+model ClienteAgenteComissao {
+  id             String   @id @default(uuid())
+  empresaId      String   @map("empresa_id")
+  clienteId      String   @map("cliente_id")
+  vendedorId     String   @map("vendedor_id")
+  papel          String   @default("V") @db.VarChar(10)
+  linhaProdutoId String?  @map("linha_produto_id")
+  percentual     Decimal? @db.Decimal(7, 4)
+  ativo          Boolean  @default(true)
+  origem         String?  @db.VarChar(20)
+  criadoEm       DateTime @default(now()) @map("criado_em")
+  atualizadoEm   DateTime @updatedAt @map("atualizado_em")
+
+  @@index([empresaId, clienteId])
+  @@index([empresaId, vendedorId])
+  @@map("cliente_agente_comissao")
+}
+
+/// Regra de pagamento de comissão. vendedorId vazio = padrão da empresa.
+/// momento: PEDIDO_APROVADO | FATURAMENTO | ENTREGA | LIQUIDACAO_PARCELA | LIQUIDACAO_TOTAL
+model RegraPagamentoComissao {
+  id                   String   @id @default(uuid())
+  empresaId            String   @map("empresa_id")
+  vendedorId           String?  @map("vendedor_id")
+  momento              String   @default("LIQUIDACAO_PARCELA") @db.VarChar(30)
+  /// % da comissão liberado já no faturamento (o restante segue o momento). 0 = nada antecipado.
+  percentualAntecipado Decimal  @default(0) @map("percentual_antecipado") @db.Decimal(5, 2)
+  incluiIpi            Boolean  @default(false) @map("inclui_ipi")
+  incluiIcmsSt         Boolean  @default(false) @map("inclui_icms_st")
+  incluiFrete          Boolean  @default(false) @map("inclui_frete")
+  incluiSeguroOutras   Boolean  @default(false) @map("inclui_seguro_outras")
+  descontaDesconto     Boolean  @default(true) @map("desconta_desconto")
+  incluiJurosRecebidos Boolean  @default(false) @map("inclui_juros_recebidos")
+  estornaDevolucao     Boolean  @default(true) @map("estorna_devolucao")
+  /// Dias após o fechamento para vencer a conta a pagar do agente.
+  diasPagamento        Int      @default(10) @map("dias_pagamento")
+  ativo                Boolean  @default(true)
+  criadoEm             DateTime @default(now()) @map("criado_em")
+  atualizadoEm         DateTime @updatedAt @map("atualizado_em")
+
+  @@index([empresaId, vendedorId])
+  @@map("regra_pagamento_comissao")
+}
+
+/// Agentes do orçamento gráfico (carregados do cliente; % editável).
+model OrcamentoGraficoAgente {
+  id                 String   @id @default(uuid())
+  empresaId          String   @map("empresa_id")
+  orcamentoGraficoId String   @map("orcamento_grafico_id")
+  vendedorId         String   @map("vendedor_id")
+  papel              String   @default("V") @db.VarChar(10)
+  percentual         Decimal  @db.Decimal(7, 4)
+  manual             Boolean  @default(false)
+  criadoEm           DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, orcamentoGraficoId])
+  @@map("orcamento_grafico_agente")
+}
+
+/// Comissão congelada no pedido (agente, %, regra de pagamento no momento da venda).
+model PedidoVendaComissao {
+  id            String   @id @default(uuid())
+  empresaId     String   @map("empresa_id")
+  pedidoVendaId String   @map("pedido_venda_id")
+  vendedorId    String   @map("vendedor_id")
+  papel         String   @default("V") @db.VarChar(10)
+  percentual    Decimal  @db.Decimal(7, 4)
+  regra         Json
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, pedidoVendaId])
+  @@index([empresaId, vendedorId])
+  @@map("pedido_venda_comissao")
+}
+
+/// Extrato de comissão: liberações (+) e estornos (−). `chave` identifica o evento
+/// (FAT, ENT, LIQ, PARC:<titulo>, PEDIDO) para a reconciliação idempotente.
+model LancamentoComissao {
+  id               String   @id @default(uuid())
+  empresaId        String   @map("empresa_id")
+  vendedorId       String   @map("vendedor_id")
+  pedidoVendaId    String   @map("pedido_venda_id")
+  pedidoComissaoId String   @map("pedido_comissao_id")
+  chave            String   @db.VarChar(80)
+  tipo             String   @db.VarChar(12) // LIBERACAO | ESTORNO
+  descricao        String   @db.VarChar(200)
+  base             Decimal  @db.Decimal(14, 2)
+  percentual       Decimal  @db.Decimal(7, 4)
+  valor            Decimal  @db.Decimal(14, 2)
+  dataReferencia   DateTime @map("data_referencia")
+  fechamentoId     String?  @map("fechamento_id")
+  criadoEm         DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, vendedorId, fechamentoId])
+  @@index([empresaId, pedidoComissaoId])
+  @@map("lancamento_comissao")
+}
+
+/// Fechamento (pagamento) de comissão de um agente; gera a conta a pagar.
+model FechamentoComissao {
+  id           String   @id @default(uuid())
+  empresaId    String   @map("empresa_id")
+  vendedorId   String   @map("vendedor_id")
+  periodoFim   DateTime @map("periodo_fim")
+  valorTotal   Decimal  @map("valor_total") @db.Decimal(14, 2)
+  quantidade   Int      @default(0)
+  status       String   @default("FECHADO") @db.VarChar(15) // FECHADO | CANCELADO
+  contaPagarId String?  @map("conta_pagar_id")
+  observacao   String?  @db.VarChar(300)
+  usuarioId    String?  @map("usuario_id")
+  criadoEm     DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, vendedorId])
+  @@map("fechamento_comissao")
 }

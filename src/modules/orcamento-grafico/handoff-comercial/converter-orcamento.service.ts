@@ -12,6 +12,7 @@
  * CONVERTIDO não pode ser convertido de novo (evita pedido duplicado).
  */
 import { prisma } from '../../../lib/prisma'
+import { congelarComissoesDoPedido } from '../../comissao-agentes/comissao-agentes.service'
 import { resolverProdutoDoItemGrafico } from './sku-sob-demanda.service'
 import { amostraExigida, type ConfigAmostra } from './amostra.puro'
 import { avaliarGateMargem, type RegraGate } from './gate-margem.puro'
@@ -265,5 +266,7 @@ export async function converterOrcamentoEmPedido(
     return { pedidoVendaId: pedido.id, numeroPedido: pedido.numero, itensCriados: itensParaConverter.length }
   })
 
+  // Comissão: congela no pedido os agentes e % do orçamento (protegido).
+  await congelarComissoesDoPedido(prisma, empresaId, resultado.pedidoVendaId, orcamentoId).catch(() => {})
   return resultado
 }

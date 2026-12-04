@@ -10,6 +10,7 @@ import type { PrismaClient } from '@prisma/client'
 import { ErroFinanceiro } from './conta-financeira.service'
 import { assertPeriodoAberto } from './fechamento.service'
 import { calcularLiquido } from './baixa-calculo'
+import { reconciliarPorTitulo } from '../comissao-agentes/comissao-agentes.service'
 
 export type TipoTitulo = 'RECEBER' | 'PAGAR'
 
@@ -71,7 +72,15 @@ export async function cancelarTitulo(prisma: PrismaClient, empresaId: string, ti
   const titulo = await buscar(prisma, empresaId, tipo, id)
   if (titulo.status === STATUS_BAIXADO[tipo]) throw new ErroFinanceiro(409, 'Título já baixado não pode ser cancelado; estorne antes')
   if (titulo.status === 'CANCELADA') throw new ErroFinanceiro(409, 'Título já cancelado')
-  return (delegate(prisma, tipo) as any).update({ where: { id }, data: { status: 'CANCELADA', canceladoEm: new Date() } })
+  const r = await (delegate(prisma, tipo) as any).update({ where: { id }, data: { status: 'CANCELADA', canceladoEm: new Date() } })
+  await aposMudancaDeTitulo(prisma, empresaId, tipo, id)
+  return r
+}
+
+/** Comissão de agentes: baixa/estorno/cancelamento de título a receber muda a comissão liberada. */
+async function aposMudancaDeTitulo(prisma: PrismaClient, empresaId: string, tipo: TipoTitulo, id: string) {
+  if (tipo !== 'RECEBER') return
+  await reconciliarPorTitulo(empresaId, id, prisma).catch(() => {})
 }
 
 /**
@@ -131,7 +140,9 @@ export async function estornarBaixa(prisma: PrismaClient, empresaId: string, tip
   const limpar = tipo === 'RECEBER'
     ? { status: 'ABERTA', valorRecebido: null, dataRecebimento: null, ...limparComponentes }
     : { status: 'ABERTA', valorPago: null, dataPagamento: null, ...limparComponentes }
-  return (delegate(prisma, tipo) as any).update({ where: { id }, data: limpar })
+  const r = await (delegate(prisma, tipo) as any).update({ where: { id }, data: limpar })
+  await aposMudancaDeTitulo(prisma, empresaId, tipo, id)
+  return r
 }
 
 export interface BaixaInput {
@@ -187,7 +198,9 @@ export async function baixarTitulo(prisma: PrismaClient, empresaId: string, tipo
   const especifico = tipo === 'RECEBER'
     ? { valorRecebido: calc.liquido, dataRecebimento: data }
     : { valorPago: calc.liquido, dataPagamento: data }
-  return (delegate(prisma, tipo) as any).update({ where: { id }, data: { ...comum, ...especifico } })
+  const r = await (delegate(prisma, tipo) as any).update({ where: { id }, data: { ...comum, ...especifico } })
+  await aposMudancaDeTitulo(prisma, empresaId, tipo, id)
+  return r
 }
 
 export interface BaixaLoteInput {

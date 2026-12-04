@@ -6423,6 +6423,110 @@ async function seedMateriaisFromOPs() {
   await migrarPedidosParaStatusFiel()
 
   await migrarCenarioFiscal()
+  await migrarComissoes()
+}
+
+/**
+ * Comissões de agentes (orçamento → pedido → extrato → fechamento). ADITIVO e idempotente:
+ * só tabelas novas. Sem regra cadastrada, o serviço usa o padrão "liquidação por parcela".
+ */
+async function migrarComissoes() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  await exec(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "comissao_agentes_carregados" BOOLEAN NOT NULL DEFAULT false`)
+  await exec(`CREATE TABLE IF NOT EXISTS "cliente_agente_comissao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "cliente_id" TEXT NOT NULL,
+    "vendedor_id" TEXT NOT NULL,
+    "papel" VARCHAR(10) NOT NULL DEFAULT 'V',
+    "linha_produto_id" TEXT,
+    "percentual" DECIMAL(7,4),
+    "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "origem" VARCHAR(20),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "cliente_agente_comissao_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "cliente_agente_comissao_empresa_id_cliente_id_idx" ON "cliente_agente_comissao" ("empresa_id", "cliente_id")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "cliente_agente_comissao_empresa_id_vendedor_id_idx" ON "cliente_agente_comissao" ("empresa_id", "vendedor_id")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "regra_pagamento_comissao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "vendedor_id" TEXT,
+    "momento" VARCHAR(30) NOT NULL DEFAULT 'LIQUIDACAO_PARCELA',
+    "percentual_antecipado" DECIMAL(5,2) NOT NULL DEFAULT 0,
+    "inclui_ipi" BOOLEAN NOT NULL DEFAULT false,
+    "inclui_icms_st" BOOLEAN NOT NULL DEFAULT false,
+    "inclui_frete" BOOLEAN NOT NULL DEFAULT false,
+    "inclui_seguro_outras" BOOLEAN NOT NULL DEFAULT false,
+    "desconta_desconto" BOOLEAN NOT NULL DEFAULT true,
+    "inclui_juros_recebidos" BOOLEAN NOT NULL DEFAULT false,
+    "estorna_devolucao" BOOLEAN NOT NULL DEFAULT true,
+    "dias_pagamento" INTEGER NOT NULL DEFAULT 10,
+    "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "regra_pagamento_comissao_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "regra_pagamento_comissao_empresa_id_vendedor_id_idx" ON "regra_pagamento_comissao" ("empresa_id", "vendedor_id")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "orcamento_grafico_agente" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "orcamento_grafico_id" TEXT NOT NULL,
+    "vendedor_id" TEXT NOT NULL,
+    "papel" VARCHAR(10) NOT NULL DEFAULT 'V',
+    "percentual" DECIMAL(7,4) NOT NULL,
+    "manual" BOOLEAN NOT NULL DEFAULT false,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "orcamento_grafico_agente_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "orcamento_grafico_agente_empresa_id_orcamento_grafico_id_idx" ON "orcamento_grafico_agente" ("empresa_id", "orcamento_grafico_id")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "pedido_venda_comissao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "pedido_venda_id" TEXT NOT NULL,
+    "vendedor_id" TEXT NOT NULL,
+    "papel" VARCHAR(10) NOT NULL DEFAULT 'V',
+    "percentual" DECIMAL(7,4) NOT NULL,
+    "regra" JSONB NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "pedido_venda_comissao_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "pedido_venda_comissao_empresa_id_pedido_venda_id_idx" ON "pedido_venda_comissao" ("empresa_id", "pedido_venda_id")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "pedido_venda_comissao_empresa_id_vendedor_id_idx" ON "pedido_venda_comissao" ("empresa_id", "vendedor_id")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "lancamento_comissao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "vendedor_id" TEXT NOT NULL,
+    "pedido_venda_id" TEXT NOT NULL,
+    "pedido_comissao_id" TEXT NOT NULL,
+    "chave" VARCHAR(80) NOT NULL,
+    "tipo" VARCHAR(12) NOT NULL,
+    "descricao" VARCHAR(200) NOT NULL,
+    "base" DECIMAL(14,2) NOT NULL,
+    "percentual" DECIMAL(7,4) NOT NULL,
+    "valor" DECIMAL(14,2) NOT NULL,
+    "data_referencia" TIMESTAMP(3) NOT NULL,
+    "fechamento_id" TEXT,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "lancamento_comissao_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "lancamento_comissao_empresa_id_vendedor_id_fechamento_id_idx" ON "lancamento_comissao" ("empresa_id", "vendedor_id", "fechamento_id")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "lancamento_comissao_empresa_id_pedido_comissao_id_idx" ON "lancamento_comissao" ("empresa_id", "pedido_comissao_id")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "fechamento_comissao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "vendedor_id" TEXT NOT NULL,
+    "periodo_fim" TIMESTAMP(3) NOT NULL,
+    "valor_total" DECIMAL(14,2) NOT NULL,
+    "quantidade" INTEGER NOT NULL DEFAULT 0,
+    "status" VARCHAR(15) NOT NULL DEFAULT 'FECHADO',
+    "conta_pagar_id" TEXT,
+    "observacao" VARCHAR(300),
+    "usuario_id" TEXT,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "fechamento_comissao_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "fechamento_comissao_empresa_id_vendedor_id_idx" ON "fechamento_comissao" ("empresa_id", "vendedor_id")`)
 }
 
 /**

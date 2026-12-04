@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * listagens só da empresa da sessão, empresaId explícito em todo where e "não chama o motor".
  */
 
-const { prismaMock, motorMock } = vi.hoisted(() => {
+const { prismaMock, motorMock, comissaoMock } = vi.hoisted(() => {
   const model = (...extra: string[]) =>
     Object.fromEntries(['findFirst', 'findMany', 'create', 'update', 'count', ...extra].map((m) => [m, vi.fn()]))
   const prismaMock: Record<string, any> = {
@@ -29,7 +29,8 @@ const { prismaMock, motorMock } = vi.hoisted(() => {
     $transaction: vi.fn(),
   }
   const motorMock = { calcularOrcamentoGrafico: vi.fn(), calcularItem: vi.fn() }
-  return { prismaMock, motorMock }
+  const comissaoMock = { listarAgentesDoOrcamento: vi.fn() }
+  return { prismaMock, motorMock, comissaoMock }
 })
 
 vi.mock('../../../lib/prisma', () => ({ prisma: prismaMock }))
@@ -44,6 +45,12 @@ vi.mock('../../../middleware/authenticate', () => ({
 }))
 vi.mock('../orcamento-grafico-calculo.service', () => ({ calcularOrcamentoGrafico: motorMock.calcularOrcamentoGrafico }))
 vi.mock('../orcamento-grafico-item.service', () => ({ calcularItem: motorMock.calcularItem }))
+vi.mock('../../comissao-agentes/comissao-agentes.service', () => ({
+  listarAgentesDoOrcamento: comissaoMock.listarAgentesDoOrcamento,
+  salvarAgentesDoOrcamento: vi.fn(),
+  recarregarAgentesDoCliente: vi.fn(),
+  ComissaoError: class extends Error {},
+}))
 
 import Fastify from 'fastify'
 import { hierarquiaRoutes } from './hierarquia.routes'
@@ -206,42 +213,45 @@ describe('GET /:id/itens-resumo', () => {
 })
 
 describe('GET /:id/comissoes', () => {
-  it('vendedor com percentual → 1 linha (percentual × valorTotalConsolidado, 2 casas)', async () => {
+  it('agentes do orçamento → uma linha por agente (percentual × valorTotalConsolidado, 2 casas)', async () => {
     orcamentoDe('emp-A', { vendedorId: uuid(5), valorTotalConsolidado: '1234.57' })
-    prismaMock.vendedor.findFirst.mockResolvedValue({ nome: 'Maria', comissao: '3.00' })
+    comissaoMock.listarAgentesDoOrcamento.mockResolvedValue([
+      { id: 'a1', vendedorId: uuid(5), vendedorNome: 'Maria', papel: 'V1', percentual: 3, manual: false },
+    ])
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: `${P}/${ORC}/comissoes`, headers: hA })
     expect(res.statusCode).toBe(200)
-    expect(res.json()).toEqual({
-      linhas: [{ origem: 'VENDEDOR', descricao: 'Maria', percentual: 3, base: 1234.57, valor: 37.04 }],
-    })
-    expect(prismaMock.vendedor.findFirst.mock.calls[0][0].where).toEqual({ id: uuid(5), empresaId: 'emp-A' })
+    expect(res.json().linhas).toEqual([
+      { origem: 'AGENTE', agenteId: 'a1', vendedorId: uuid(5), descricao: 'Maria', papel: 'V1', percentual: 3, base: 1234.57, valor: 37.04 },
+    ])
+    expect(res.json().percentualTotal).toBe(3)
+    expect(comissaoMock.listarAgentesDoOrcamento.mock.calls[0][1]).toBe('emp-A')
   })
 
-  it('sem vendedor → linhas []', async () => {
+  it('sem agentes → linhas []', async () => {
     orcamentoDe('emp-A', { vendedorId: null, valorTotalConsolidado: 500 })
+    comissaoMock.listarAgentesDoOrcamento.mockResolvedValue([])
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: `${P}/${ORC}/comissoes`, headers: hA })
-    expect(res.json()).toEqual({ linhas: [] })
-    expect(prismaMock.vendedor.findFirst).not.toHaveBeenCalled()
+    expect(res.json().linhas).toEqual([])
   })
 
-  it('vendedor sem percentual (0) → linhas []', async () => {
+  it('agente com percentual 0 → não gera linha', async () => {
     orcamentoDe('emp-A', { vendedorId: uuid(5), valorTotalConsolidado: 500 })
-    prismaMock.vendedor.findFirst.mockResolvedValue({ nome: 'Zero', comissao: '0.00' })
+    comissaoMock.listarAgentesDoOrcamento.mockResolvedValue([
+      { id: 'a1', vendedorId: uuid(5), vendedorNome: 'Zero', papel: 'V', percentual: 0, manual: false },
+    ])
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: `${P}/${ORC}/comissoes`, headers: hA })
-    expect(res.json()).toEqual({ linhas: [] })
+    expect(res.json().linhas).toEqual([])
   })
 
-  it('vendedor de outra empresa não é lido (where com empresaId da sessão → null → linhas [])', async () => {
-    orcamentoDe('emp-A', { vendedorId: uuid(5), valorTotalConsolidado: 500 })
-    prismaMock.vendedor.findFirst.mockImplementation(async ({ where }: any) =>
-      where.empresaId === 'emp-B' ? { nome: 'Alheio', comissao: '10' } : null,
-    )
+  it('orçamento de outra empresa → 404 sem ler agentes', async () => {
+    orcamentoDe('emp-B', { vendedorId: uuid(5), valorTotalConsolidado: 500 })
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: `${P}/${ORC}/comissoes`, headers: hA })
-    expect(res.json()).toEqual({ linhas: [] })
+    expect(res.statusCode).toBe(404)
+    expect(comissaoMock.listarAgentesDoOrcamento).not.toHaveBeenCalled()
   })
 })
 

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { authenticate } from '../../../middleware/authenticate'
 import { obterComissoes } from './comissoes.service'
+import { prisma } from '../../../lib/prisma'
+import { ComissaoError, recarregarAgentesDoCliente, salvarAgentesDoOrcamento } from '../../comissao-agentes/comissao-agentes.service'
 import { obterDadosItem } from './dados-item.service'
 import { obterFechamentoTotalizador } from './fechamento-totalizador.service'
 import { margemMinimaPerc, margemSobrePreco, situacaoMargem } from '../margem-minima'
@@ -35,6 +37,15 @@ async function tratar<T>(reply: FastifyReply, fn: () => Promise<T>) {
     if (err instanceof HierarquiaError) {
       return reply.status(err.statusCode).send({ message: err.message, ...(err.detalhes ?? {}) })
     }
+    throw err
+  }
+}
+
+async function tratarComissao<T>(reply: FastifyReply, fn: () => Promise<T>) {
+  try {
+    return await tratar(reply, fn)
+  } catch (err) {
+    if (err instanceof ComissaoError) return reply.status(err.statusCode).send({ message: err.message })
     throw err
   }
 }
@@ -83,6 +94,31 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
   app.get('/:id/comissoes', async (request, reply) => {
     const { id } = paramsOrcamentoSchema.parse(request.params)
     return tratar(reply, () => obterComissoes(id, empresaDe(request)))
+  })
+
+  // Aba Comissões: grava os agentes do orçamento (% editável). Recalcule os itens para o preço refletir.
+  app.put('/:id/comissoes', async (request, reply) => {
+    const { id } = paramsOrcamentoSchema.parse(request.params)
+    const body = z
+      .object({
+        agentes: z
+          .array(z.object({ vendedorId: z.string().uuid(), papel: z.string().min(1).max(10), percentual: z.number().min(0).max(100) }))
+          .max(20),
+      })
+      .parse(request.body)
+    return tratarComissao(reply, async () => {
+      await salvarAgentesDoOrcamento(prisma, empresaDe(request), id, body.agentes)
+      return obterComissoes(id, empresaDe(request))
+    })
+  })
+
+  // Aba Comissões: recarrega os agentes do cadastro do cliente (descarta ajustes).
+  app.post('/:id/comissoes/recarregar', async (request, reply) => {
+    const { id } = paramsOrcamentoSchema.parse(request.params)
+    return tratarComissao(reply, async () => {
+      await recarregarAgentesDoCliente(prisma, empresaDe(request), id)
+      return obterComissoes(id, empresaDe(request))
+    })
   })
 
   // Item hidratado (ITEM_SELECT_HIDRATACAO + aproveitamentoManual).

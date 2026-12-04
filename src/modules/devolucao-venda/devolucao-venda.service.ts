@@ -1,6 +1,7 @@
 import { prisma } from '../../lib/prisma'
 import { registrarMovimentacao } from '../estoque/movimentacao-estoque.service'
 import { devolucaoFiscalService } from './devolucao-fiscal.service'
+import { reconciliarPorVenda } from '../comissao-agentes/comissao-agentes.service'
 import type { CriarDevolucaoVendaInput } from './devolucao-venda.schemas'
 
 export const devolucaoVendaService = {
@@ -157,6 +158,8 @@ export const devolucaoVendaService = {
       console.error('Falha ao emitir NF-e de devolução:', errNfe)
     }
 
+    // Comissão de agentes: a devolução estorna a parte correspondente (se a regra mandar).
+    await reconciliarPorVenda(empresaId, input.vendaEfetivadaId).catch(() => {})
     return { data: devolucao }
   },
 }

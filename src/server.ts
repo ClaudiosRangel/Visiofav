@@ -63,6 +63,7 @@ import { agendaWmsRoutes } from './modules/agenda-wms/agenda-wms.routes'
 // Módulo Vendas — Avançado
 import { campanhaDescontoRoutes } from './modules/campanha-desconto/campanha-desconto.routes'
 import { comissaoAvancadaRoutes } from './modules/comissao-avancada/comissao-avancada.routes'
+import { comissaoAgentesRoutes } from './modules/comissao-agentes/comissao-agentes.routes'
 import { workflowAprovacaoRoutes } from './modules/workflow-aprovacao/workflow-aprovacao.routes'
 import { forcaVendasRoutes } from './modules/forca-vendas/forca-vendas.routes'
 import { bonificacaoRoutes } from './modules/bonificacao/bonificacao.routes'
@@ -399,6 +400,7 @@ async function bootstrap() {
   // Módulo Vendas — Avançado
   await app.register(campanhaDescontoRoutes, { prefix: '/api/campanhas-desconto' })
   await app.register(comissaoAvancadaRoutes, { prefix: '/api/comissoes-avancadas' })
+  await app.register(comissaoAgentesRoutes, { prefix: '/api/comissoes-agentes' })
   await app.register(workflowAprovacaoRoutes, { prefix: '/api/workflow-aprovacao' })
   await app.register(forcaVendasRoutes, { prefix: '/api/forca-vendas' })
   await app.register(bonificacaoRoutes, { prefix: '/api/bonificacoes' })

@@ -29,6 +29,7 @@ import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
 import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import { chapasDaImpressao } from './editor-calculo/atividade-plano'
+import { percentualComissaoDoOrcamento } from '../comissao-agentes/comissao-agentes.service'
 import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
@@ -562,7 +563,17 @@ export async function montarParamsDoItem(
   // sistema de referência. Sem orçamento/prazo ou com a configuração desligada → 0 (não-regressão).
   const jurosPrazo =
     input.jurosPrazoPerc ?? (input.orcamentoId ? await jurosDoPrazoDoOrcamento(empresaId, input.orcamentoId) : 0)
-  const comJuros = aplicarJurosNaMargem(margem, input.cev, jurosPrazo)
+  // Comissão dos agentes do orçamento (soma dos %) substitui o % fixo da tabela de margem, como no
+  // sistema de referência. Sem agentes carregados no orçamento → mantém a margem (não-regressão).
+  let cevEntrada = input.cev
+  if (input.orcamentoId && input.margemOverride?.comissao == null) {
+    const percAgentes = await percentualComissaoDoOrcamento(empresaId, input.orcamentoId)
+    if (percAgentes != null) {
+      margem = { ...margem, comissao: percAgentes }
+      if (cevEntrada) cevEntrada = { ...cevEntrada, comissoes: percAgentes }
+    }
+  }
+  const comJuros = aplicarJurosNaMargem(margem, cevEntrada, jurosPrazo)
   margem = comJuros.margem
   const cevComJuros = comJuros.cev
 

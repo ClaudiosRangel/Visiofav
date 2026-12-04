@@ -62,6 +62,7 @@ import { aplicarTiragemEscolhida, itensComTiragens, pendenciasDeEscolha } from '
 import { HierarquiaError } from './hierarquia/hierarquia-common'
 import { calcularOrcamentoGrafico as calcularMotorTiragem } from './orcamento-grafico-calculo.service'
 import { recalcularTiragensDoItem } from './hierarquia/tiragens-item.service'
+import { congelarComissoesDoPedido } from '../comissao-agentes/comissao-agentes.service'
 import { registrarRotasTiragens } from './hierarquia/tiragens-item.routes'
 import { registrarRotasEditor } from './editor-calculo/editor-calculo.routes'
 import { agregarResultadoDosPlanos, ehResultadoAgregado } from './hierarquia/resultado-agregado'
@@ -4605,6 +4606,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         })
 
         updateData.pedidoVendaId = pedido.id
+        // Comissão: congela no pedido os agentes e % do orçamento (protegido).
+        await congelarComissoesDoPedido(prisma, user.empresaId, pedido.id, id).catch(() => {})
       }
     }
 

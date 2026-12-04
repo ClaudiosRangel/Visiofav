@@ -18,6 +18,7 @@
  *   `PendenciaTituloFiscal` para reprocessamento.
  */
 import type { PrismaClient } from '@prisma/client'
+import { reconciliarPorDocumento } from '../comissao-agentes/comissao-agentes.service'
 
 export interface OpcoesTituloCte {
   /** Dias após a autorização para o vencimento do frete (default 30). */
@@ -325,6 +326,8 @@ export async function baixarEstoqueDeNfeProtegido(prisma: PrismaClient, document
 export async function amarrarPosAutorizacaoNfe(prisma: PrismaClient, documentoFiscalId: string) {
   const titulos = await gerarTituloDeNfeProtegido(prisma, documentoFiscalId)
   const estoque = await baixarEstoqueDeNfeProtegido(prisma, documentoFiscalId)
+  // Comissão de agentes: libera o que a regra prevê no faturamento (protegido, nunca lança).
+  await reconciliarPorDocumento(documentoFiscalId, prisma).catch(() => {})
   return { titulos, estoque }
 }
 
@@ -350,6 +353,9 @@ export async function reverterPosAutorizacaoNfe(
     where: { empresaId, tipo: 'SAIDA_VENDA', origemId: documentoFiscalId },
     select: { produtoId: true, quantidade: true },
   })
+  // Comissão de agentes: NF-e cancelada estorna o que tinha sido liberado.
+  await reconciliarPorDocumento(documentoFiscalId, prisma).catch(() => {})
+
   if (saidas.length === 0) return { titulosCancelados: true, estoqueEstornado: false }
 
   const origemEstorno = `${documentoFiscalId}:ESTORNO`

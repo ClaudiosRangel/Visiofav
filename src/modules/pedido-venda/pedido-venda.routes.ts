@@ -5,6 +5,7 @@ import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { pedidoVendaService } from './pedido-venda.service'
 import { faturamentoParcialService } from './faturamento-parcial.service'
+import { reconciliarComissoesDoPedido } from '../comissao-agentes/comissao-agentes.service'
 import { createPedidoVendaSchema, editPedidoVendaSchema } from './pedido-venda.schemas'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
@@ -112,6 +113,8 @@ export async function pedidoVendaRoutes(app: FastifyInstance) {
     if (pedido.status !== 'RASCUNHO') return reply.status(422).send({ message: 'Apenas pedidos RASCUNHO podem ser confirmados', statusAtual: pedido.status })
 
     const pedidoAtualizado = await prisma.pedidoVenda.update({ where: { id }, data: { status: 'CONFIRMADO' } })
+    // Comissão: congela agentes/% no pedido e libera o que a regra prevê na aprovação.
+    await reconciliarComissoesDoPedido(user.empresaId, id)
 
     // NOTA: a geração de OP NÃO acontece mais aqui. A partir de agora, a OP
     // só pode ser gerada manualmente pela tela de Análise de Produção
@@ -134,7 +137,9 @@ export async function pedidoVendaRoutes(app: FastifyInstance) {
       return reply.status(422).send({ message: 'Apenas pedidos RASCUNHO ou CONFIRMADO podem ser cancelados', statusAtual: pedido.status })
     }
 
-    return prisma.pedidoVenda.update({ where: { id }, data: { status: 'CANCELADO', motivoCancelamento: motivo } })
+    const cancelado = await prisma.pedidoVenda.update({ where: { id }, data: { status: 'CANCELADO', motivoCancelamento: motivo } })
+    await reconciliarComissoesDoPedido(user.empresaId, id)
+    return cancelado
   })
 
   // POST /:id/faturar — faturamento parcial
