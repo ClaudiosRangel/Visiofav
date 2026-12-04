@@ -20,6 +20,9 @@ import { moduloGuard } from '../../middleware/modulo-guard'
 import { calcularAgenda, janelaDoDia, type EtapaAgenda, type ExcecaoCalendario, type TurnoAgenda } from './timeline-agenda.service'
 import { baseContagem, resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
 import { minutosDentroDoTurno } from './tempo-trabalhavel.service'
+import { verificarAcessoMenu } from './permissoes-pcp.routes'
+
+const MENU = 'visao-geral-programacao'
 
 const STATUS_FILA = ['PROGRAMADA', 'LIBERADA', 'EM_PRODUCAO']
 const ETAPA_ATIVA = ['PENDENTE', 'EM_ANDAMENTO', 'PAUSADA']
@@ -88,6 +91,13 @@ function pantonesDaOp(itens: Array<{ descricaoProduto: string; tipoMaterial: str
 export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('PCP'))
+  // Acesso por menu (PCP > Permissões > Acesso a menus). Sem configuração = liberado, como os demais.
+  app.addHook('preHandler', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await verificarAcessoMenu(user.empresaId, user.id, user.perfil, MENU, 'visualizar'))) {
+      return reply.status(403).send({ message: 'Sem permissão para a Visão Geral da Programação.', code: 'PERMISSAO_NEGADA' })
+    }
+  })
 
   /** Carrega tudo o que as 4 telas precisam (uma chamada, atualizada pelo front a cada minuto). */
   async function carregar(empresaId: string, desde: Date) {
