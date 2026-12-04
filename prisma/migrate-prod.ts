@@ -6424,6 +6424,77 @@ async function seedMateriaisFromOPs() {
 
   await migrarCenarioFiscal()
   await migrarComissoes()
+  await migrarClienteComplementar()
+}
+
+/**
+ * Cadastro complementar do cliente (Entrega, Cobrança, Comercial, Faturamento) + endereços e
+ * contatos. ADITIVO e idempotente: colunas nulas ou com DEFAULT e tabelas novas.
+ */
+async function migrarClienteComplementar() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  for (const [c, t] of [
+    ['celular', 'VARCHAR(20)'], ['fax', 'VARCHAR(20)'], ['site', 'VARCHAR(200)'],
+    ['nao_contribuinte_ipi', 'BOOLEAN NOT NULL DEFAULT false'], ['cliente_principal', 'BOOLEAN NOT NULL DEFAULT true'],
+    ['agencia', 'BOOLEAN NOT NULL DEFAULT false'], ['cliente_temporario', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['agrupamento', "VARCHAR(10) NOT NULL DEFAULT 'SEM'"], ['cliente_matriz_id', 'TEXT'], ['codigo_externo', 'VARCHAR(40)'],
+    ['entrega_na_transportadora', 'BOOLEAN NOT NULL DEFAULT false'], ['banco_cobranca', 'VARCHAR(10)'],
+    ['contato_cobranca_id', 'TEXT'], ['transportadora_id', 'TEXT'], ['prazo_pagamento_padrao_id', 'TEXT'],
+    ['contato_orcamento_id', 'TEXT'], ['codigo_contabil', 'VARCHAR(40)'], ['prazo_producao_dias', 'INTEGER'],
+    ['excedente_op_perc', 'DECIMAL(6,2)'], ['excedente_fat_perc', 'DECIMAL(6,2)'],
+    ['nao_abater_excedente', 'BOOLEAN NOT NULL DEFAULT false'], ['credito_restrito', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['limite_credito', 'DECIMAL(14,2)'], ['validade_credito', 'TIMESTAMP(3)'], ['localidade_frete', 'VARCHAR(80)'],
+    ['incentivo_suframa_ipi', 'BOOLEAN NOT NULL DEFAULT false'], ['ipi_cst', 'VARCHAR(2)'], ['ipi_enquadramento', 'VARCHAR(3)'],
+    ['enviar_email_nfe', 'BOOLEAN NOT NULL DEFAULT false'], ['email_nfe_danfe', 'BOOLEAN NOT NULL DEFAULT true'],
+    ['email_nfe_xml', 'BOOLEAN NOT NULL DEFAULT true'], ['contato_nfe_id', 'TEXT'],
+  ]) await exec(`ALTER TABLE "cliente" ADD COLUMN IF NOT EXISTS "${c}" ${t}`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "cliente_endereco" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "cliente_id" TEXT NOT NULL,
+    "tipo" VARCHAR(10) NOT NULL,
+    "descricao" VARCHAR(80),
+    "cnpj" VARCHAR(20),
+    "insc_estadual" VARCHAR(20),
+    "contato" VARCHAR(100),
+    "telefone" VARCHAR(30),
+    "logradouro" VARCHAR(200),
+    "numero" VARCHAR(20),
+    "complemento" VARCHAR(100),
+    "bairro" VARCHAR(100),
+    "cidade" VARCHAR(100),
+    "codigo_municipio" VARCHAR(7),
+    "uf" VARCHAR(2),
+    "cep" VARCHAR(10),
+    "padrao" BOOLEAN NOT NULL DEFAULT false,
+    "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "origem" VARCHAR(20),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "cliente_endereco_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "cliente_endereco_empresa_id_cliente_id_tipo_idx" ON "cliente_endereco" ("empresa_id", "cliente_id", "tipo")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "cliente_contato" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "cliente_id" TEXT NOT NULL,
+    "nome" VARCHAR(120) NOT NULL,
+    "cargo" VARCHAR(80),
+    "telefone" VARCHAR(30),
+    "celular" VARCHAR(30),
+    "email" VARCHAR(200),
+    "aniversario" VARCHAR(10),
+    "recebe_orcamento" BOOLEAN NOT NULL DEFAULT false,
+    "recebe_nfe" BOOLEAN NOT NULL DEFAULT false,
+    "recebe_cobranca" BOOLEAN NOT NULL DEFAULT false,
+    "observacao" VARCHAR(300),
+    "ativo" BOOLEAN NOT NULL DEFAULT true,
+    "codigo_origem" INTEGER,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "cliente_contato_pkey" PRIMARY KEY ("id"))`)
+  await exec(`CREATE INDEX IF NOT EXISTS "cliente_contato_empresa_id_cliente_id_idx" ON "cliente_contato" ("empresa_id", "cliente_id")`)
 }
 
 /**

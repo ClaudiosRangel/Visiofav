@@ -403,7 +403,20 @@ export async function historicoPrazosCliente(empresaId: string, clienteId: strin
   }
 
   const historico = agruparHistoricoPrazos(usos)
-  const padrao = historico.find((h) => h.prazoId) ?? null
+  // Condição de pagamento definida no cadastro do cliente vale antes do histórico.
+  let doCadastro: { id: string; descricao: string } | null = null
+  try {
+    const c = await prisma.cliente.findFirst({ where: { id: clienteId, empresaId }, select: { prazoPagamentoPadraoId: true } })
+    if (c?.prazoPagamentoPadraoId) {
+      doCadastro = await prisma.condicaoPagamentoComercial.findFirst({
+        where: { id: c.prazoPagamentoPadraoId, empresaId },
+        select: { id: true, descricao: true },
+      })
+    }
+  } catch {
+    doCadastro = null
+  }
+  const padrao = doCadastro ? { prazoId: doCadastro.id, descricao: doCadastro.descricao } : (historico.find((h) => h.prazoId) ?? null)
 
   // Pedido de Venda usa a condição da tabela de preço (outro cadastro): histórico próprio.
   const vendas = await prisma.pedidoVenda.findMany({

@@ -448,6 +448,46 @@ model Cliente {
   nomePais            String?  @map("nome_pais") @db.VarChar(60)
   documentoEstrangeiro String? @map("documento_estrangeiro") @db.VarChar(20)
   emailNfe            String?  @map("email_nfe") @db.VarChar(200)
+  // ── Cadastro complementar (paridade com o sistema de referência: Entrega, Cobrança, Comercial, Faturamento) ──
+  celular              String?  @db.VarChar(20)
+  fax                  String?  @db.VarChar(20)
+  site                 String?  @db.VarChar(200)
+  naoContribuinteIpi   Boolean  @default(false) @map("nao_contribuinte_ipi")
+  /// Cliente principal recebe orçamento; agência intermedia; temporário = cadastro avulso.
+  clientePrincipal     Boolean  @default(true) @map("cliente_principal")
+  agencia              Boolean  @default(false)
+  clienteTemporario    Boolean  @default(false) @map("cliente_temporario")
+  /// Agrupamento gerencial: SEM | MATRIZ | COLIGADA (coligada aponta para a matriz).
+  agrupamento          String   @default("SEM") @db.VarChar(10)
+  clienteMatrizId      String?  @map("cliente_matriz_id")
+  codigoExterno        String?  @map("codigo_externo") @db.VarChar(40)
+  // Entrega
+  entregaNaTransportadora Boolean @default(false) @map("entrega_na_transportadora")
+  // Cobrança
+  bancoCobranca        String?  @map("banco_cobranca") @db.VarChar(10)
+  contatoCobrancaId    String?  @map("contato_cobranca_id")
+  // Comercial
+  transportadoraId     String?  @map("transportadora_id")
+  prazoPagamentoPadraoId String? @map("prazo_pagamento_padrao_id")
+  contatoOrcamentoId   String?  @map("contato_orcamento_id")
+  codigoContabil       String?  @map("codigo_contabil") @db.VarChar(40)
+  prazoProducaoDias    Int?     @map("prazo_producao_dias")
+  /// Excedente padrão da OP e tolerância de excedente no faturamento/entrega (%).
+  excedenteOpPerc      Decimal? @map("excedente_op_perc") @db.Decimal(6, 2)
+  excedenteFatPerc     Decimal? @map("excedente_fat_perc") @db.Decimal(6, 2)
+  naoAbaterExcedente   Boolean  @default(false) @map("nao_abater_excedente")
+  creditoRestrito      Boolean  @default(false) @map("credito_restrito")
+  limiteCredito        Decimal? @map("limite_credito") @db.Decimal(14, 2)
+  validadeCredito      DateTime? @map("validade_credito")
+  localidadeFrete      String?  @map("localidade_frete") @db.VarChar(80)
+  incentivoSuframaIpi  Boolean  @default(false) @map("incentivo_suframa_ipi")
+  // Faturamento
+  ipiCst               String?  @map("ipi_cst") @db.VarChar(2)
+  ipiEnquadramento     String?  @map("ipi_enquadramento") @db.VarChar(3)
+  enviarEmailNfe       Boolean  @default(false) @map("enviar_email_nfe")
+  emailNfeDanfe        Boolean  @default(true) @map("email_nfe_danfe")
+  emailNfeXml          Boolean  @default(true) @map("email_nfe_xml")
+  contatoNfeId         String?  @map("contato_nfe_id")
 
   @@unique([empresaId, cpfCnpj])
   @@map("cliente")
@@ -8620,4 +8660,56 @@ model FechamentoComissao {
 
   @@index([empresaId, vendedorId])
   @@map("fechamento_comissao")
+}
+/// Endereços adicionais do cliente: ENTREGA (vários, um padrão) e COBRANCA. Vazio = usa o endereço principal.
+model ClienteEndereco {
+  id              String   @id @default(uuid())
+  empresaId       String   @map("empresa_id")
+  clienteId       String   @map("cliente_id")
+  tipo            String   @db.VarChar(10) // ENTREGA | COBRANCA
+  descricao       String?  @db.VarChar(80)
+  cnpj            String?  @db.VarChar(20)
+  inscEstadual    String?  @map("insc_estadual") @db.VarChar(20)
+  contato         String?  @db.VarChar(100)
+  telefone        String?  @db.VarChar(30)
+  logradouro      String?  @db.VarChar(200)
+  numero          String?  @db.VarChar(20)
+  complemento     String?  @db.VarChar(100)
+  bairro          String?  @db.VarChar(100)
+  cidade          String?  @db.VarChar(100)
+  codigoMunicipio String?  @map("codigo_municipio") @db.VarChar(7)
+  uf              String?  @db.VarChar(2)
+  cep             String?  @db.VarChar(10)
+  padrao          Boolean  @default(false)
+  ativo           Boolean  @default(true)
+  origem          String?  @db.VarChar(20)
+  criadoEm        DateTime @default(now()) @map("criado_em")
+  atualizadoEm    DateTime @updatedAt @map("atualizado_em")
+
+  @@index([empresaId, clienteId, tipo])
+  @@map("cliente_endereco")
+}
+
+/// Contatos do cliente (comprador, financeiro, NF-e...).
+model ClienteContato {
+  id             String   @id @default(uuid())
+  empresaId      String   @map("empresa_id")
+  clienteId      String   @map("cliente_id")
+  nome           String   @db.VarChar(120)
+  cargo          String?  @db.VarChar(80)
+  telefone       String?  @db.VarChar(30)
+  celular        String?  @db.VarChar(30)
+  email          String?  @db.VarChar(200)
+  aniversario    String?  @db.VarChar(10)
+  recebeOrcamento Boolean @default(false) @map("recebe_orcamento")
+  recebeNfe      Boolean  @default(false) @map("recebe_nfe")
+  recebeCobranca Boolean  @default(false) @map("recebe_cobranca")
+  observacao     String?  @db.VarChar(300)
+  ativo          Boolean  @default(true)
+  codigoOrigem   Int?     @map("codigo_origem")
+  criadoEm       DateTime @default(now()) @map("criado_em")
+  atualizadoEm   DateTime @updatedAt @map("atualizado_em")
+
+  @@index([empresaId, clienteId])
+  @@map("cliente_contato")
 }

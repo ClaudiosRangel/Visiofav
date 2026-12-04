@@ -19,6 +19,62 @@ const camposFiscaisClienteSchema = z.object({
   emailNfe: z.string().trim().max(200).nullable().optional(),
 })
 
+const texto = (n: number) => z.string().trim().max(n).nullable().optional()
+const idOpcional = z.string().uuid().nullable().optional().or(z.literal('').transform(() => null))
+
+/** Cadastro complementar: classificação, Entrega, Cobrança, Comercial e Faturamento. Todos opcionais. */
+const camposComplementaresSchema = z.object({
+  celular: texto(20),
+  fax: texto(20),
+  site: texto(200),
+  naoContribuinteIpi: z.boolean().optional(),
+  clientePrincipal: z.boolean().optional(),
+  agencia: z.boolean().optional(),
+  clienteTemporario: z.boolean().optional(),
+  agrupamento: z.enum(['SEM', 'MATRIZ', 'COLIGADA']).optional(),
+  clienteMatrizId: idOpcional,
+  codigoExterno: texto(40),
+  entregaNaTransportadora: z.boolean().optional(),
+  bancoCobranca: texto(10),
+  contatoCobrancaId: idOpcional,
+  transportadoraId: idOpcional,
+  prazoPagamentoPadraoId: idOpcional,
+  contatoOrcamentoId: idOpcional,
+  codigoContabil: texto(40),
+  prazoProducaoDias: z.number().int().min(0).max(3650).nullable().optional(),
+  excedenteOpPerc: z.number().min(0).max(100).nullable().optional(),
+  excedenteFatPerc: z.number().min(0).max(100).nullable().optional(),
+  naoAbaterExcedente: z.boolean().optional(),
+  creditoRestrito: z.boolean().optional(),
+  limiteCredito: z.number().min(0).nullable().optional(),
+  validadeCredito: z.coerce.date().nullable().optional(),
+  localidadeFrete: texto(80),
+  incentivoSuframaIpi: z.boolean().optional(),
+  ipiCst: texto(2),
+  ipiEnquadramento: texto(3),
+  enviarEmailNfe: z.boolean().optional(),
+  emailNfeDanfe: z.boolean().optional(),
+  emailNfeXml: z.boolean().optional(),
+  contatoNfeId: idOpcional,
+})
+
+/** Os ids vinculados (matriz, transportadora, prazo, contatos) precisam ser da mesma empresa. */
+async function validarVinculos(empresaId: string, clienteId: string | null, d: Record<string, any>): Promise<string | null> {
+  if (d.clienteMatrizId) {
+    if (d.clienteMatrizId === clienteId) return 'O cliente não pode ser a própria matriz'
+    if (!(await prisma.cliente.findFirst({ where: { id: d.clienteMatrizId, empresaId }, select: { id: true } }))) return 'Cliente matriz não encontrado'
+  }
+  if (d.transportadoraId && !(await prisma.transportadora.findFirst({ where: { id: d.transportadoraId, empresaId }, select: { id: true } }))) return 'Transportadora não encontrada'
+  if (d.prazoPagamentoPadraoId && !(await prisma.condicaoPagamentoComercial.findFirst({ where: { id: d.prazoPagamentoPadraoId, empresaId }, select: { id: true } }))) return 'Condição de pagamento não encontrada'
+  for (const campo of ['contatoCobrancaId', 'contatoOrcamentoId', 'contatoNfeId']) {
+    if (!d[campo]) continue
+    if (!clienteId) return 'Os contatos padrão só podem ser escolhidos depois de cadastrar os contatos do cliente'
+    const ok = await prisma.clienteContato.findFirst({ where: { id: d[campo], empresaId, clienteId }, select: { id: true } })
+    if (!ok) return 'Contato não pertence a este cliente'
+  }
+  return null
+}
+
 export async function clienteRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
 
@@ -96,7 +152,7 @@ export async function clienteRoutes(app: FastifyInstance) {
       observacao: z.string().max(1000).optional().nullable(),
       // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
       icmsDiferimento: z.boolean().optional(),
-    }).merge(camposFiscaisClienteSchema)
+    }).merge(camposFiscaisClienteSchema).merge(camposComplementaresSchema)
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(
       (data) => {
@@ -118,6 +174,9 @@ export async function clienteRoutes(app: FastifyInstance) {
       })
       if (!rota) return reply.status(422).send({ message: 'Rota não encontrada ou não pertence a esta empresa' })
     }
+
+    const erroVinculo = await validarVinculos(user.empresaId, null, data)
+    if (erroVinculo) return reply.status(422).send({ message: erroVinculo })
 
     return reply.status(201).send(await prisma.cliente.create({ data: { ...data, empresaId: user.empresaId } }))
   })
@@ -148,7 +207,7 @@ export async function clienteRoutes(app: FastifyInstance) {
       observacao: z.string().max(1000).optional().nullable(),
       // Diferimento total do ICMS nas vendas internas (a NF-e sai com CST 51).
       icmsDiferimento: z.boolean().optional(),
-    }).merge(camposFiscaisClienteSchema)
+    }).merge(camposFiscaisClienteSchema).merge(camposComplementaresSchema)
 
     const schema = baseSchema.merge(coordenadasOptionalSchema.innerType()).refine(
       (data) => {
@@ -173,6 +232,8 @@ export async function clienteRoutes(app: FastifyInstance) {
     // Isolamento por empresa: só altera cliente da empresa do usuário.
     const doUsuario = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId }, select: { id: true } })
     if (!doUsuario) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    const erroVinculo = await validarVinculos(user.empresaId as string, id, data)
+    if (erroVinculo) return reply.status(422).send({ message: erroVinculo })
     const updated = await prisma.cliente.update({ where: { id }, data })
 
     // Invalidar sequências de entrega quando coordenadas são alteradas
@@ -232,13 +293,99 @@ export async function clienteRoutes(app: FastifyInstance) {
   })
 
   app.patch('/:id/inativar', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const doUsuario = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId }, select: { id: true } })
+    if (!doUsuario) return reply.status(404).send({ message: 'Cliente não encontrado' })
     return prisma.cliente.update({ where: { id }, data: { status: false } })
   })
 
   app.delete('/:id', async (request, reply) => {
+    const user = request.user as { empresaId?: string }
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
-    await prisma.cliente.delete({ where: { id } })
+    const doUsuario = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId }, select: { id: true } })
+    if (!doUsuario) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    await prisma.$transaction([
+      prisma.clienteEndereco.deleteMany({ where: { clienteId: id, empresaId: user.empresaId } }),
+      prisma.clienteContato.deleteMany({ where: { clienteId: id, empresaId: user.empresaId } }),
+      prisma.cliente.delete({ where: { id } }),
+    ])
     return reply.status(204).send()
+  })
+
+  // ── Endereços de entrega/cobrança e contatos (lista inteira substituída a cada gravação) ──
+  const enderecoSchema = z.object({
+    tipo: z.enum(['ENTREGA', 'COBRANCA']),
+    descricao: texto(80), cnpj: texto(20), inscEstadual: texto(20), contato: texto(100), telefone: texto(30),
+    logradouro: texto(200), numero: texto(20), complemento: texto(100), bairro: texto(100), cidade: texto(100),
+    codigoMunicipio: texto(7), uf: texto(2), cep: texto(10), padrao: z.boolean().optional(), ativo: z.boolean().optional(),
+  })
+  const contatoSchema = z.object({
+    id: z.string().uuid().optional(),
+    nome: z.string().trim().min(1, 'Nome do contato é obrigatório').max(120),
+    cargo: texto(80), telefone: texto(30), celular: texto(30), email: texto(200), aniversario: texto(10),
+    recebeOrcamento: z.boolean().optional(), recebeNfe: z.boolean().optional(), recebeCobranca: z.boolean().optional(),
+    observacao: texto(300), ativo: z.boolean().optional(),
+  })
+
+  async function clienteDaEmpresa(request: any) {
+    const user = request.user as { empresaId?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    if (!user.empresaId) return null
+    const c = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId }, select: { id: true } })
+    return c ? { clienteId: c.id, empresaId: user.empresaId } : null
+  }
+
+  app.get('/:id/enderecos', async (request, reply) => {
+    const ctx = await clienteDaEmpresa(request)
+    if (!ctx) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    return prisma.clienteEndereco.findMany({ where: ctx, orderBy: [{ tipo: 'asc' }, { padrao: 'desc' }, { criadoEm: 'asc' }] })
+  })
+
+  app.put('/:id/enderecos', async (request, reply) => {
+    const ctx = await clienteDaEmpresa(request)
+    if (!ctx) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    const { enderecos } = z.object({ enderecos: z.array(enderecoSchema).max(100) }).parse(request.body)
+    // Só um padrão por tipo: o primeiro marcado (ou o primeiro da lista).
+    const marcados = new Set<string>()
+    const linhas = enderecos.map((e) => ({ ...e, padrao: !!e.padrao }))
+    for (const tipo of ['ENTREGA', 'COBRANCA']) {
+      const doTipo = linhas.filter((l) => l.tipo === tipo)
+      const p = doTipo.find((l) => l.padrao) ?? doTipo[0]
+      for (const l of doTipo) l.padrao = l === p
+      if (p) marcados.add(tipo)
+    }
+    await prisma.$transaction([
+      prisma.clienteEndereco.deleteMany({ where: ctx }),
+      prisma.clienteEndereco.createMany({ data: linhas.map((l) => ({ ...l, ...ctx, origem: 'MANUAL' })) }),
+    ])
+    return prisma.clienteEndereco.findMany({ where: ctx, orderBy: [{ tipo: 'asc' }, { padrao: 'desc' }, { criadoEm: 'asc' }] })
+  })
+
+  app.get('/:id/contatos', async (request, reply) => {
+    const ctx = await clienteDaEmpresa(request)
+    if (!ctx) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    return prisma.clienteContato.findMany({ where: ctx, orderBy: { nome: 'asc' } })
+  })
+
+  app.put('/:id/contatos', async (request, reply) => {
+    const ctx = await clienteDaEmpresa(request)
+    if (!ctx) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    const { contatos } = z.object({ contatos: z.array(contatoSchema).max(200) }).parse(request.body)
+    // Mantém o id dos contatos existentes (são referenciados como contato padrão no cliente).
+    const existentes = await prisma.clienteContato.findMany({ where: ctx, select: { id: true } })
+    const idsExistentes = new Set(existentes.map((e) => e.id))
+    const manter = contatos.filter((c) => c.id && idsExistentes.has(c.id))
+    const remover = [...idsExistentes].filter((id) => !manter.some((m) => m.id === id))
+    await prisma.$transaction([
+      prisma.clienteContato.deleteMany({ where: { ...ctx, id: { in: remover } } }),
+      ...manter.map(({ id, ...d }) => prisma.clienteContato.update({ where: { id: id! }, data: d })),
+      prisma.clienteContato.createMany({ data: contatos.filter((c) => !c.id || !idsExistentes.has(c.id)).map(({ id: _id, ...d }) => ({ ...d, ...ctx })) }),
+      // Contato padrão removido deixa de ser padrão.
+      prisma.cliente.updateMany({ where: { id: ctx.clienteId, empresaId: ctx.empresaId, contatoCobrancaId: { in: remover } }, data: { contatoCobrancaId: null } }),
+      prisma.cliente.updateMany({ where: { id: ctx.clienteId, empresaId: ctx.empresaId, contatoOrcamentoId: { in: remover } }, data: { contatoOrcamentoId: null } }),
+      prisma.cliente.updateMany({ where: { id: ctx.clienteId, empresaId: ctx.empresaId, contatoNfeId: { in: remover } }, data: { contatoNfeId: null } }),
+    ])
+    return prisma.clienteContato.findMany({ where: ctx, orderBy: { nome: 'asc' } })
   })
 }
