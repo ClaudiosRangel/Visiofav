@@ -11,6 +11,11 @@ const prismaMock = vi.hoisted(() => ({
   $transaction: vi.fn(),
 }))
 vi.mock('../../../lib/prisma', () => ({ prisma: prismaMock }))
+// Nº vem da série padrão (mesma regra do "Novo Orçamento").
+vi.mock('../cadastros/serie-documento.service', () => ({
+  proximoNumeroOrcamentoLivre: vi.fn().mockResolvedValue({ serieId: 'serie-1', serie: '', numero: 41 }),
+  dataOrcamentoHoje: () => new Date('2026-12-05T00:00:00.000Z'),
+}))
 
 import { criarOrcamentoDePedidoProposta } from './encaminhar-orcamento.service'
 
@@ -65,6 +70,8 @@ describe('criarOrcamentoDePedidoProposta (golden)', () => {
     expect(dataOrc.pedidoPropostaId).toBe(PEDIDO)
     expect(dataOrc.tipoEmbalagemId).toBe('tipo-1')
     expect(dataOrc.numero).toBe(41)
+    expect(dataOrc.serieId).toBe('serie-1')
+    expect(dataOrc.dataOrcamento).toEqual(new Date('2026-12-05T00:00:00.000Z'))
     expect(dataOrc.medidas).toMatchObject({ P: 190, L: 100, A: 40 })
 
     // RFQ transicionado para ENVIADO_ORCAMENTO

@@ -56,6 +56,7 @@ import {
   ORIGEM_ORCAMENTO,
 } from './cadastros/serie-documento.service'
 import { especificacaoPlanoSchema } from './hierarquia/especificacao-plano'
+import { sugestaoItemDoPedidoProposta } from './pedido-proposta/sugestao-item.service'
 import { aplicarCamadasAoResultado } from './camadas-plano'
 import { resolverEstrutura } from './hierarquia/dados-item.service'
 import { aplicarTiragemEscolhida, itensComTiragens, pendenciasDeEscolha } from './hierarquia/aprovacao-tiragem'
@@ -3776,6 +3777,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         //    nunca omit (padrão do projeto p/ não materializar JSONs grandes).
         serie: true,
         dataOrcamento: true,
+        pedidoPropostaId: true,
         custoProducaoConsolidado: true,
         valorTotalConsolidado: true,
         // Imagem da faca do produto (dataURL/base64) — exibida no detalhe.
@@ -3879,16 +3881,27 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // Observação do cliente (paridade — alerta destacado no topo + proposta PDF).
     // Lookup por empresaId EXPLÍCITO (steering ATENCAO §2.1). String|null.
     let clienteObservacao: string | null = null
+    let clienteCodigo: string | null = null
     const clienteIdOrc = (orcamento as { clienteId?: string | null }).clienteId ?? null
     if (clienteIdOrc) {
       const cliente = await prisma.cliente.findFirst({
         where: { id: clienteIdOrc, empresaId: user.empresaId },
-        select: { observacao: true },
+        select: { observacao: true, codigoCalcgraf: true, codigoExterno: true },
       })
       clienteObservacao = cliente?.observacao ?? null
+      clienteCodigo = cliente?.codigoCalcgraf != null ? String(cliente.codigoCalcgraf) : cliente?.codigoExterno?.trim() || null
     }
 
-    return { ...orcamento, produtoNome, imagemProdutoUrl, calculoOrigem: calculoOrigemInfo, clienteObservacao }
+    // Orçamento vindo de um Pedido/Proposta do representante: dados para o item novo nascer preenchido.
+    let sugestaoItemPedido: Awaited<ReturnType<typeof sugestaoItemDoPedidoProposta>> = null
+    const pedidoPropostaIdOrc = (orcamento as { pedidoPropostaId?: string | null }).pedidoPropostaId ?? null
+    if (pedidoPropostaIdOrc) {
+      try {
+        sugestaoItemPedido = await sugestaoItemDoPedidoProposta(user.empresaId, pedidoPropostaIdOrc)
+      } catch { /* sem sugestão, o item abre em branco */ }
+    }
+
+    return { ...orcamento, produtoNome, imagemProdutoUrl, calculoOrigem: calculoOrigemInfo, clienteObservacao, clienteCodigo, sugestaoItemPedido }
   })
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -4406,6 +4419,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { id, empresaId: user.empresaId },
       select: {
         id: true, status: true, etapaCalculo: true, validadeAte: true, precoVenda: true, resultadoCalculo: true,
+        pedidoPropostaId: true,
         // Multi-item: o valor pode estar no consolidado + itens (orçamento de
         // repetição puxado de cálculo não preenche precoVenda/resultadoCalculo
         // do cabeçalho — o preço vive nos itens).
@@ -4423,7 +4437,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // (etapaCalculo == null) seguem sem essa trava — não-regressão.
     if (orcamento.etapaCalculo && orcamento.etapaCalculo !== 'VALIDADO') {
       return reply.status(400).send({
-        message: 'O cálculo precisa ser validado (assinado) antes de enviar a proposta ao cliente.',
+        message: orcamento.pedidoPropostaId
+          ? 'Conclua o orçamento (botão "Concluir Orçamento") antes de enviar a proposta ao cliente.'
+          : 'O cálculo precisa ser validado (assinado) antes de enviar a proposta ao cliente.',
         code: 'CALCULO_NAO_VALIDADO',
       })
     }

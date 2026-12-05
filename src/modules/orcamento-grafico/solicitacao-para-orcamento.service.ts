@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma'
+import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from './cadastros/serie-documento.service'
 
 /**
  * Integração Solicitação do Representante → Orçamento Gráfico (Opção A).
@@ -133,14 +134,6 @@ export async function criarOrcamentoGraficoDeSolicitacao(
   if (solicitacao.acabamentos) obsPartes.push(`Acabamentos solicitados: ${solicitacao.acabamentos}`)
   if (solicitacao.observacoes) obsPartes.push(solicitacao.observacoes)
 
-  // Número sequencial do orçamento gráfico
-  const ultimo = await prisma.orcamentoGrafico.findFirst({
-    where: { empresaId },
-    orderBy: { numero: 'desc' },
-    select: { numero: true },
-  })
-  const numero = (ultimo?.numero ?? 0) + 1
-
   // Prazo escolhido no Portal (a solicitação guarda a descrição): casa com o cadastro do Comercial.
   const prazoTexto = solicitacao.prazoPagamento?.trim() || null
   const prazoCadastro = prazoTexto
@@ -150,11 +143,17 @@ export async function criarOrcamentoGraficoDeSolicitacao(
       })
     : null
 
-  const orcamento = await prisma.orcamentoGrafico.create({
+  // Nº = próximo da série padrão (mesma regra do "Novo Orçamento"), com série e data gravadas.
+  const orcamento = await prisma.$transaction(async (tx) => {
+    const reserva = await proximoNumeroOrcamentoLivre(tx, empresaId, null)
+    return tx.orcamentoGrafico.create({
     data: {
       empresaId,
-      numero,
+      numero: reserva.numero,
       versao: 1,
+      serieId: reserva.serieId,
+      serie: reserva.serie || null,
+      dataOrcamento: dataOrcamentoHoje(),
       clienteId: solicitacao.clienteId ?? null,
       clienteNome: solicitacao.clienteNome ?? null,
       vendedorId: solicitacao.vendedorId ?? null,
@@ -172,6 +171,7 @@ export async function criarOrcamentoGraficoDeSolicitacao(
       criadoPorId: usuarioId,
     },
     select: { id: true, numero: true },
+  })
   })
 
   // Vincular e transicionar a solicitação para EM_ORCAMENTO (+ carimbo)

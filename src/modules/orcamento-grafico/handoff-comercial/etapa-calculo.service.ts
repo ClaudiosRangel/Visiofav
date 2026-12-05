@@ -136,6 +136,34 @@ export async function assinarValidacao(
   return { id: orc.id, etapaCalculo: 'VALIDADO' as const, validadoPor: usuario.nome }
 }
 
+/**
+ * "Concluir Orçamento" do fluxo do pedido: uma ação só fecha o cálculo e a etapa do processo.
+ * AGUARDANDO/EM_CALCULO/VALIDAR → VALIDADO (quem conclui fica como validador). Exige o cálculo
+ * atualizado (prazo/recalcular). Já VALIDADO ou fora do fluxo (null): nada a fazer.
+ * `apenasConferir` só faz as verificações (antes de avançar a etapa do processo).
+ */
+export async function concluirCalculoComOrcamento(
+  empresaId: string,
+  id: string,
+  usuarioId: string,
+  apenasConferir = false,
+): Promise<void> {
+  const orc = await prisma.orcamentoGrafico.findFirst({
+    where: { id, empresaId },
+    select: { id: true, status: true, etapaCalculo: true },
+  })
+  if (!orc) throw new EtapaCalculoError(404, 'Orçamento não encontrado')
+  const etapa = (orc.etapaCalculo as EtapaCalculo | null) ?? null
+  // Já validado, fora do fluxo ou já enviado/aprovado: o cálculo não muda.
+  if (etapa === null || etapa === 'VALIDADO' || orc.status !== 'RASCUNHO') return
+  await exigirRecalculado(empresaId, orc.id)
+  if (apenasConferir) return
+  await prisma.orcamentoGrafico.updateMany({
+    where: { id: orc.id, empresaId, etapaCalculo: etapa },
+    data: { etapaCalculo: 'VALIDADO', validadoPorId: usuarioId, validadoEm: new Date() },
+  })
+}
+
 /** VALIDAR → EM_CALCULO ou VALIDADO → EM_CALCULO: devolve/reabre para ajuste. */
 export async function reabrirCalculo(empresaId: string, id: string) {
   const orc = await carregar(empresaId, id)

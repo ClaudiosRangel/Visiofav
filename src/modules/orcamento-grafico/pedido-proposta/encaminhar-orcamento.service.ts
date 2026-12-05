@@ -15,6 +15,7 @@
 import { prisma } from '../../../lib/prisma'
 import { PedidoPropostaError } from './pedido-proposta-estado.service'
 import { aoCriarOrcamento } from './pedido-integracoes.service'
+import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from '../cadastros/serie-documento.service'
 
 /** Normaliza texto p/ comparação: minúsculas, sem acento, trim. */
 function normalizar(texto: string): string {
@@ -201,22 +202,19 @@ export async function criarOrcamentoDePedidoProposta(
   if (rfq.acabamentos) obsPartes.push(`Acabamentos solicitados: ${rfq.acabamentos}`)
   if (rfq.observacoes) obsPartes.push(rfq.observacoes)
 
-  // Número sequencial do orçamento gráfico.
-  const ultimo = await prisma.orcamentoGrafico.findFirst({
-    where: { empresaId },
-    orderBy: { numero: 'desc' },
-    select: { numero: true },
-  })
-  const numeroOrc = (ultimo?.numero ?? 0) + 1
-
   // Transação atômica: cria orçamento + vincula + transiciona o RFQ. Falha em
   // qualquer passo → rollback (sem orçamento órfão, estado do RFQ inalterado).
   const result = await prisma.$transaction(async (tx) => {
+    // Nº = próximo da série padrão (mesma regra do "Novo Orçamento"), com série e data gravadas.
+    const reserva = await proximoNumeroOrcamentoLivre(tx, empresaId, null)
     const orc = await tx.orcamentoGrafico.create({
       data: {
         empresaId,
-        numero: numeroOrc,
+        numero: reserva.numero,
         versao: 1,
+        serieId: reserva.serieId,
+        serie: reserva.serie || null,
+        dataOrcamento: dataOrcamentoHoje(),
         clienteId: rfq.clienteId ?? null,
         clienteNome: rfq.clienteNome ?? null,
         vendedorId: rfq.vendedorId ?? null,

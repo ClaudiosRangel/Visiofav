@@ -127,6 +127,17 @@ export async function reservarNumeroSerie(db: Db, empresaId: string, serieId: st
   return Number(numero)
 }
 
+/** Data do orçamento padrão: dia corrente em America/Sao_Paulo, como meia-noite UTC do dia. */
+export function dataOrcamentoHoje(agora: Date = new Date()): Date {
+  const dia = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(agora)
+  return new Date(`${dia}T00:00:00.000Z`)
+}
+
 /** Resolve a série e reserva o Nº numa única chamada (usar dentro da transação). */
 export async function proximoNumeroOrcamento(
   db: Db,
@@ -136,4 +147,27 @@ export async function proximoNumeroOrcamento(
   const s = await resolverSerieOrcamento(db, empresaId, serieId)
   const numero = await reservarNumeroSerie(db, empresaId, s.id)
   return { serieId: s.id, serie: s.nome, numero }
+}
+
+/**
+ * Igual a `proximoNumeroOrcamento`, mas pula Nº já usado na série (contador atrás dos
+ * orçamentos gravados por fluxos antigos). Usado pelos fluxos automáticos, que não
+ * repetem a transação em caso de colisão.
+ */
+export async function proximoNumeroOrcamentoLivre(
+  db: Db,
+  empresaId: string,
+  serieId?: string | null,
+): Promise<{ serieId: string; serie: string; numero: number }> {
+  const r = await proximoNumeroOrcamento(db, empresaId, serieId)
+  let numero = r.numero
+  for (let i = 0; i < 1000; i++) {
+    const usado = await db.orcamentoGrafico.findFirst({
+      where: { empresaId, serieId: r.serieId, numero },
+      select: { id: true },
+    })
+    if (!usado) return { ...r, numero }
+    numero = await reservarNumeroSerie(db, empresaId, r.serieId)
+  }
+  throw new SerieDocumentoError(400, 'Não foi possível reservar um número livre na série do orçamento.')
 }

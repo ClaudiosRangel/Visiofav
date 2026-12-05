@@ -24,6 +24,7 @@ import {
   setoresBloqueados,
 } from './fluxo-operacao.motor'
 import { obterFluxo } from './fluxo-operacao.service'
+import { concluirCalculoComOrcamento, EtapaCalculoError } from '../handoff-comercial/etapa-calculo.service'
 
 export const FLUXO_CONCLUIDO = 'CONCLUIDO' as const
 export type EtapaAtualPedido = EtapaFluxo | typeof FLUXO_CONCLUIDO
@@ -197,11 +198,11 @@ export async function exigirEtapasConcluidasParaLiberarPedidoVenda(empresaId: st
 }
 
 /**
- * "Concluir Orçamento": o cálculo precisa estar pronto. Exige orçamento vinculado, valor consolidado
- * maior que zero e que o cálculo não esteja mais na fila/em cálculo (AGUARDANDO/EM_CALCULO).
- * Orçamento avulso/legado (etapaCalculo null) só precisa do valor.
+ * "Concluir Orçamento": uma ação só conclui o cálculo e a etapa do processo. Exige orçamento
+ * vinculado, valor consolidado maior que zero e cálculo atualizado. Devolve o id do orçamento
+ * para o cálculo ser marcado como concluído (validado) depois que a etapa avançar.
  */
-async function exigirOrcamentoConcluivel(empresaId: string, pedidoId: string): Promise<void> {
+async function exigirOrcamentoConcluivel(empresaId: string, pedidoId: string, usuarioId: string): Promise<string> {
   const p = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId },
     select: { orcamentoGraficoId: true },
@@ -214,12 +215,16 @@ async function exigirOrcamentoConcluivel(empresaId: string, pedidoId: string): P
     select: { etapaCalculo: true, valorTotalConsolidado: true },
   })
   if (!orc) throw new FluxoOperacaoError(409, 'Orçamento vinculado não encontrado.', 'ORCAMENTO_AUSENTE')
-  if (orc.etapaCalculo === 'AGUARDANDO' || orc.etapaCalculo === 'EM_CALCULO') {
-    throw new FluxoOperacaoError(409, 'Finalize o cálculo (envie para validação) antes de concluir o orçamento.', 'CALCULO_EM_ABERTO')
-  }
   if (!(Number(orc.valorTotalConsolidado ?? 0) > 0)) {
-    throw new FluxoOperacaoError(409, 'O orçamento ainda não tem valor calculado.', 'ORCAMENTO_SEM_VALOR')
+    throw new FluxoOperacaoError(409, 'O orçamento ainda não tem valor calculado. Calcule e salve o item antes de concluir.', 'ORCAMENTO_SEM_VALOR')
   }
+  try {
+    await concluirCalculoComOrcamento(empresaId, p.orcamentoGraficoId, usuarioId, true)
+  } catch (e) {
+    if (e instanceof EtapaCalculoError) throw new FluxoOperacaoError(e.statusCode, e.message, e.code ?? 'CALCULO_PENDENTE')
+    throw e
+  }
+  return p.orcamentoGraficoId
 }
 
 /**
@@ -240,7 +245,7 @@ export async function concluirEtapaAtual(
     throw new FluxoOperacaoError(409, 'O fluxo deste pedido já foi concluído.', 'FLUXO_CONCLUIDO')
   }
   const atual = ctx.etapaAtual as EtapaFluxo
-  if (atual === 'ORCAMENTO') await exigirOrcamentoConcluivel(empresaId, pedidoId)
+  const orcamentoConcluir = atual === 'ORCAMENTO' ? await exigirOrcamentoConcluivel(empresaId, pedidoId, usuarioId) : null
   const novo: EtapaAtualPedido = ctx.proxima ?? FLUXO_CONCLUIDO
   // Update condicional: evita dupla conclusao concorrente.
   const r = await prisma.pedidoProposta.updateMany({
@@ -252,6 +257,8 @@ export async function concluirEtapaAtual(
   }
   // Orçamento concluído: registra para o PCP acompanhar (Pedidos em Andamento). Mantém a 1ª data.
   if (atual === 'ORCAMENTO') {
+    // O cálculo fica concluído junto (libera o envio da proposta).
+    if (orcamentoConcluir) await concluirCalculoComOrcamento(empresaId, orcamentoConcluir, usuarioId)
     await prisma.pedidoProposta.updateMany({
       where: { id: pedidoId, empresaId, orcamentoConcluidoEm: null },
       data: { orcamentoConcluidoEm: new Date() },

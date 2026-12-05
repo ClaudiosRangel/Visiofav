@@ -5,6 +5,7 @@
  * explícito em toda query.
  */
 import { prisma } from '../../../lib/prisma'
+import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from '../cadastros/serie-documento.service'
 import { registrarEvento } from './servico-eventos.service'
 import { operacaoDoPedido } from '../fluxo-operacao/fluxo-operacao.motor'
 import { caminhoPreImpressao, setorDe, isTerminal, type Situacao, type TipoPedido } from './status-fiel.motor'
@@ -332,14 +333,16 @@ export async function solicitarPreCalculo(
 
   const agora = new Date()
   await prisma.$transaction(async (tx) => {
-    const ultimo = await tx.orcamentoGrafico.findFirst({ where: { empresaId }, orderBy: { numero: 'desc' }, select: { numero: true } })
-    const numeroOrc = (ultimo?.numero ?? 0) + 1
+    const reserva = await proximoNumeroOrcamentoLivre(tx, empresaId, null)
 
     const orc = await tx.orcamentoGrafico.create({
       data: {
         empresaId,
-        numero: numeroOrc,
+        numero: reserva.numero,
         versao: 1,
+        serieId: reserva.serieId,
+        serie: reserva.serie || null,
+        dataOrcamento: dataOrcamentoHoje(),
         clienteId: r.clienteId ?? null,
         clienteNome: r.clienteNome ?? null,
         vendedorId: r.vendedorId ?? null,
