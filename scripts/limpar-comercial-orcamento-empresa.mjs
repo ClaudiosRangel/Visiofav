@@ -36,6 +36,11 @@ const TABELAS = [
   ['plano_calculo_grafico', `SELECT pl.* FROM plano_calculo_grafico pl JOIN item_orcamento_grafico i ON i.id=pl.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
   ['item_tiragem_orcamento_grafico', `SELECT t.* FROM item_tiragem_orcamento_grafico t JOIN item_orcamento_grafico i ON i.id=t.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
   ['historico_troca_suporte', `SELECT h.* FROM historico_troca_suporte h JOIN item_orcamento_grafico i ON i.id=h.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
+  ['folha_calculo_grafico', `SELECT f.* FROM folha_calculo_grafico f JOIN item_orcamento_grafico i ON i.id=f.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
+  ['atividade_folha_grafico', `SELECT a.* FROM atividade_folha_grafico a JOIN item_orcamento_grafico i ON i.id=a.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
+  // Sem FK: apagados explicitamente.
+  ['orcamento_grafico_agente', `SELECT * FROM orcamento_grafico_agente WHERE empresa_id=$1`],
+  ['log_valor_orcamento_grafico', `SELECT l.* FROM log_valor_orcamento_grafico l JOIN orcamento_grafico o ON o.id=l.orcamento_id WHERE o.empresa_id=$1`],
 ]
 
 const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
@@ -68,6 +73,8 @@ try {
   await c.query(`UPDATE orcamento_grafico SET pedido_proposta_id=NULL WHERE empresa_id=$1`, [empresaId])
   const r1 = await c.query(`DELETE FROM solicitacao_orcamento_rep WHERE empresa_id=$1`, [empresaId])
   const r2 = await c.query(`DELETE FROM pedido_proposta WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM orcamento_grafico_agente WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM log_valor_orcamento_grafico WHERE orcamento_id IN (SELECT id FROM orcamento_grafico WHERE empresa_id=$1)`, [empresaId])
   const r3 = await c.query(`DELETE FROM orcamento_grafico WHERE empresa_id=$1`, [empresaId])
   console.log(`Apagados: solicitações ${r1.rowCount}, pedidos/propostas ${r2.rowCount}, orçamentos ${r3.rowCount}`)
 
