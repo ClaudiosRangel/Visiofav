@@ -110,34 +110,16 @@ export class NFeEmissaoService {
     // documento fiscal é CRT 3 — regime normal; CRT 2 é Simples com excesso de sublimite).
     dadosNFe.emitente.crt = await crtDaEmpresa(empresaId)
 
-    // 0. Saneia máscaras/IE "ISENTO" e bloqueia antes de transmitir o que a SEFAZ rejeitaria (cadastro incompleto).
-    const dadosSaneados = sanearDadosNFe(dadosNFe)
-    const pendencias = pendenciasCadastroNFe(dadosSaneados)
-    const errosGerais = validarNFe(dadosSaneados).erros.filter((e) => e.severidade === 'erro')
-    if (pendencias.length > 0 || errosGerais.length > 0) {
-      const lista = [...pendencias.map((p) => p.mensagem), ...errosGerais.map((e) => e.mensagem)]
+    // 0–3. Saneamento, pendências de cadastro, impostos, XML e validação (o mesmo caminho da pré-visualização).
+    const montada = await this.montarNFe(empresaId, dadosNFe)
+    if (montada.pendencias.length > 0) {
       throw new ErroFiscal(
         CodigoErroFiscal.CAMPOS_OBRIGATORIOS_AUSENTES,
-        `Corrija o cadastro antes de emitir: ${lista.join('; ')}`,
-        { erros: [...pendencias, ...errosGerais.map((e) => ({ campo: e.campo, mensagem: e.mensagem }))] },
+        `Corrija o cadastro antes de emitir: ${montada.pendencias.map((p) => p.mensagem).join('; ')}`,
+        { erros: montada.pendencias },
       )
     }
-
-    // 1. Ratear frete/seguro/outras nos itens e calcular tributos (motor tributário)
-    const dadosRateados: DadosNFe = { ...dadosSaneados, itens: ratearAcessoriasNFe(dadosSaneados) }
-    const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId)
-    const dadosComTributos: DadosNFe = { ...dadosRateados, itens: itensComTributos }
-    // Reforma Tributária: grupo IBS/CBS por item conforme a configuração da empresa (NT 2025.002)
-    await aplicarReformaNaNFe(empresaId, dadosComTributos)
-
-    // 2. Gerar XML
-    const xmlGerado = buildNFeXml(dadosComTributos)
-
-    // Extrair chave de acesso do XML gerado
-    const chaveAcesso = this.extrairChaveAcesso(xmlGerado)
-
-    // 3. Validar XML contra schema XSD
-    const validacao = validarXML(xmlGerado, 'NFE')
+    const { dadosComTributos, xmlGerado, chaveAcesso, validacao } = montada as Required<typeof montada>
     if (!validacao.valido) {
       throw new ErroFiscal(
         CodigoErroFiscal.XML_INVALIDO_XSD,
@@ -224,7 +206,44 @@ export class NFeEmissaoService {
     }
   }
 
+  /**
+   * Pré-visualização: monta a NF-e exatamente como na emissão (saneamento, motor de impostos, rateio,
+   * reforma, XML e validação), mas NÃO assina, NÃO grava e NÃO transmite. Não exige certificado.
+   * Pendências de cadastro e erros de schema voltam na resposta em vez de interromper.
+   */
+  async preVisualizar(params: { empresaId: string; dadosNFe: DadosNFe }) {
+    const { empresaId, dadosNFe } = params
+    dadosNFe.emitente.crt = await crtDaEmpresa(empresaId)
+    return this.montarNFe(empresaId, dadosNFe, { continuarComPendencias: true })
+  }
+
   // === Métodos internos ===
+
+  /** Saneamento → pendências → impostos → reforma → XML → validação XSD. */
+  private async montarNFe(empresaId: string, dadosNFe: DadosNFe, opcoes: { continuarComPendencias?: boolean } = {}) {
+    // 0. Saneia máscaras/IE "ISENTO" e aponta o que a SEFAZ rejeitaria (cadastro incompleto).
+    const dadosSaneados = sanearDadosNFe(dadosNFe)
+    const pendencias: Array<{ campo: string; mensagem: string }> = [
+      ...pendenciasCadastroNFe(dadosSaneados),
+      ...validarNFe(dadosSaneados).erros.filter((e) => e.severidade === 'erro').map((e) => ({ campo: e.campo, mensagem: e.mensagem })),
+    ]
+    if (pendencias.length > 0 && !opcoes.continuarComPendencias) return { pendencias }
+
+    // 1. Ratear frete/seguro/outras nos itens e calcular tributos (motor tributário)
+    const dadosRateados: DadosNFe = { ...dadosSaneados, itens: ratearAcessoriasNFe(dadosSaneados) }
+    const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId)
+    const dadosComTributos: DadosNFe = { ...dadosRateados, itens: itensComTributos }
+    // Reforma Tributária: grupo IBS/CBS por item conforme a configuração da empresa (NT 2025.002)
+    await aplicarReformaNaNFe(empresaId, dadosComTributos)
+
+    // 2. Gerar XML e extrair a chave de acesso
+    const xmlGerado = buildNFeXml(dadosComTributos)
+    const chaveAcesso = this.extrairChaveAcesso(xmlGerado)
+
+    // 3. Validar XML contra schema XSD
+    const validacao = validarXML(xmlGerado, 'NFE')
+    return { pendencias, dadosComTributos, xmlGerado, chaveAcesso, validacao }
+  }
 
   /**
    * Calcula tributos para cada item da NF-e usando o motor tributário.

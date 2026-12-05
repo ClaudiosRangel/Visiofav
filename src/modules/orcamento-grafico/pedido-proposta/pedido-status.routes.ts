@@ -11,6 +11,7 @@ import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
 import { registrarEvento, solicitarTransicao } from './servico-eventos.service'
 import { publicarFichaDoPedido } from './pre-impressao.service'
 import { registrarAprovacaoEtapa } from './aprovacao-etapa.service'
+import { mensagemPendencias, pendenciasSiglaDoPedidoProposta } from '../handoff-comercial/sigla-item.service'
 import {
   StatusFielError,
   statusMacroDe,
@@ -124,6 +125,14 @@ export async function pedidoStatusRoutes(app: FastifyInstance) {
                 : 'podeVerComercial'
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, acao))) {
         return reply.status(403).send({ message: 'Sem permissão para esta transição.', code: 'PERMISSAO_NEGADA' })
+      }
+
+      // Proposta só vai para o cliente com a Sigla do Acabado definida em todos os itens.
+      if (destino === 'PROPOSTA_ENVIADA_AGUARDA_CLIENTE') {
+        const pendencias = await pendenciasSiglaDoPedidoProposta(user.empresaId, id)
+        if (pendencias.length) {
+          return reply.status(422).send({ message: mensagemPendencias(pendencias), code: 'SIGLA_OBRIGATORIA', pendencias })
+        }
       }
 
       const r = await solicitarTransicao({

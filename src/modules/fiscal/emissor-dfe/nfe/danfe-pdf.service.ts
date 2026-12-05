@@ -20,7 +20,7 @@ import { ErroFiscal, CodigoErroFiscal } from '../../erros'
 
 // === Tipos ===
 
-interface DanfeDocumento {
+export interface DanfeDocumento {
   id: string
   empresaId: string
   tipo: string
@@ -71,7 +71,7 @@ interface DanfeDocumento {
   itens: DanfeItem[]
 }
 
-interface DanfeItem {
+export interface DanfeItem {
   nItem: number
   codigoProd: string
   descricao: string
@@ -131,6 +131,14 @@ export class DanfePdfService {
   }
 
   /**
+   * DANFE de PRÉ-VISUALIZAÇÃO (nota ainda não assinada nem transmitida): mesmo layout, sem exigir
+   * autorização, com a marca "SEM VALOR FISCAL" em todas as páginas e o aviso no lugar do protocolo.
+   */
+  async gerarDanfePreVisualizacao(documento: DanfeDocumento, informacoes?: string | null): Promise<Buffer> {
+    return this.renderizarPdf(documento, { preVisualizacao: true, informacoes: informacoes ?? null })
+  }
+
+  /**
    * Busca o DocumentoFiscal com empresa e itens
    */
   private async buscarDocumento(documentoFiscalId: string, empresaId: string): Promise<DanfeDocumento> {
@@ -174,7 +182,10 @@ export class DanfePdfService {
   /**
    * Renderiza o PDF do DANFE usando pdfkit
    */
-  private async renderizarPdf(documento: DanfeDocumento): Promise<Buffer> {
+  private async renderizarPdf(
+    documento: DanfeDocumento,
+    opcoes: { preVisualizacao?: boolean; informacoes?: string | null } = {},
+  ): Promise<Buffer> {
     return new Promise(async (resolve, reject) => {
       try {
         const doc = new PDFDocument({
@@ -191,6 +202,19 @@ export class DanfePdfService {
         doc.on('data', (chunk: Buffer) => chunks.push(chunk))
         doc.on('end', () => resolve(Buffer.concat(chunks)))
         doc.on('error', (err: Error) => reject(err))
+        if (opcoes.preVisualizacao) {
+          const marca = () => {
+            doc.save()
+            doc.rotate(-35, { origin: [PAGE_WIDTH / 2, 420] })
+            doc.fontSize(46).font('Helvetica-Bold').fillColor('#c0392b').opacity(0.18)
+            doc.text('SEM VALOR FISCAL', 0, 360, { width: PAGE_WIDTH, align: 'center' })
+            doc.fontSize(22).text('PRÉ-VISUALIZAÇÃO', 0, 416, { width: PAGE_WIDTH, align: 'center' })
+            doc.restore()
+            doc.opacity(1).fillColor('black')
+          }
+          marca()
+          doc.on('pageAdded', marca)
+        }
 
         let y = MARGIN_TOP
 
@@ -213,7 +237,20 @@ export class DanfePdfService {
         y = this.renderizarTotais(doc, documento, y)
 
         // --- Protocolo de Autorização ---
-        this.renderizarProtocolo(doc, documento, y)
+        if (opcoes.preVisualizacao) {
+          if (y > 730) {
+            doc.addPage()
+            y = MARGIN_TOP
+          }
+          doc.fontSize(FONT_SIZE_HEADER).font('Helvetica-Bold').text('DADOS ADICIONAIS', MARGIN_LEFT, y)
+          y += LINE_HEIGHT + 2
+          doc.fontSize(FONT_SIZE_BODY).font('Helvetica')
+          doc.text('PRÉ-VISUALIZAÇÃO: nota não assinada e não transmitida à SEFAZ. Sem valor fiscal.', MARGIN_LEFT, y, { width: CONTENT_WIDTH })
+          y += LINE_HEIGHT
+          if (opcoes.informacoes) doc.text(opcoes.informacoes, MARGIN_LEFT, y, { width: CONTENT_WIDTH })
+        } else {
+          this.renderizarProtocolo(doc, documento, y)
+        }
 
         doc.end()
       } catch (err) {

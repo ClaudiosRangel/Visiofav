@@ -342,6 +342,24 @@ export async function emitirParaVenda(params: {
   empresaId: string
   pedidoVenda: PedidoVendaComItens
 }): Promise<EmissaoNFeResult> {
+  const dadosNFe = await montarDadosNFeDaVenda(params)
+  return nfeEmissaoService.emitir({ empresaId: params.empresaId, dadosNFe })
+}
+
+/**
+ * Pré-visualização da NF-e da venda: monta e calcula exatamente como a emissão, sem certificado,
+ * sem gravar e sem transmitir. O número da nota é o próximo da série (pode mudar até a emissão).
+ */
+export async function preVisualizarParaVenda(params: { empresaId: string; pedidoVenda: PedidoVendaComItens }) {
+  const dadosNFe = await montarDadosNFeDaVenda(params)
+  return nfeEmissaoService.preVisualizar({ empresaId: params.empresaId, dadosNFe })
+}
+
+/** Monta os dados da NF-e a partir do pedido (cliente, empresa, natureza, volumes, cobrança). */
+export async function montarDadosNFeDaVenda(params: {
+  empresaId: string
+  pedidoVenda: PedidoVendaComItens
+}): Promise<DadosNFe> {
   const { empresaId, pedidoVenda } = params
 
   // Validar transportadora: deve ter CNPJ e razão social se informada
@@ -560,13 +578,7 @@ export async function emitirParaVenda(params: {
     dadosNFe.pagamento = [{ formaPagamento: tPagAtual === '99' ? '15' : tPagAtual, valor: cobranca.valorOriginal }]
   }
 
-  // Emitir via nfeEmissaoService
-  const resultado = await nfeEmissaoService.emitir({
-    empresaId,
-    dadosNFe,
-  })
-
-  return resultado
+  return dadosNFe
 }
 
 /** UF e local de embarque da exportação (parâmetros `fiscal.exportacao.*`). Vazio = a emissão aponta a pendência. */
@@ -587,4 +599,5 @@ export async function configuracaoExportacao(empresaId: string) {
 export const vendaFiscalService = {
   montarDadosNFe,
   emitirParaVenda,
+  preVisualizarParaVenda,
 }

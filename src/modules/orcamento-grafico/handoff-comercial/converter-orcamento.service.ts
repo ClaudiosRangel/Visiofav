@@ -13,6 +13,7 @@
  */
 import { prisma } from '../../../lib/prisma'
 import { congelarComissoesDoPedido } from '../../comissao-agentes/comissao-agentes.service'
+import { mensagemPendencias, siglasDoOrcamento } from './sigla-item.service'
 import { resolverProdutoDoItemGrafico } from './sku-sob-demanda.service'
 import { amostraExigida, type ConfigAmostra } from './amostra.puro'
 import { avaliarGateMargem, type RegraGate } from './gate-margem.puro'
@@ -159,6 +160,12 @@ export async function converterOrcamentoEmPedido(
     }
   }
 
+  // Sigla do Acabado: o produto da sigla vira o item do pedido (e da NF-e). Sem sigla válida, não converte.
+  const siglas = await siglasDoOrcamento(empresaId, orcamentoId)
+  if (siglas.pendencias.length) {
+    throw new ConversaoError(422, mensagemPendencias(siglas.pendencias), 'SIGLA_OBRIGATORIA')
+  }
+
   // Monta a lista de itens a criar. Multi-item: um por ItemOrcamentoGrafico.
   // Single-item (legado, sem itens): um item a partir do cabeçalho.
   type ItemConverter = { produtoId: string | null; descricao: string | null; quantidade: number; valorTotal: number }
@@ -166,9 +173,10 @@ export async function converterOrcamentoEmPedido(
 
   if (orcamento.itens.length > 0) {
     for (const it of orcamento.itens) {
+      const doCadastro = siglas.produtoPorItem.get(it.id)
       itensParaConverter.push({
-        produtoId: null, // itens gráficos usam SKU sob demanda
-        descricao: it.descricao ?? it.tipoEmbalagem?.descricao ?? null,
+        produtoId: doCadastro?.id ?? null,
+        descricao: doCadastro?.nome ?? it.descricao ?? it.tipoEmbalagem?.descricao ?? null,
         quantidade: Number(it.quantidade) || 0,
         // Reforma Tributária aplicada: valor sem o IBS/CBS (a NF-e soma o tributo por fora).
         valorTotal: valorDoItemParaPedido(orcamento.reformaTributaria, it.id, Number(it.valorTotal) || 0),
@@ -176,7 +184,7 @@ export async function converterOrcamentoEmPedido(
     }
   } else {
     itensParaConverter.push({
-      produtoId: orcamento.produtoId ?? null,
+      produtoId: siglas.produtoPorItem.get('')?.id ?? orcamento.produtoId ?? null,
       descricao: orcamento.tipoEmbalagem?.descricao ?? orcamento.papelDescricao ?? null,
       quantidade: Number(orcamento.quantidade) || 0,
       valorTotal:

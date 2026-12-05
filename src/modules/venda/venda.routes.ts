@@ -7,6 +7,12 @@ import { vendaFiscalService } from '../fiscal/integracao/venda-fiscal.service'
 import { CodigoErroFiscal, ErroFiscal } from '../fiscal/erros'
 import { amarrarPosAutorizacaoNfe } from '../financeiro/gerar-titulo-de-documento.service'
 import { reconciliarPorVenda } from '../comissao-agentes/comissao-agentes.service'
+import {
+  PreVisualizacaoError,
+  danfePreVisualizacaoDoPedido,
+  pedidoParaFiscal as montarPedidoParaFiscal,
+  preVisualizarNFeDoPedido,
+} from '../fiscal/integracao/pre-visualizacao-nfe.service'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -54,6 +60,32 @@ export async function vendaRoutes(app: FastifyInstance) {
     ])
 
     return { data, total }
+  })
+
+  // POST /pre-visualizar — NF-e do pedido antes de emitir (bases, impostos, totais, XML, pendências).
+  // Não assina, não grava e não transmite: não precisa de certificado.
+  app.post('/pre-visualizar', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { pedidoVendaId } = z.object({ pedidoVendaId: z.string().uuid() }).parse(request.body)
+    try {
+      return await preVisualizarNFeDoPedido(user.empresaId, pedidoVendaId)
+    } catch (e) {
+      if (e instanceof PreVisualizacaoError) return reply.status(e.statusCode).send({ message: e.message })
+      throw e
+    }
+  })
+
+  // POST /pre-visualizar/danfe — DANFE em PDF com a marca "SEM VALOR FISCAL".
+  app.post('/pre-visualizar/danfe', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { pedidoVendaId } = z.object({ pedidoVendaId: z.string().uuid() }).parse(request.body)
+    try {
+      const pdf = await danfePreVisualizacaoDoPedido(user.empresaId, pedidoVendaId)
+      return reply.header('Content-Type', 'application/pdf').header('Content-Disposition', 'inline; filename="danfe-previsualizacao.pdf"').send(pdf)
+    } catch (e) {
+      if (e instanceof PreVisualizacaoError) return reply.status(e.statusCode).send({ message: e.message })
+      throw e
+    }
   })
 
   // POST /efetivar — efetiva pedido de venda confirmado
@@ -115,28 +147,9 @@ export async function vendaRoutes(app: FastifyInstance) {
     // único (`gerarTituloDeNfe`) a partir do pedido vinculado — não precisa
     // mais ser calculada aqui.
 
-    // Montar pedido de venda com itens para o serviço fiscal
-    const pedidoParaFiscal = {
-      id: pedido.id,
-      numero: pedido.numero,
-      clienteId: pedido.clienteId,
-      valorTotal: pedido.valorTotal,
-      itens: pedido.itens.map((item) => ({
-        produtoId: item.produtoId,
-        quantidade: item.quantidade,
-        precoFinal: item.precoFinal,
-        valorTotal: item.valorTotal,
-        unidade: item.unidade,
-        produto: {
-          codigo: item.produto.codigo,
-          nome: item.produto.nome,
-          ncm: item.produto.ncm,
-          cfopEstadual: item.produto.cfopEstadual,
-          cfopInterest: item.produto.cfopInterest,
-          unidade: item.produto.unidade,
-        },
-      })),
-    }
+    // Pedido completo para a nota (itens + frete, transportadora, observação, entrega e nº do pedido do
+    // cliente): a mesma montagem da pré-visualização, para a nota sair igual ao que foi conferido.
+    const pedidoParaFiscal = await montarPedidoParaFiscal(user.empresaId, pedido.id)
 
     // Emitir NF-e via serviço fiscal (Requirement 2.1)
     let emissaoResult
