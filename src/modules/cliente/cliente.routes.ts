@@ -127,6 +127,16 @@ export async function clienteRoutes(app: FastifyInstance) {
     return { data, total }
   })
 
+  // Um cliente pelo id (rótulo do cliente selecionado nas telas com busca no servidor).
+  app.get('/:id', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    if (!user.empresaId) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    const cliente = await prisma.cliente.findFirst({ where: { id, empresaId: user.empresaId } })
+    if (!cliente) return reply.status(404).send({ message: 'Cliente não encontrado' })
+    return cliente
+  })
+
   app.post('/', async (request, reply) => {
     const user = request.user as { id: string; empresaId?: string }
     const baseSchema = z.object({
