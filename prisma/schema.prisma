@@ -7209,6 +7209,8 @@ model NaturezaOperacao {
   geraFinanceiro      Boolean  @default(true) @map("gera_financeiro")
   /// Exige chave de NF-e referenciada (devolução, retorno, complementar).
   referenciaNota      Boolean  @default(false) @map("referencia_nota")
+  /// Texto legal impresso nas informações complementares da NF-e (ex.: "Saída com suspensão do IPI...").
+  mensagemNfe         String?  @map("mensagem_nfe") @db.Text
 
   empresa Empresa @relation(fields: [empresaId], references: [id])
   excecoesFiscais ExcecaoFiscalNatureza[]
@@ -7249,6 +7251,8 @@ model ExcecaoFiscalNatureza {
   cBenef             String?  @map("c_benef") @db.VarChar(10)
   cstIbsCbs          String?  @map("cst_ibs_cbs") @db.VarChar(3)
   cClassTrib         String?  @map("c_class_trib") @db.VarChar(6)
+  /// Texto legal desta exceção nas informações complementares da NF-e (quando a exceção é aplicada).
+  mensagemNfe        String?  @map("mensagem_nfe") @db.Text
   criadoEm           DateTime @default(now()) @map("criado_em")
   atualizadoEm       DateTime @updatedAt @map("atualizado_em")
 

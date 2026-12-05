@@ -13,6 +13,7 @@ import { diasDosVencimentos, diasPadrao, montarCobranca, montarVolumes } from '.
 import { buscarMunicipiosIBGE } from '../emissor-dfe/cte/cte-municipios.routes'
 import { naturezaDeVenda } from '../motor-tributario/cenario-fiscal.service'
 import { perfisDoDestinatario } from '../motor-tributario/cenario-fiscal'
+import { enderecoEmLinha } from '../emissor-dfe/nfe/nfe-informacoes-adicionais'
 
 /**
  * Resolve o código IBGE de município (7 dígitos) a partir do nome + UF quando
@@ -550,6 +551,18 @@ export async function montarDadosNFeDaVenda(params: {
     select: { numero: true },
   })
   dadosNFe.nNF = (ultimoDoc?.numero || 0) + 1
+
+  // Informações complementares: montadas depois dos tributos (local de cobrança, tributos aproximados,
+  // textos legais da natureza/exceções) + a observação da nota do pedido.
+  const cobrancaCliente = await prisma.clienteEndereco.findFirst({
+    where: { empresaId, clienteId: cliente.id, tipo: 'COBRANCA', ativo: true, logradouro: { not: null } },
+    orderBy: [{ padrao: 'desc' }, { criadoEm: 'asc' }],
+    select: { logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, uf: true, cep: true },
+  })
+  dadosNFe.partesInfCpl = {
+    observacao: dadosNFe.informacoesAdicionais ?? null,
+    localCobranca: cobrancaCliente ? enderecoEmLinha(cobrancaCliente) : null,
+  }
 
   // Volumes (grupo vol) informados no pedido.
   const volumes = pedidoBanco ? montarVolumes(pedidoBanco) : undefined

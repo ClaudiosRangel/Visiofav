@@ -48,6 +48,7 @@ const camposFiscaisSchema = z.object({
   cBenef: z.string().trim().max(10).nullable().optional(),
   cstIbsCbs: codigo(3),
   cClassTrib: codigo(6),
+  mensagemNfe: z.string().trim().max(2000).nullable().optional(),
   devolucao: z.boolean().optional(),
   exportacao: z.boolean().optional(),
   movimentaEstoque: z.boolean().optional(),
@@ -97,6 +98,7 @@ const excecaoBodySchema = z.object({
   cBenef: z.string().trim().max(10).nullable().optional(),
   cstIbsCbs: codigo(3),
   cClassTrib: codigo(6),
+  mensagemNfe: z.string().trim().max(2000).nullable().optional(),
 })
 
 const simularBodySchema = z.object({

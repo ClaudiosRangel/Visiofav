@@ -64,6 +64,12 @@ export interface DadosNFe extends DadosDocumentoFiscal {
   naturezaOperacaoId?: string
   /** Exportação direta (CFOP 7.xxx): grupo exporta. */
   exportacao?: DadosExportacaoNFe
+  /**
+   * Partes das informações complementares montadas depois do cálculo dos tributos (local de cobrança,
+   * valor aproximado dos tributos, textos legais da natureza/exceções e a observação da nota).
+   * Ausente = `informacoesAdicionais` vai como está. Não vai para o XML.
+   */
+  partesInfCpl?: { localCobranca?: string | null; observacao?: string | null }
 }
 
 export interface DadosRespTec {

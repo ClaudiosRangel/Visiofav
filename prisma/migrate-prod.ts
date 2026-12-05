@@ -6679,6 +6679,8 @@ async function migrarCenarioFiscal() {
   for (const t of ['natureza_operacao', 'excecao_fiscal_natureza']) {
     await add(t, 'cst_ibs_cbs', 'VARCHAR(3)')
     await add(t, 'c_class_trib', 'VARCHAR(6)')
+    // Texto legal nas informações complementares da NF-e (ex.: suspensão do IPI).
+    await add(t, 'mensagem_nfe', 'TEXT')
   }
   await exec(`CREATE TABLE IF NOT EXISTS "ibpt_ncm" (
     "id" TEXT NOT NULL,

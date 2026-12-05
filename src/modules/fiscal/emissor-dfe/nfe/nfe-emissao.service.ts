@@ -17,7 +17,30 @@ import { aliquotasIbpt, aplicarCenarioNosItens, tabelaDifalDaEmpresa } from '../
 import { calcularDifal, tributosAproximados, tributosDoProprioItem } from '../../motor-tributario/cenario-fiscal'
 import { textoTributosAproximados } from '../../cadastros/ibpt'
 import { RegimeTributario } from '../../motor-tributario/tipos'
-import { buildNFeXml, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
+import { buildNFeXml, calcularTotaisNFe, ratearAcessoriasNFe, type DadosNFe, type DadosItemNFe } from './nfe-xml-builder'
+import { comporInformacoesComplementares } from './nfe-informacoes-adicionais'
+
+/** O que o cálculo dos tributos devolve para montar as informações complementares. */
+interface ColetaInfCpl {
+  excecoes: Set<string>
+  textoTributos?: string
+}
+
+/** Textos legais (informações complementares) da natureza e das exceções aplicadas nos itens. */
+async function mensagensFiscais(empresaId: string, naturezaId: string | undefined, excecoes: Set<string>): Promise<string[]> {
+  if (!naturezaId) return []
+  const [natureza, doItens] = await Promise.all([
+    prisma.naturezaOperacao.findFirst({ where: { id: naturezaId, empresaId }, select: { mensagemNfe: true } }),
+    excecoes.size
+      ? prisma.excecaoFiscalNatureza.findMany({
+          where: { id: { in: [...excecoes] }, empresaId, naturezaOperacaoId: naturezaId },
+          select: { mensagemNfe: true },
+          orderBy: { prioridade: 'desc' },
+        })
+      : Promise.resolve([] as Array<{ mensagemNfe: string | null }>),
+  ])
+  return [natureza?.mensagemNfe, ...doItens.map((e) => e.mensagemNfe)].filter((m): m is string => !!m?.trim())
+}
 import { aplicarReformaNaNFe } from '../../reforma-tributaria/reforma-tributaria-nfe'
 import { validarXML } from '../xml/xml-validator'
 import { assinarXML } from '../xml/xml-signer'
@@ -231,10 +254,24 @@ export class NFeEmissaoService {
 
     // 1. Ratear frete/seguro/outras nos itens e calcular tributos (motor tributário)
     const dadosRateados: DadosNFe = { ...dadosSaneados, itens: ratearAcessoriasNFe(dadosSaneados) }
-    const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId)
+    const coleta: ColetaInfCpl = { excecoes: new Set<string>() }
+    const itensComTributos = await this.calcularTributosItens(dadosRateados, empresaId, coleta)
     const dadosComTributos: DadosNFe = { ...dadosRateados, itens: itensComTributos }
     // Reforma Tributária: grupo IBS/CBS por item conforme a configuração da empresa (NT 2025.002)
     await aplicarReformaNaNFe(empresaId, dadosComTributos)
+    // Informações complementares: local de cobrança, tributos aproximados, textos legais e observação.
+    if (dadosComTributos.partesInfCpl) {
+      dadosComTributos.informacoesAdicionais = comporInformacoesComplementares({
+        localCobranca: dadosComTributos.partesInfCpl.localCobranca,
+        // Consumidor final: o texto detalhado da Lei 12.741 (IBPT); demais: o total dos impostos da nota.
+        valorTributos: coleta.textoTributos ? null : calcularTotaisNFe(dadosComTributos.itens).vTotTrib,
+        mensagens: [
+          coleta.textoTributos,
+          ...(await mensagensFiscais(empresaId, dadosComTributos.naturezaOperacaoId, coleta.excecoes)),
+        ],
+        observacao: dadosComTributos.partesInfCpl.observacao,
+      })
+    }
 
     // 2. Gerar XML e extrair a chave de acesso
     const xmlGerado = buildNFeXml(dadosComTributos)
@@ -251,6 +288,7 @@ export class NFeEmissaoService {
   private async calcularTributosItens(
     dadosNFe: DadosNFe,
     empresaId: string,
+    coleta?: ColetaInfCpl,
   ): Promise<DadosItemNFe[]> {
     const regimeTributario = this.crtToRegimeTributario(dadosNFe.emitente.crt)
     const ufOrigem = dadosNFe.emitente.endereco.uf
@@ -295,6 +333,7 @@ export class NFeEmissaoService {
       }
 
       const doCenario = cenarios?.get(original.nItem)
+      for (const id of doCenario?.cenario.excecoesAplicadas ?? []) coleta?.excecoes.add(id)
       const item: DadosItemNFe = doCenario
         ? {
             ...original,
@@ -419,7 +458,8 @@ export class NFeEmissaoService {
         { federal: r(tributosAproxNota.federal), estadual: r(tributosAproxNota.estadual), municipal: r(tributosAproxNota.municipal), total: r(tributosAproxNota.total) },
         tributosAproxNota.fonte,
       )
-      dadosNFe.informacoesAdicionais = [dadosNFe.informacoesAdicionais, texto].filter(Boolean).join(' ').slice(0, 5000)
+      if (coleta && dadosNFe.partesInfCpl) coleta.textoTributos = texto
+      else dadosNFe.informacoesAdicionais = [dadosNFe.informacoesAdicionais, texto].filter(Boolean).join(' ').slice(0, 5000)
     }
 
     return itensComTributos
