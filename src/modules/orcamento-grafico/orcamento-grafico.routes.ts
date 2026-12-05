@@ -64,7 +64,6 @@ import { HierarquiaError } from './hierarquia/hierarquia-common'
 import { calcularOrcamentoGrafico as calcularMotorTiragem } from './orcamento-grafico-calculo.service'
 import { recalcularTiragensDoItem } from './hierarquia/tiragens-item.service'
 import { congelarComissoesDoPedido } from '../comissao-agentes/comissao-agentes.service'
-import { mensagemPendencias, siglasDoOrcamento } from './handoff-comercial/sigla-item.service'
 import { registrarRotasTiragens } from './hierarquia/tiragens-item.routes'
 import { registrarRotasEditor } from './editor-calculo/editor-calculo.routes'
 import { agregarResultadoDosPlanos, ehResultadoAgregado } from './hierarquia/resultado-agregado'
@@ -4467,12 +4466,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       if (e instanceof PrazoOrcamentoError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
       throw e
     }
-    // Todo item precisa da Sigla do Acabado (produto do cadastro) antes de ir para o cliente: é ela
-    // que vira o item do pedido de venda e da NF-e.
-    const siglas = await siglasDoOrcamento(user.empresaId, id)
-    if (siglas.pendencias.length) {
-      return reply.status(422).send({ message: mensagemPendencias(siglas.pendencias), code: 'SIGLA_OBRIGATORIA', pendencias: siglas.pendencias })
-    }
+    // A Sigla do Acabado NÃO é exigida no orçamento: só no envio da proposta pelo setor
+    // Pedido/Proposta ao representante/cliente (pedido-status.routes.ts).
     const validadeAte = orcamento.validadeAte ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
 
     const atualizado = await prisma.orcamentoGrafico.update({
