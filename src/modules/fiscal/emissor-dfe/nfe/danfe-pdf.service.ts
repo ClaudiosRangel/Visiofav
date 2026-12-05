@@ -17,6 +17,7 @@ import PDFDocument from 'pdfkit'
 import bwipjs from 'bwip-js'
 import { type PrismaClient } from '@prisma/client'
 import { ErroFiscal, CodigoErroFiscal } from '../../erros'
+import { gerarDanfeRetrato, lerNFeDoXml } from './danfe-retrato'
 
 // === Tipos ===
 
@@ -123,6 +124,17 @@ export class DanfePdfService {
 
     // 2. Validar status AUTORIZADO
     this.validarStatusAutorizado(documento)
+
+    // 2.1 DANFE completo (retrato) a partir do XML autorizado, quando gravado.
+    const xml = (documento as unknown as { xmlAutorizado?: string | null }).xmlAutorizado
+    if (xml) {
+      try {
+        const logo = (documento.empresa as unknown as { logo?: string | null }).logo ?? null
+        return await gerarDanfeRetrato(lerNFeDoXml(xml), { logo })
+      } catch (e) {
+        console.warn('[danfe] retrato falhou, usando o simplificado:', (e as Error)?.message)
+      }
+    }
 
     // 3. Renderizar PDF
     const pdfBuffer = await this.renderizarPdf(documento)

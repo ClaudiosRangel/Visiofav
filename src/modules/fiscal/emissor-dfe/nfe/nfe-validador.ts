@@ -129,7 +129,7 @@ function validarEmitente(emitente: DadosEmitenteNFe | undefined, erros: ErroVali
   }
 
   if (!emitente.ie) {
-    erros.push({ campo: 'emitente.ie', mensagem: 'Inscrição Estadual do emitente é obrigatória', severidade: 'erro' })
+    erros.push({ campo: 'emitente.ie', mensagem: 'Inscrição Estadual da SUA empresa (emitente) não informada: preencha em Configurador → Empresa', severidade: 'erro' })
   } else if (emitente.uf && !validarIE(emitente.ie, emitente.uf)) {
     erros.push({ campo: 'emitente.ie', mensagem: `Inscrição Estadual inválida para UF ${emitente.uf}`, severidade: 'aviso' })
   }

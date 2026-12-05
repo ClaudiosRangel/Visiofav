@@ -8,6 +8,7 @@
 import { prisma } from '../../../lib/prisma'
 import { calcularTotaisNFe, type DadosItemNFe } from '../emissor-dfe/nfe/nfe-xml-builder'
 import { danfePdfService, type DanfeDocumento } from '../emissor-dfe/nfe/danfe-pdf.service'
+import { gerarDanfeRetrato, lerNFeDoXml } from '../emissor-dfe/nfe/danfe-retrato'
 import { preVisualizarParaVenda, type PedidoVendaComItens } from './venda-fiscal.service'
 import { naturezaDeVenda } from '../motor-tributario/cenario-fiscal.service'
 
@@ -174,9 +175,17 @@ export async function danfePreVisualizacaoDoPedido(empresaId: string, pedidoVend
   const t = calcularTotaisNFe(d.itens)
   const empresa = await prisma.empresa.findFirst({
     where: { id: empresaId },
-    select: { razaoSocial: true, cnpj: true, inscEstadual: true, logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, uf: true, cep: true, telefone: true, nomeFantasia: true },
+    select: { razaoSocial: true, cnpj: true, inscEstadual: true, logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, uf: true, cep: true, telefone: true, nomeFantasia: true, logo: true },
   })
   if (!empresa) throw new PreVisualizacaoError(404, 'Empresa não encontrada')
+  // DANFE completo (retrato) a partir do XML que seria transmitido.
+  if (montada.xmlGerado) {
+    try {
+      return await gerarDanfeRetrato(lerNFeDoXml(montada.xmlGerado), { preVisualizacao: true, logo: empresa.logo })
+    } catch (e) {
+      console.warn('[danfe] retrato falhou na pré-visualização, usando o simplificado:', (e as Error)?.message)
+    }
+  }
   const documento: DanfeDocumento = {
     id: 'pre-visualizacao',
     empresaId,
@@ -211,7 +220,7 @@ export async function danfePreVisualizacaoDoPedido(empresaId: string, pedidoVend
     valorCofins: t.vCOFINS,
     protocolo: null,
     dataAutorizacao: null,
-    empresa,
+    empresa: { ...empresa, logo: undefined } as DanfeDocumento['empresa'],
     itens: d.itens.map((i) => ({
       nItem: i.nItem,
       codigoProd: i.codigoProd,
