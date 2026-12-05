@@ -4921,6 +4921,8 @@ model PedidoProposta {
   clienteTelefone       String?   @map("cliente_telefone") @db.VarChar(30)
   /// Portal/pedido: solicita alteracao de arte ou faca (define a operacao ALTERACAO do fluxo)
   solicitaAlteracao     Boolean   @default(false) @map("solicita_alteracao")
+  /// Quem envia o orçamento ao cliente: REPRESENTANTE (ele mesmo) | EMPRESA (o Orçamento envia direto). null = não informado.
+  quemEnviaProposta     String?   @map("quem_envia_proposta") @db.VarChar(14)
   /// Etapa atual do fluxo por operacao (COMERCIAL|ORCAMENTO|PRE_IMPRESSAO|OP_PCP|FATURAMENTO|CONCLUIDO). null = ainda nao iniciado
   etapaFluxo            String?   @map("etapa_fluxo") @db.VarChar(20)
   /// Sigla Acabado escolhida (codigo do produto acabado). Propaga para os itens do orcamento e a Ficha Master.
@@ -7663,6 +7665,8 @@ model SolicitacaoOrcamentoRep {
   matriz                String?  @db.VarChar(200)
   acabamentoManual      Boolean? @map("acabamento_manual")
   quantidadePorVolume   String?  @map("quantidade_por_volume") @db.VarChar(60)
+  /// Quem envia o orçamento ao cliente: REPRESENTANTE | EMPRESA. null = não informado (solicitações antigas).
+  quemEnviaProposta     String?  @map("quem_envia_proposta") @db.VarChar(14)
   anexo1Url             String?  @map("anexo1_url") @db.VarChar(500)
   anexo2Url             String?  @map("anexo2_url") @db.VarChar(500)
   discriminacao         String?  @db.Text

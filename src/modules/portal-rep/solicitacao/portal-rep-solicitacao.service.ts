@@ -52,6 +52,7 @@ export interface CriarSolicitacaoInput {
   matriz?: string
   acabamentoManual?: boolean
   quantidadePorVolume?: string
+  quemEnviaProposta?: 'REPRESENTANTE' | 'EMPRESA'
   anexo1Url?: string
   anexo2Url?: string
   discriminacao?: string
@@ -118,6 +119,7 @@ const SOLICITACAO_SELECT = {
   matriz: true,
   acabamentoManual: true,
   quantidadePorVolume: true,
+  quemEnviaProposta: true,
   anexo1Url: true,
   anexo2Url: true,
   discriminacao: true,
@@ -260,6 +262,7 @@ export async function criarSolicitacao(
       matriz: dados.matriz || null,
       acabamentoManual: dados.acabamentoManual ?? null,
       quantidadePorVolume: dados.quantidadePorVolume || null,
+      quemEnviaProposta: dados.quemEnviaProposta ?? null,
       anexo1Url: dados.anexo1Url || null,
       anexo2Url: dados.anexo2Url || null,
       discriminacao: dados.discriminacao || null,
@@ -440,6 +443,7 @@ async function espelharEmPedidoProposta(
     matriz: dados.matriz || null,
     acabamentoManual: dados.acabamentoManual,
     quantidadePorVolume: dados.quantidadePorVolume || null,
+    quemEnviaProposta: dados.quemEnviaProposta ?? null,
     variacoesArte: dados.variacoesArte || null,
     exportacao,
     dataValidade: dados.dataValidade || null,

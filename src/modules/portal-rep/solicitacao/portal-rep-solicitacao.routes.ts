@@ -69,6 +69,8 @@ const criarSolicitacaoSchema = z.object({
   matriz: z.string().max(200).optional(),
   acabamentoManual: z.boolean().optional(),
   quantidadePorVolume: z.string().max(60).optional(),
+  /** Quem envia o orçamento ao cliente: o próprio representante ou o Setor de Orçamento (empresa). */
+  quemEnviaProposta: z.enum(['REPRESENTANTE', 'EMPRESA']).optional(),
   anexo1Url: z.string().max(500).optional(),
   anexo2Url: z.string().max(500).optional(),
   discriminacao: z.string().optional(),

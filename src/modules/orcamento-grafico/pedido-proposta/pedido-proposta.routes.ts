@@ -78,6 +78,7 @@ const corpoCriar = z.object({
   observacoes: z.string().optional().nullable(),
   exigeAmostra: z.boolean().optional(),
   solicitaAlteracao: z.boolean().optional(),
+  quemEnviaProposta: z.enum(['REPRESENTANTE', 'EMPRESA']).optional().nullable(),
   // Revisão 3
   produtoId: z.string().uuid().optional().nullable(),
   prazoPagamentoId: z.string().uuid().optional().nullable(),

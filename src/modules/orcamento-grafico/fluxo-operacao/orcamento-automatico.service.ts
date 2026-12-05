@@ -29,6 +29,8 @@ export interface PedidoAguardandoOrcamento {
   quantidade: number | null
   origem: string
   criadoEm: Date
+  /** REPRESENTANTE (ele envia ao cliente) | EMPRESA (o Orçamento envia) | null (não informado). */
+  quemEnviaProposta: string | null
 }
 
 /** Pedidos (ainda sem orçamento) cuja etapa atual do fluxo é o Orçamento. */
@@ -44,7 +46,7 @@ export async function listarPedidosAguardandoOrcamento(empresaId: string): Promi
     take: LIMITE_LISTA,
     select: {
       id: true, numero: true, clienteNome: true, produtoNome: true, tipoEmbalagem: true, quantidade: true,
-      origem: true, criadoEm: true, etapaFluxo: true,
+      origem: true, criadoEm: true, etapaFluxo: true, quemEnviaProposta: true,
       tipoPedido: true, tipoPedidoDerivado: true, exigeAmostra: true, exigeProva: true,
       situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true,
     },
@@ -59,6 +61,7 @@ export async function listarPedidosAguardandoOrcamento(empresaId: string): Promi
     saida.push({
       id: p.id, numero: p.numero, clienteNome: p.clienteNome, produtoNome: p.produtoNome,
       tipoEmbalagem: p.tipoEmbalagem, quantidade: p.quantidade, origem: p.origem, criadoEm: p.criadoEm,
+      quemEnviaProposta: p.quemEnviaProposta ?? null,
     })
   }
   return saida

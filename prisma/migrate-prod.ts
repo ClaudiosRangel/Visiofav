@@ -7313,5 +7313,7 @@ async function migrarCatalogoComercialItens() {
     CONSTRAINT "mensagem_pedido_rep_pkey" PRIMARY KEY ("id")
   )`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_solicitacao_id_criado_em_idx" ON "mensagem_pedido_rep"("empresa_id","solicitacao_id","criado_em")`)
-  console.log('✅ Catálogo comercial N:N + chat representante x Comercial')
+  await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
+  console.log('✅ Catálogo comercial N:N + chat representante x Comercial + quem envia a proposta')
 }

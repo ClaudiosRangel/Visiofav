@@ -87,6 +87,8 @@ export interface CriarPedidoPropostaInput {
   acondicionamento?: string | null
   /** Solicita alteracao de arte ou faca (operacao ALTERACAO do fluxo). */
   solicitaAlteracao?: boolean
+  /** Quem envia o orçamento ao cliente: REPRESENTANTE | EMPRESA (informado no portal). */
+  quemEnviaProposta?: 'REPRESENTANTE' | 'EMPRESA' | null
 }
 
 /** Valida regras de negócio da criação/edição (origem, tipo, obrigatórios). */
@@ -138,7 +140,7 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
     'situacaoCliente', 'situacaoFaca', 'numeroMatriz', 'situacaoArte',
     'referenciaOrigemTipo', 'referenciaOrigemNumero',
     'materiaPrimaCamadas', 'entregaMesmoEndereco', 'entregaEndereco',
-    'alteracaoImpressao', 'acondicionamento',
+    'alteracaoImpressao', 'acondicionamento', 'quemEnviaProposta',
   ] as (keyof CriarPedidoPropostaInput)[]).forEach(set)
 
   // Booleanos: default false quando não informados na criação.
