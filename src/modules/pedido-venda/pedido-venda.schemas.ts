@@ -17,6 +17,38 @@ export const enderecoEntregaSchema = z.object({
 
 export type EnderecoEntrega = z.infer<typeof enderecoEntregaSchema>
 
+// ── Tolerância de formato do que a tela envia ─────────────────────────────────
+// Data: aceita "AAAA-MM-DD" (campo de data) além de ISO completo; dia puro vira meio-dia UTC
+// (não muda de dia no fuso de Brasília). Vazio = não informado.
+const vazioParaUndefined = (v: unknown) => (v === '' || v === null ? undefined : v)
+export const dataFlexivel = z.preprocess((v) => {
+  const x = vazioParaUndefined(v)
+  if (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.trim())) return `${x.trim()}T12:00:00.000Z`
+  if (x instanceof Date) return x.toISOString()
+  return x
+}, z.string().datetime({ message: 'data inválida' }).optional())
+// Modalidade de frete: aceita número (0, 1, 9) ou texto ("0").
+const modalidadeFreteFlexivel = z.preprocess((v) => {
+  const x = vazioParaUndefined(v)
+  return typeof x === 'number' ? String(x) : x
+}, z.enum(MODALIDADES_FRETE).optional())
+const uuidOpcional = z.preprocess(vazioParaUndefined, z.string().uuid().optional())
+// Endereço alternativo todo em branco = não informado (usa o do cliente).
+const enderecoEntregaOpcional = z.preprocess((v) => {
+  if (!v || typeof v !== 'object') return undefined
+  const algum = Object.values(v as Record<string, unknown>).some((x) => typeof x === 'string' ? x.trim() !== '' : x != null)
+  if (!algum) return undefined
+  const limpo: Record<string, unknown> = {}
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof x === 'string') {
+      const t = x.trim()
+      if (t === '') continue
+      limpo[k] = k === 'cep' ? t.replace(/\D/g, '') : k === 'uf' ? t.toUpperCase() : t
+    } else if (x != null) limpo[k] = x
+  }
+  return limpo
+}, enderecoEntregaSchema.optional())
+
 // Item schema for creation/edit
 export const itemPedidoVendaSchema = z.object({
   produtoId: z.string().uuid(),
@@ -30,7 +62,7 @@ export const itemPedidoVendaSchema = z.object({
   seguro: z.number().min(0).optional().default(0),
   outrasDespesas: z.number().min(0).optional().default(0),
   observacaoItem: z.string().max(1000, 'Observação do item deve ter no máximo 1000 caracteres').optional(),
-  dataEntregaItem: z.string().datetime().optional(),
+  dataEntregaItem: dataFlexivel,
   comissaoPercItem: z.number().min(0).max(100).optional().default(0),
 })
 
@@ -43,25 +75,25 @@ export const acrescimoGeralSchema = z.object({
 // Create pedido schema
 export const createPedidoVendaSchema = z.object({
   clienteId: z.string().uuid(),
-  vendedorId: z.string().uuid().optional(),
+  vendedorId: uuidOpcional,
   tabelaPrecoId: z.string().uuid(),
-  condicaoPagId: z.string().uuid().optional(),
+  condicaoPagId: uuidOpcional,
   rotaId: z.string().uuid().optional().nullable(),
   itens: z.array(itemPedidoVendaSchema).min(1, 'Pelo menos um item é obrigatório'),
   // Novos campos de cabeçalho
-  dataEntrega: z.string().datetime().optional(),
+  dataEntrega: dataFlexivel,
   observacao: z.string().max(1000, 'Observação deve ter no máximo 1000 caracteres').optional(),
   observacaoNota: z.string().max(2000, 'Observação fiscal deve ter no máximo 2000 caracteres').optional(),
-  transportadoraId: z.string().uuid().optional(),
-  modalidadeFrete: z.enum(MODALIDADES_FRETE).optional(),
+  transportadoraId: uuidOpcional,
+  modalidadeFrete: modalidadeFreteFlexivel,
   origemPedido: z.enum(ORIGENS_PEDIDO).optional().default('MANUAL'),
   prioridade: z.enum(PRIORIDADES).optional().default('NORMAL'),
-  dataValidade: z.string().datetime().optional(),
+  dataValidade: dataFlexivel,
   numeroPedidoCliente: z.string().max(60, 'Número do pedido do cliente deve ter no máximo 60 caracteres').optional(),
   tipoDesconto: z.enum(TIPOS_DESCONTO).optional(),
   descontoGeral: z.number().min(0).optional(),
   acrescimoGeral: acrescimoGeralSchema.optional(),
-  enderecoEntrega: enderecoEntregaSchema.optional(),
+  enderecoEntrega: enderecoEntregaOpcional,
   orcamentoOrigemId: z.string().uuid().optional(),
   // Nota fiscal: volumes (grupo vol) e vencimentos das duplicatas (dias após a emissão, ex.: "28/35/42").
   volumeQuantidade: z.number().int().min(0).max(999999).nullable().optional(),
