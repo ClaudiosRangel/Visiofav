@@ -211,6 +211,8 @@ import { materialAcabamentoRoutes } from './modules/orcamento-grafico/cadastros/
 import { templatePropostaRoutes } from './modules/orcamento-grafico/template-proposta.routes'
 import { permissoesComercialRoutes } from './modules/orcamento-grafico/permissoes-comercial.routes'
 import { fluxoOperacaoRoutes } from './modules/orcamento-grafico/fluxo-operacao/fluxo-operacao.routes'
+import { catalogoItensComercialRoutes } from './modules/orcamento-grafico/pedido-proposta/catalogo-itens-comercial.routes'
+import { erpMensagensRepRoutes } from './modules/portal-rep/acompanhamento/mensagens.routes'
 import { pedidoPropostaRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-proposta.routes'
 import { pedidoStatusRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-status.routes'
 import { aprovacaoArteRoutes } from './modules/orcamento-grafico/pedido-proposta/aprovacao-arte.routes'
@@ -573,6 +575,8 @@ async function bootstrap() {
   await app.register(templateVisualRoutes, { prefix: '/api/orcamento-grafico/templates-visuais' })
   await app.register(permissoesComercialRoutes, { prefix: '/api/orcamento-grafico/comercial' })
   await app.register(fluxoOperacaoRoutes, { prefix: '/api/orcamento-grafico/comercial' })
+  await app.register(catalogoItensComercialRoutes, { prefix: '/api/orcamento-grafico/comercial' })
+  await app.register(erpMensagensRepRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(pedidoPropostaRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(pedidoStatusRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(aprovacaoArteRoutes, { prefix: '/api/orcamento-grafico' })

@@ -16,6 +16,8 @@ import { portalRepClientesRoutes } from './clientes/portal-rep-clientes.routes'
 import { portalRepNotificacaoRoutes } from './notificacoes/portal-rep-notificacao.routes'
 import { portalRepAdminRoutes } from './admin/portal-rep-admin.routes'
 import { portalRepCatalogoRoutes } from './catalogo/portal-rep-catalogo.routes'
+import { portalRepAcompanhamentoRoutes } from './acompanhamento/acompanhamento.routes'
+import { portalRepMensagensRoutes } from './acompanhamento/mensagens.routes'
 
 export async function portalRepRoutes(app: FastifyInstance) {
   // Autenticação (login, refresh, troca de senha)
@@ -41,4 +43,7 @@ export async function portalRepRoutes(app: FastifyInstance) {
 
   // Catálogo (tipos de embalagem, acabamentos) para solicitações
   await app.register(portalRepCatalogoRoutes, { prefix: '/catalogo' })
+  // Acompanhamento: workflow de cada orçamento + estatísticas (reunião 02/02/2026)
+  await app.register(portalRepAcompanhamentoRoutes, { prefix: '/acompanhamento' })
+  await app.register(portalRepMensagensRoutes, { prefix: '/acompanhamento' })
 }

@@ -6,6 +6,7 @@
  */
 import { prisma } from '../../../lib/prisma'
 import { registrarEvento } from './servico-eventos.service'
+import { operacaoDoPedido } from '../fluxo-operacao/fluxo-operacao.motor'
 import { caminhoPreImpressao, setorDe, isTerminal, type Situacao, type TipoPedido } from './status-fiel.motor'
 import {
   ETAPAS,
@@ -135,16 +136,34 @@ export interface ResumoPedidoBoard {
 
 /** Lista pedidos em EM_PRE_IMPRESSAO com resumo do board. empresaId explícito. */
 export async function listarPedidosEmPreImpressao(empresaId: string): Promise<ResumoPedidoBoard[]> {
-  const pedidos = await prisma.pedidoProposta.findMany({
+  const selectLista = {
+    id: true, numero: true, clienteNome: true, produtoNome: true,
+    tipoEmbalagem: true, tipoPedidoDerivado: true, tipoPedido: true,
+    setorResponsavel: true, responsavelDesde: true, situacaoInterna: true,
+    preCalculoStatus: true,
+  } as const
+  const emPreImpressao = await prisma.pedidoProposta.findMany({
     where: { empresaId, statusMacro: 'EM_PRE_IMPRESSAO' },
     orderBy: { responsavelDesde: 'asc' },
+    select: selectLista,
+  })
+  // Mostruário e Alteração (arte ou faca) de QUALQUER origem aparecem na Pré-Impressão em paralelo ao
+  // Orçamento/Comercial, desde o início, até a pré-impressão ser concluída (ou o pedido encerrar).
+  const candidatos = await prisma.pedidoProposta.findMany({
+    where: { empresaId, statusMacro: { in: ['RECEBIDO', 'EM_ORCAMENTO', 'EM_APROVACAO'] } },
+    orderBy: { responsavelDesde: 'asc' },
     select: {
-      id: true, numero: true, clienteNome: true, produtoNome: true,
-      tipoEmbalagem: true, tipoPedidoDerivado: true, tipoPedido: true,
-      setorResponsavel: true, responsavelDesde: true, situacaoInterna: true,
-      preCalculoStatus: true,
+      ...selectLista,
+      exigeAmostra: true, exigeProva: true, situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true,
     },
   })
+  const jaListados = new Set(emPreImpressao.map((p) => p.id))
+  const paralelos = candidatos.filter((p) => {
+    if (jaListados.has(p.id)) return false
+    const op = operacaoDoPedido(p as never)
+    return op === 'MOSTRUARIO' || op === 'ALTERACAO'
+  })
+  let pedidos: typeof emPreImpressao = [...emPreImpressao, ...paralelos]
   if (pedidos.length === 0) return []
 
   const ids = pedidos.map((p) => p.id)
@@ -171,6 +190,12 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
   }
 
   const agora = Date.now()
+  // Pedidos em paralelo saem da lista quando o board deles já foi concluído.
+  const idsParalelos = new Set(paralelos.map((p) => p.id))
+  pedidos = pedidos.filter((p) => {
+    if (!idsParalelos.has(p.id)) return true
+    return !boardConcluido(caminhoDoPedido(p), porPedido.get(p.id) ?? {})
+  })
   return pedidos.map((p) => {
     const caminho = caminhoDoPedido(p)
     const relevantes = etapasRelevantes(caminho)

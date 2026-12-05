@@ -41,6 +41,11 @@ export async function portalRepCatalogoRoutes(app: FastifyInstance) {
   // Comercial: aparece em Pedidos/Propostas e no orçamento). Se já existir um prazo ativo com a
   // mesma descrição (sem diferenciar maiúsculas), devolve o existente em vez de duplicar.
   app.post('/prazos-pagamento', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    // Reunião 02/02/2026: os prazos são definidos só pela retaguarda; o representante apenas seleciona.
+    // Nunca pode cadastrar (a rota permanece para não quebrar telas antigas em cache, mas recusa).
+    if (process.env.PORTAL_REP_PERMITE_CRIAR_PRAZO !== 'true') {
+      return reply.status(403).send({ message: 'Os prazos são cadastrados pela retaguarda. Selecione um da lista.', code: 'PRAZO_SOMENTE_RETAGUARDA' })
+    }
     const { empresaId, representanteId } = request.portalRepUser
     const parsed = z.object({
       descricao: z.string().trim().min(2, 'Informe a descrição do prazo.').max(120),

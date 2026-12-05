@@ -6284,6 +6284,7 @@ async function seedMateriaisFromOPs() {
 
   try {
     await migrarOrcamentoGraficoCadastrosRelacoes()
+  await migrarCatalogoComercialItens()
     console.log('✅ Orçamento Gráfico — cadastros e relações: tabelas/colunas garantidas')
   } catch (e: any) {
     // Não bloqueia as migrações seguintes (bloco aditivo e idempotente).
@@ -7272,3 +7273,45 @@ main()
   .catch((e) => { console.error('❌ Migration failed:', e.message); process.exit(1) })
   .finally(() => prisma.$disconnect())
 
+
+/** Cadastro comercial N:N (reunião 02/02/2026) + chat representante x Comercial. Idempotente. */
+async function migrarCatalogoComercialItens() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "item_catalogo_comercial" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "tipo" VARCHAR(20) NOT NULL,
+    "nome" VARCHAR(120) NOT NULL,
+    "ordem" INTEGER NOT NULL DEFAULT 0,
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "item_catalogo_comercial_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "item_catalogo_comercial_empresa_id_tipo_nome_key" ON "item_catalogo_comercial"("empresa_id","tipo","nome")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "item_catalogo_comercial_empresa_id_tipo_status_idx" ON "item_catalogo_comercial"("empresa_id","tipo","status")`)
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "item_catalogo_comercial_vinculo" (
+    "id" TEXT NOT NULL,
+    "item_id" TEXT NOT NULL,
+    "ref_tipo" VARCHAR(20) NOT NULL,
+    "ref_id" TEXT NOT NULL,
+    CONSTRAINT "item_catalogo_comercial_vinculo_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "item_catalogo_comercial_vinculo_item_id_ref_tipo_ref_id_key" ON "item_catalogo_comercial_vinculo"("item_id","ref_tipo","ref_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "item_catalogo_comercial_vinculo_ref_tipo_ref_id_idx" ON "item_catalogo_comercial_vinculo"("ref_tipo","ref_id")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "item_catalogo_comercial_vinculo" ADD CONSTRAINT "item_catalogo_comercial_vinculo_item_id_fkey" FOREIGN KEY ("item_id") REFERENCES "item_catalogo_comercial"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* FK já existe */ }
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "mensagem_pedido_rep" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "solicitacao_id" TEXT NOT NULL,
+    "autor_tipo" VARCHAR(14) NOT NULL,
+    "autor_nome" VARCHAR(160) NOT NULL,
+    "texto" TEXT NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "mensagem_pedido_rep_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_solicitacao_id_criado_em_idx" ON "mensagem_pedido_rep"("empresa_id","solicitacao_id","criado_em")`)
+  console.log('✅ Catálogo comercial N:N + chat representante x Comercial')
+}

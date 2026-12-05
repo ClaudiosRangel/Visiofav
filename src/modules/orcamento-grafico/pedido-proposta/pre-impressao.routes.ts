@@ -220,13 +220,15 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
     }
   })
 
-  // Muda o status de uma etapa do board.
-  app.patch('/pedidos-proposta/:id/board/:etapa', { preHandler: guardaSetorPedido('PRE_IMPRESSAO') }, async (request, reply) => {
+  // Muda o status de uma etapa do board. A Pré-impressão inicia/volta a etapa (?setor=PRE_IMPRESSAO, padrão);
+  // a CONCLUSÃO é do operador do Pedido/Proposta (?setor=COMERCIAL) e exige a permissão podeConcluirEtapas.
+  app.patch('/pedidos-proposta/:id/board/:etapa', { preHandler: guardaSetorPedidoPorQuery('PRE_IMPRESSAO') }, async (request, reply) => {
     const user = request.user as Usuario
     const { id, etapa } = z.object({
       id: z.string().uuid(),
       etapa: z.enum(ETAPAS as [string, ...string[]]),
     }).parse(request.params)
+    const { setor } = z.object({ setor: z.enum(['COMERCIAL', 'ORCAMENTO', 'PRE_IMPRESSAO']).default('PRE_IMPRESSAO') }).parse(request.query)
     const body = z.object({
       status: z.enum(STATUS_VALIDOS as [string, ...string[]]),
       observacao: z.string().max(500).optional(),
@@ -234,6 +236,14 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
     try {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      if (body.status === 'CONCLUIDA') {
+        if (setor === 'PRE_IMPRESSAO') {
+          return reply.status(403).send({ message: 'A conclusão das etapas é feita pelo operador do Pedido/Proposta.', code: 'CONCLUSAO_SOMENTE_PEDIDO' })
+        }
+        if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeConcluirEtapas'))) {
+          return reply.status(403).send({ message: 'Sem permissão para concluir etapas.', code: 'PERMISSAO_NEGADA' })
+        }
       }
       return await mudarStatusEtapa(user.empresaId, id, etapa, body.status, user.id, body.observacao)
     } catch (err) {

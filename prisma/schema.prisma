@@ -8713,3 +8713,50 @@ model ClienteContato {
   @@index([empresaId, clienteId])
   @@map("cliente_contato")
 }
+
+/// Cadastro COMERCIAL do que aparece no Portal do Representante e em Pedidos/Propostas (reunião 02/02/2026).
+/// Cada item tem um nome exibido e se vincula (N:N) a atividades de acabamento ou suportes de produção.
+/// tipo: ACABAMENTO | CARTAO | ACONDICIONAMENTO
+model ItemCatalogoComercial {
+  id        String   @id @default(uuid())
+  empresaId String   @map("empresa_id")
+  tipo      String   @db.VarChar(20)
+  nome      String   @db.VarChar(120)
+  ordem     Int      @default(0)
+  status    Boolean  @default(true)
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+  vinculos  ItemCatalogoComercialVinculo[]
+
+  @@unique([empresaId, tipo, nome])
+  @@index([empresaId, tipo, status])
+  @@map("item_catalogo_comercial")
+}
+
+/// Vínculo do item comercial com o cadastro de produção. refTipo: ACABAMENTO | SUPORTE (refId sem FK, polimórfico).
+model ItemCatalogoComercialVinculo {
+  id      String @id @default(uuid())
+  itemId  String @map("item_id")
+  refTipo String @map("ref_tipo") @db.VarChar(20)
+  refId   String @map("ref_id")
+  item    ItemCatalogoComercial @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, refTipo, refId])
+  @@index([refTipo, refId])
+  @@map("item_catalogo_comercial_vinculo")
+}
+
+/// Conversa entre o representante e o Comercial sobre uma solicitação/orçamento (reunião 02/02/2026).
+/// autorTipo: REPRESENTANTE | COMERCIAL.
+model MensagemPedidoRep {
+  id            String   @id @default(uuid())
+  empresaId     String   @map("empresa_id")
+  solicitacaoId String   @map("solicitacao_id")
+  autorTipo     String   @map("autor_tipo") @db.VarChar(14)
+  autorNome     String   @map("autor_nome") @db.VarChar(160)
+  texto         String   @db.Text
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, solicitacaoId, criadoEm])
+  @@map("mensagem_pedido_rep")
+}
