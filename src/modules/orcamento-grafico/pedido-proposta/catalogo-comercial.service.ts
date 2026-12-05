@@ -68,7 +68,7 @@ export async function obterCatalogoComercial(empresaId: string): Promise<Catalog
     }),
   ])
 
-  return {
+  const base: CatalogoComercial = {
     tiposEmbalagem: unicosPor(tipos as CatalogoComercial['tiposEmbalagem'], (t) => t.descricao),
     acabamentos: unicosPor(acabs as CatalogoComercial['acabamentos'], (a) => a.nome),
     acondicionamentos: unicosPor(acond as CatalogoComercial['acondicionamentos'], (a) => a.nome),
@@ -80,4 +80,54 @@ export async function obterCatalogoComercial(empresaId: string): Promise<Catalog
     })),
     prazos,
   }
+  return aplicarItensComerciais(empresaId, base)
+}
+
+/**
+ * Cadastro comercial (reunião 02/02/2026): quando a empresa tem itens ATIVOS de um tipo, eles
+ * substituem a lista de produção naquele tipo, com o nome exibido definido pelo Comercial.
+ * Sem itens cadastrados, mantém a lista atual (sem regressão).
+ * Cada item expõe como `id` o 1º cadastro de produção vinculado (compatível com quem já grava
+ * `acabamentoId`); itens sem vínculo usam o próprio id do item.
+ */
+async function aplicarItensComerciais(empresaId: string, base: CatalogoComercial): Promise<CatalogoComercial> {
+  const itens = await prisma.itemCatalogoComercial.findMany({
+    where: { empresaId, status: true },
+    orderBy: [{ ordem: 'asc' }, { nome: 'asc' }],
+    include: { vinculos: true },
+  })
+  if (itens.length === 0) return base
+
+  const idsSuporte = [...new Set(itens.filter((i) => i.tipo === 'CARTAO').flatMap((i) => i.vinculos.map((v) => v.refId)))]
+  const suportesVinc = idsSuporte.length
+    ? await prisma.suporteGrafico.findMany({
+        where: { empresaId, id: { in: idsSuporte } },
+        select: { id: true, tipoSuporte: true, gramaturas: true },
+      })
+    : []
+  const porSuporte = new Map(suportesVinc.map((s) => [s.id, s]))
+
+  const out: CatalogoComercial = { ...base }
+  const acab = itens.filter((i) => i.tipo === 'ACABAMENTO')
+  const acond = itens.filter((i) => i.tipo === 'ACONDICIONAMENTO')
+  const cartao = itens.filter((i) => i.tipo === 'CARTAO')
+
+  if (acab.length) {
+    out.acabamentos = acab.map((i) => ({ id: i.vinculos[0]?.refId ?? i.id, codigo: '', nome: i.nome }))
+  }
+  if (acond.length) {
+    out.acondicionamentos = acond.map((i) => ({ id: i.vinculos[0]?.refId ?? i.id, nome: i.nome }))
+  }
+  if (cartao.length) {
+    out.suportes = cartao.map((i) => {
+      const vinc = i.vinculos.map((v) => porSuporte.get(v.refId)).filter((x): x is NonNullable<typeof x> => !!x)
+      return {
+        id: i.vinculos[0]?.refId ?? i.id,
+        descricao: i.nome,
+        tipoSuporte: vinc[0]?.tipoSuporte ?? 'CARTAO',
+        gramaturas: [...new Set(vinc.flatMap((s) => gramaturasDe(s.gramaturas)))],
+      }
+    })
+  }
+  return out
 }
