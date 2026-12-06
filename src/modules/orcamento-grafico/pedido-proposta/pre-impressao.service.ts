@@ -441,6 +441,14 @@ export async function mudarStatusEtapa(
     select: { id: true, status: true, dataInicio: true },
   }))
 
+  // Só conclui a etapa que a Pré-Impressão iniciou (recebeu e começou a trabalhar).
+  if (status === 'CONCLUIDA' && etapaRow.status !== 'EM_ANDAMENTO' && etapaRow.status !== 'CONCLUIDA') {
+    throw new PreImpressaoError(
+      409,
+      'A Pré-Impressão ainda não iniciou esta etapa. Só é possível concluir depois que ela for iniciada.',
+      'ETAPA_NAO_INICIADA',
+    )
+  }
   const agora = new Date()
   const data: Record<string, unknown> = { status, observacao: observacao?.slice(0, 500) ?? undefined }
   if (status === 'EM_ANDAMENTO' && !etapaRow.dataInicio) data.dataInicio = agora

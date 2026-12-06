@@ -222,6 +222,9 @@ export function aguardaPelaSequencia(
   setor: SetorBloqueavel,
 ): boolean {
   if (setor === etapaAtual) return false
+  // Comercial abre o pedido: enquanto ele está em Comercial, os demais setores já podem trabalhar
+  // (sem esperar a conclusão). Só o bloqueio marcado na configuração da etapa os impede.
+  if (etapaAtual === 'COMERCIAL') return false
   const iAtual = etapas.findIndex((e) => e.etapa === etapaAtual)
   const iSetor = etapas.findIndex((e) => e.etapa === setor)
   if (iAtual < 0 || iSetor < 0 || !etapas[iSetor].ativa) return false

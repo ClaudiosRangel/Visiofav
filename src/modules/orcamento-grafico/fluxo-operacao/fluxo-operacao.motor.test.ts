@@ -173,10 +173,15 @@ describe('sequencia define quem espera quem (sem bloqueio marcado)', () => {
     expect(setorPodeAgir(etapas, 'ORCAMENTO', 'PRE_IMPRESSAO').permitido).toBe(false)
     expect(setoresBloqueados(etapas, 'ORCAMENTO')).toEqual(['COMERCIAL', 'PRE_IMPRESSAO'])
   })
-  it('na etapa Comercial, quem ja passou (Orcamento) pode agir e a Pre-Impressao aguarda', () => {
+  it('na etapa Comercial ninguem aguarda a conclusao (os setores ja podem alterar)', () => {
     expect(setorPodeAgir(etapas, 'COMERCIAL', 'ORCAMENTO').permitido).toBe(true)
-    expect(setorPodeAgir(etapas, 'COMERCIAL', 'PRE_IMPRESSAO').permitido).toBe(false)
-    expect(setoresBloqueados(etapas, 'COMERCIAL')).toEqual(['PRE_IMPRESSAO'])
+    expect(setorPodeAgir(etapas, 'COMERCIAL', 'PRE_IMPRESSAO').permitido).toBe(true)
+    expect(setoresBloqueados(etapas, 'COMERCIAL')).toEqual([])
+  })
+  it('na etapa Comercial, o bloqueio marcado na configuracao continua valendo', () => {
+    const comBloqueio = montar(['COMERCIAL', 'ORCAMENTO', 'PRE_IMPRESSAO'], { COMERCIAL: { bloqueia: ['PRE_IMPRESSAO'] } })
+    expect(setorPodeAgir(comBloqueio, 'COMERCIAL', 'PRE_IMPRESSAO').permitido).toBe(false)
+    expect(setorPodeAgir(comBloqueio, 'COMERCIAL', 'ORCAMENTO').permitido).toBe(true)
   })
   it('etapa pulada nao aguarda; depois das etapas de setor ninguem aguarda', () => {
     const comPulo = montar(['ORCAMENTO', 'COMERCIAL', 'PRE_IMPRESSAO'], { PRE_IMPRESSAO: { ativa: false } })
