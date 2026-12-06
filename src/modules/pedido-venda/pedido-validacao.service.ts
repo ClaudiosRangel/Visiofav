@@ -165,7 +165,8 @@ export function validarCamposPedido(input: ValidacaoCamposInput): ValidationErro
 // Campos editáveis no status CONFIRMADO (sem faturamento parcial)
 const CAMPOS_EDITAVEIS_CONFIRMADO = [
   'observacao', 'observacaoNota', 'prioridade', 'dataEntrega',
-  'transportadoraId', 'modalidadeFrete', 'enderecoEntrega'
+  'transportadoraId', 'modalidadeFrete', 'enderecoEntrega',
+  'volumeQuantidade', 'volumeEspecie', 'pesoLiquido', 'pesoBruto', 'vencimentos',
 ]
 
 export interface ItemBloqueado {
