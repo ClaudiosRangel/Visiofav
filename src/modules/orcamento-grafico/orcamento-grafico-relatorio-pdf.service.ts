@@ -20,6 +20,12 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
         v == null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       const num = (v: number | undefined, dec = 2) =>
         v == null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+      // Horas decimais → h:mm (como o pré-cálculo).
+      const hhmm = (v: number | undefined) => {
+        if (v == null) return ''
+        const min = Math.round(v * 60)
+        return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+      }
 
       const left = doc.page.margins.left
       const right = doc.page.width - doc.page.margins.right
@@ -67,13 +73,19 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
         doc.font('Helvetica').fontSize(8)
         for (const l of linhas) {
           const y = doc.y + 2
-          doc.text(l.item, colX[0], y, { width: width * 0.4 })
+          const extra = [l.formato, l.folhas != null ? `${l.folhas.toLocaleString('pt-BR')} folhas` : ''].filter(Boolean).join(' · ')
+          doc.text(extra ? `${l.item}  (${extra})` : l.item, colX[0], y, { width: width * 0.4 })
           const yl = y // mesma linha
+          const qtd = (v: number | undefined) => (l.unidade === 'H' ? hhmm(v) : num(v, l.unidade === 'KG' ? 2 : 0))
           doc.text(l.unidade || '', colX[1], yl)
-          doc.text(num(l.fixo), colX[2], yl, { width: width * 0.1, align: 'right' })
-          doc.text(num(l.variavel), colX[3], yl, { width: width * 0.1, align: 'right' })
+          doc.text(qtd(l.fixo), colX[2], yl, { width: width * 0.1, align: 'right' })
+          doc.text(qtd(l.variavel), colX[3], yl, { width: width * 0.1, align: 'right' })
           doc.text(num(l.unitario), colX[4], yl, { width: width * 0.1, align: 'right' })
           doc.text(money(l.subtotal), colX[5], yl, { width: width * 0.14, align: 'right' })
+          if (l.aviso) {
+            doc.fontSize(6.5).fillColor('#b45309').text(l.aviso, colX[0], doc.y, { width: width * 0.9 })
+            doc.fontSize(8).fillColor('#000')
+          }
         }
       }
 

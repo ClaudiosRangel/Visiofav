@@ -488,7 +488,18 @@ export async function montarParamsDoItem(
   empresaId: string,
   input: ItemOrcamentoInput,
 ): Promise<ParamsOrcamento> {
-  const precoKgPapel = input.precoKgPapel ?? input.precoKg
+  // Preço do papel: com papel do cadastro, o preço do cadastro é a fonte de verdade (a tela pode mandar
+  // o valor provisório 4,50 quando não carregou o preço). Sem papel do cadastro, vale o informado.
+  let precoKgPapel = input.precoKgPapel ?? input.precoKg
+  if (input.papelId) {
+    const cad = await prisma.precoMateriaPrima.findFirst({
+      where: { id: input.papelId, empresaId },
+      select: { precoUnitario: true },
+    })
+    const precoCad = cad?.precoUnitario != null ? Number(cad.precoUnitario) : 0
+    // `precoKgPapel` explícito (ex.: preço próprio do plano) é mantido; o `precoKg` da tela é trocado.
+    if (precoCad > 0 && !(Number(input.precoKgPapel) > 0)) precoKgPapel = precoCad
+  }
   if (!precoKgPapel) {
     throw new ItemOrcamentoError('Preço do papel (precoKgPapel ou precoKg) é obrigatório', 400)
   }
@@ -838,6 +849,49 @@ export function avisoMaquinaProvisoria(nome: string): string {
 }
 
 /**
+ * Detalhe que o pré-cálculo mostra e o motor não devolve (só aditivo; valores intocados):
+ *  - papel: R$/kg usado, nº de folhas, formato da folha e gramatura;
+ *  - tinta: partida (fixo, kg), consumo (variável, kg) e R$/kg de cada tinta.
+ * Mesmas regras do motor: folhas = (necessárias + perda fixa) × (1 + perda%); partida = 0,2 kg × nº de
+ * cores do grupo (a Escala conta as cores CMYK) no modelo calibrado; no legado não há partida.
+ */
+export function detalharParaRelatorio(resultado: ResultadoOrcamento, params: ParamsOrcamento): ResultadoOrcamento {
+  const r = resultado as ResultadoOrcamento & { modeloCalculo?: { tinta?: string } }
+  if (r.papel) {
+    const necessarias = Number(r.encaixe?.folhasNecessarias ?? 0)
+    const folhas = necessarias > 0
+      ? Math.ceil((necessarias + Number(params.perdas?.impressaoFixaFolhas || 0)) * (1 + Number(params.perdas?.impressaoPercent || 0) / 100))
+      : undefined
+    r.papel = {
+      ...r.papel,
+      precoKg: Number(params.papel?.precoKg) || undefined,
+      folhas,
+      larguraMm: Number(params.maquinaImpressao?.formatoLargura) || undefined,
+      alturaMm: Number(params.maquinaImpressao?.formatoAltura) || undefined,
+      gramatura: Number(params.papel?.gramatura) || undefined,
+    }
+  }
+  const cores = r.tinta?.detalhePorCor
+  if (Array.isArray(cores)) {
+    const calibrado = r.modeloCalculo?.tinta === 'CALIBRADO'
+    const partida = Number(params.partidaConsumoTintaKg ?? 0.2)
+    const nCmyk = params.cores.filter((c) => c.tipo === 'CMYK').length
+    const agregado = Number(params.coberturaCmykAgregadaPercent) > 0 && nCmyk > 0
+    r.tinta.detalhePorCor = cores.map((c, i) => {
+      const nCoresPartida = calibrado ? (agregado && i === 0 ? nCmyk : 1) : 0
+      const fixoKg = Math.round(Math.min(c.consumoKg, partida * nCoresPartida) * 1000) / 1000
+      return {
+        ...c,
+        fixoKg,
+        variavelKg: Math.round((c.consumoKg - fixoKg) * 1000) / 1000,
+        precoKg: c.consumoKg > 0 ? Math.round((c.custo / c.consumoKg) * 100) / 100 : undefined,
+      }
+    })
+  }
+  return r
+}
+
+/**
  * Estrutura de custo: a etapa de impressão passa a mostrar a máquina ("Impressão — KBA 6 cores").
  * Só muda o rótulo; valores intocados.
  */
@@ -848,6 +902,7 @@ export function rotularImpressaoComMaquina(resultado: ResultadoOrcamento, params
     r.maquinaProvisoria = true
     r.avisos = [...(Array.isArray(r.avisos) ? r.avisos : []), avisoMaquinaProvisoria(nome ?? '')]
   }
+  detalharParaRelatorio(resultado, params)
   const etapas = resultado.maquinas?.detalhePorEtapa
   if (!nome || !Array.isArray(etapas)) return resultado
   const i = etapas.findIndex((e) => /^impress/i.test(String(e.etapa ?? '')))

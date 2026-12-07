@@ -184,10 +184,11 @@ export interface ParamsOrcamento {
 export interface ResultadoOrcamento {
   planificacao: { larguraMm: number; alturaMm: number }
   encaixe: ResultadoEncaixe
-  papel: { pesoKg: number; custo: number }
+  /** Papel/suporte. Os campos opcionais detalham a linha do relatório (folhas, formato, R$/kg). */
+  papel: { pesoKg: number; custo: number; precoKg?: number; folhas?: number; larguraMm?: number; alturaMm?: number; gramatura?: number }
   tinta: {
     custoTotal: number
-    detalhePorCor: Array<{ cor: string; consumoKg: number; custo: number }>
+    detalhePorCor: Array<{ cor: string; consumoKg: number; custo: number; fixoKg?: number; variavelKg?: number; precoKg?: number }>
   }
   maquinas: {
     custoTotal: number
@@ -273,7 +274,7 @@ export interface ResultadoPapel {
 
 export interface ResultadoTinta {
   custoTotal: number
-  detalhePorCor: Array<{ cor: string; consumoKg: number; custo: number }>
+  detalhePorCor: Array<{ cor: string; consumoKg: number; custo: number; fixoKg?: number; variavelKg?: number; precoKg?: number }>
 }
 
 export interface ResultadoMaquinas {

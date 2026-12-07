@@ -7955,7 +7955,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const orcamento = await prisma.orcamentoGrafico.findFirst({
       where: { id: orcamentoId, empresaId },
       select: {
-        numero: true, versao: true, serie: true, clienteNome: true,
+        numero: true, versao: true, serie: true, clienteNome: true, clienteId: true,
       },
     })
     if (!orcamento) return null
@@ -7965,6 +7965,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       select: {
         id: true, descricao: true, quantidade: true, resultadoCalculo: true,
         suporteId: true, suporteProducaoId: true,
+        papelId: true, papelDescricao: true, siglaAcabado: true, produtoGraficoId: true, medidas: true,
+        comprimentoMm: true, larguraMm: true, alturaMm: true,
+        formatoFinalLarguraMm: true, formatoFinalAlturaMm: true,
         // P16 — seleção informativa (restrição/material/medida) por acabamento.
         acabamentosRicos: true,
         planos: {
@@ -8029,6 +8032,45 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { id: empresaId }, select: { razaoSocial: true },
     })
 
+    // Nome do papel (linha SUPORTE): papel do cadastro do item; nos planos, o suporte do plano é o
+    // papel do cadastro (PrecoMateriaPrima). Isolado por empresa.
+    const papelIds = Array.from(new Set([item.papelId, ...item.planos.map((p) => p.suporteId)].filter((x): x is string => !!x)))
+    const papeis = papelIds.length
+      ? await prisma.precoMateriaPrima.findMany({ where: { id: { in: papelIds }, empresaId }, select: { id: true, descricao: true } })
+      : []
+    const papelPorId = new Map(papeis.map((p) => [p.id, p.descricao]))
+    const suporteInfoItem = {
+      nome: (item.papelId ? papelPorId.get(item.papelId) : null) || item.papelDescricao || null,
+      doCadastro: !!(item.papelId && papelPorId.has(item.papelId)),
+    }
+
+    // Cabeçalho: produto, código do acabado, formato final, contato e telefone do cliente.
+    const produtoGrafico = item.produtoGraficoId
+      ? await prisma.produtoGrafico.findFirst({ where: { id: item.produtoGraficoId, empresaId }, select: { nome: true } })
+      : null
+    const cliente = orcamento.clienteId
+      ? await prisma.cliente.findFirst({ where: { id: orcamento.clienteId, empresaId }, select: { telefone: true, celular: true } })
+      : null
+    const contato = orcamento.clienteId
+      ? await prisma.clienteContato.findFirst({
+          where: { clienteId: orcamento.clienteId, empresaId },
+          orderBy: [{ recebeOrcamento: 'desc' }, { criadoEm: 'asc' }],
+          select: { nome: true, telefone: true, celular: true },
+        })
+      : null
+    const mm = (v: unknown) => (v != null && Number(v) > 0 ? String(Math.round(Number(v) * 100) / 100).replace('.', ',') : null)
+    const med = (item.medidas ?? {}) as Record<string, unknown>
+    const dims = [
+      mm(item.comprimentoMm) ?? mm(med.P ?? med.comprimento),
+      mm(item.larguraMm) ?? mm(med.L ?? med.largura),
+      mm(item.alturaMm) ?? mm(med.A ?? med.altura),
+    ].filter(Boolean)
+    const formatoFinal = dims.length >= 2
+      ? `${dims.join(' x ')} mm`
+      : mm(item.formatoFinalLarguraMm) && mm(item.formatoFinalAlturaMm)
+        ? `${mm(item.formatoFinalLarguraMm)} x ${mm(item.formatoFinalAlturaMm)} mm`
+        : undefined
+
     // OP vinculada (para o cabeçalho — Req 12.2).
     const op = await prisma.ordemProducao.findFirst({
       where: { orcamentoItemId: itemId, empresaId },
@@ -8051,13 +8093,22 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         descricao: item.descricao || undefined,
         serie: orcamento.serie || undefined,
         numeroOpVinculada: op?.numero,
+        produto: produtoGrafico?.nome || undefined,
+        codigoAcabado: item.siglaAcabado || undefined,
+        formatoFinal,
+        contato: contato?.nome || undefined,
+        telefone: contato?.telefone || contato?.celular || cliente?.telefone || cliente?.celular || undefined,
       },
+      suporteInfo: suporteInfoItem,
       // Planos do item (layout fiel por plano) com nomes de suporte p/ troca.
       planos: planosComResultado.length
         ? planosComResultado.map((p) => ({
             sequencia: p.sequencia,
             nome: p.nome,
             resultadoCalculo: p.resultadoCalculo as any,
+            suporteInfo: p.suporteId
+              ? { nome: papelPorId.get(p.suporteId) ?? nomePorId.get(p.suporteId) ?? null, doCadastro: papelPorId.has(p.suporteId) }
+              : suporteInfoItem,
             suporteOrcadoId: p.suporteId,
             suporteProducaoId: p.suporteProducaoId,
             suporteOrcadoNome: p.suporteId ? nomePorId.get(p.suporteId) ?? null : null,

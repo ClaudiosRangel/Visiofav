@@ -10,10 +10,16 @@ import { rotuloTrocaSuporte } from './troca-suporte.service'
 export interface RelatorioSecaoLinha {
   item: string
   unidade?: string
+  /** Em linhas de hora (unidade H): horas decimais (a tela mostra h:mm). Nas demais: quantidade. */
   fixo?: number
   variavel?: number
+  /** Preço unitário (R$/kg, R$/UN) ou custo-hora (R$/h). */
   unitario?: number
   subtotal: number
+  /** Suporte: formato da folha ("540 x 920"), nº de folhas e aviso de preço provisório. */
+  formato?: string
+  folhas?: number
+  aviso?: string
 }
 
 export interface RelatorioMargem {
@@ -248,10 +254,13 @@ export interface DadosRelatorio {
    * via `rotuloTrocaSuporte`; quando ausentes, `trocaSuporte` fica `null`/omitido
    * (callers atuais que não passam suporte seguem funcionando igual — Req 7.1/7.5).
    */
+  /** Nome do papel do item e se o preço é do cadastro (linha SUPORTE). */
+  suporteInfo?: InfoSuporteRelatorio
   planos?: Array<{
     sequencia: number
     nome: string
     resultadoCalculo: ResultadoOrcamento
+    suporteInfo?: InfoSuporteRelatorio
     suporteOrcadoId?: string | null
     suporteProducaoId?: string | null
     suporteOrcadoNome?: string | null
@@ -320,7 +329,29 @@ export function derivarCustosPlano(r: ResultadoOrcamento): {
  * por plano (layout fiel), para que cada plano tenha suas próprias seções
  * derivadas do seu `resultadoCalculo`. Função pura, sem efeitos colaterais.
  */
-export function montarSecoesDoResultado(r: ResultadoOrcamento): {
+/** Dados do suporte que o resultado do motor não guarda (nome do papel e se o preço é do cadastro). */
+export interface InfoSuporteRelatorio {
+  nome?: string | null
+  /** false = sem papel do cadastro: o preço usado é o informado/provisório. */
+  doCadastro?: boolean
+}
+
+const horas = (min: number) => r2(min / 60)
+
+/** Linha de hora: Fixo/Variável em horas e Unitário = custo-hora (custo ÷ horas). */
+function linhaHora(e: { etapa: string; setupMin: number; operacaoMin: number; custo: number }): RelatorioSecaoLinha {
+  const h = (e.setupMin + e.operacaoMin) / 60
+  return {
+    item: e.etapa,
+    unidade: 'H',
+    fixo: horas(e.setupMin),
+    variavel: horas(e.operacaoMin),
+    unitario: h > 0 ? r2(e.custo / h) : undefined,
+    subtotal: e.custo,
+  }
+}
+
+export function montarSecoesDoResultado(r: ResultadoOrcamento, suporteInfo?: InfoSuporteRelatorio): {
   suporte: RelatorioSecaoLinha[]
   matrizImpressao: RelatorioSecaoLinha[]
   tinta: RelatorioSecaoLinha[]
@@ -328,13 +359,31 @@ export function montarSecoesDoResultado(r: ResultadoOrcamento): {
   impressao: RelatorioSecaoLinha[]
   acabamento: RelatorioSecaoLinha[]
 } {
-  // Material Direto decompõe em suporte/tinta/matriz/mat.acabamento quando o
-  // resultado expõe os blocos; caso contrário, mostra o papel como suporte.
-  // Defesa em profundidade: um resultadoCalculo incompleto (ex.: salvo por um
-  // seed/import que não gravou os blocos) NÃO deve derrubar o relatório (500).
-  // Usa 0 quando o bloco não existe.
+  // Defesa em profundidade: um resultadoCalculo incompleto (ex.: salvo por um seed/import que não
+  // gravou os blocos) NÃO deve derrubar o relatório (500). Usa 0 quando o bloco não existe.
+  const p = r.papel
+  const pesoKg = Number(p?.pesoKg ?? 0)
+  const custoPapel = Number(p?.custo ?? 0)
+  const precoKg = Number(p?.precoKg ?? 0) > 0 ? Number(p?.precoKg) : pesoKg > 0 ? r2(custoPapel / pesoKg) : undefined
+  const formato = p?.larguraMm && p?.alturaMm ? `${Math.round(p.larguraMm)} x ${Math.round(p.alturaMm)}` : undefined
+  const nomeSuporte = suporteInfo?.nome?.trim()
   const suporte: RelatorioSecaoLinha[] = [
-    { item: 'Suporte (papel)', unidade: 'KG', subtotal: r.papel?.custo ?? 0 },
+    {
+      item: [nomeSuporte || 'Suporte (papel)', p?.gramatura && nomeSuporte && !nomeSuporte.includes(String(p.gramatura)) ? `${p.gramatura}g` : '']
+        .filter(Boolean)
+        .join(' '),
+      unidade: 'KG',
+      formato,
+      folhas: p?.folhas,
+      fixo: 0,
+      variavel: pesoKg || undefined,
+      unitario: precoKg,
+      subtotal: custoPapel,
+      aviso:
+        suporteInfo?.doCadastro === false
+          ? 'Papel sem cadastro: o preço por kg é o informado (verifique o suporte do item).'
+          : undefined,
+    },
   ]
 
   // MAT.ACABAMENTO e MATRIZ: separa os itens de material do bloco matAcabamento.
@@ -344,9 +393,9 @@ export function montarSecoesDoResultado(r: ResultadoOrcamento): {
     const linha: RelatorioSecaoLinha = {
       item: it.nome,
       unidade:
-        it.natureza === 'MATERIAL_KG' ? 'KG' : it.natureza === 'MATERIAL_UN' ? 'UN' : undefined,
-      fixo: it.fixo || undefined,
-      variavel: it.variavel || undefined,
+        it.natureza === 'MATERIAL_KG' ? 'KG' : it.natureza === 'MATERIAL_UN' ? 'UN' : it.natureza === 'CUSTO_FIXO' ? 'PC' : undefined,
+      fixo: it.fixo,
+      variavel: it.variavel,
       unitario: it.unitario || undefined,
       subtotal: it.subtotal,
     }
@@ -354,31 +403,19 @@ export function montarSecoesDoResultado(r: ResultadoOrcamento): {
     else matAcabamento.push(linha)
   }
 
-  // TINTA: do detalhe por cor (modelo SPANKS/legado) OU dos itensDiversos de
-  // tinta (quando modelada como material direto, caso golden 15.235).
+  // TINTA: Fixo = partida (kg), Variável = consumo (kg), Unitário = R$/kg.
   const tinta: RelatorioSecaoLinha[] = (r.tinta?.detalhePorCor ?? [])
     .filter((c) => c.custo > 0)
-    .map((c) => ({ item: c.cor, unidade: 'KG', variavel: c.consumoKg, subtotal: c.custo }))
+    .map((c) => {
+      const fixoKg = c.fixoKg ?? undefined
+      const varKg = c.variavelKg ?? (fixoKg != null ? r2(c.consumoKg - fixoKg) : c.consumoKg)
+      const unit = Number(c.precoKg ?? 0) > 0 ? Number(c.precoKg) : c.consumoKg > 0 ? r2(c.custo / c.consumoKg) : undefined
+      return { item: c.cor, unidade: 'KG', fixo: fixoKg ?? 0, variavel: varKg, unitario: unit, subtotal: c.custo }
+    })
 
-  // IMPRESSÃO
-  const impressao: RelatorioSecaoLinha[] = (r.maquinas?.detalhePorEtapa ?? []).map((e) => ({
-    item: e.etapa,
-    unidade: 'H',
-    fixo: r2(e.setupMin / 60),
-    variavel: r2(e.operacaoMin / 60),
-    subtotal: e.custo,
-  }))
-
-  // ACABAMENTO (cadeia de centros no CT)
-  const acabamento: RelatorioSecaoLinha[] = (r.acabamentosCentros?.detalhePorEtapa ?? []).map(
-    (e) => ({
-      item: e.etapa,
-      unidade: 'H',
-      fixo: r2(e.setupMin / 60),
-      variavel: r2(e.operacaoMin / 60),
-      subtotal: e.custo,
-    }),
-  )
+  // IMPRESSÃO e ACABAMENTO (horas + custo-hora)
+  const impressao: RelatorioSecaoLinha[] = (r.maquinas?.detalhePorEtapa ?? []).map(linhaHora)
+  const acabamento: RelatorioSecaoLinha[] = (r.acabamentosCentros?.detalhePorEtapa ?? []).map(linhaHora)
 
   return { suporte, matrizImpressao, tinta, matAcabamento, impressao, acabamento }
 }
@@ -428,7 +465,7 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
   // sempre, agora extraída para o helper puro reutilizável `montarSecoesDoResultado`
   // (usado também por plano no layout fiel — Task 26).
   const { suporte, matrizImpressao, tinta, matAcabamento, impressao, acabamento } =
-    montarSecoesDoResultado(r)
+    montarSecoesDoResultado(r, d.suporteInfo)
 
   // Encargo financeiro (diferença entre total e custo de produção).
   const encargoFinanceiro = r2(r.custoTotal - r.custoProducao)
@@ -520,7 +557,7 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
             ...(p.descritivo ?? {}),
             // Task 26 (§4.5/Req 12.4/12.5): seções detalhadas do plano, derivadas
             // do seu próprio resultadoCalculo com o MESMO helper do nível raiz.
-            ...montarSecoesDoResultado(p.resultadoCalculo),
+            ...montarSecoesDoResultado(p.resultadoCalculo, p.suporteInfo),
           }))
       : [
           {
@@ -536,7 +573,7 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
             ),
             // Task 26: plano implícito único recebe as mesmas seções detalhadas
             // derivadas do resultado item-único (layout fiel uniforme).
-            ...montarSecoesDoResultado(r),
+            ...montarSecoesDoResultado(r, d.suporteInfo),
           },
         ]
 
