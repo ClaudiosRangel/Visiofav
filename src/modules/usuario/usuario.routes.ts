@@ -315,8 +315,10 @@ export async function usuarioRoutes(app: FastifyInstance) {
     }
 
     // Find the user's UsuarioEmpresa record
+    // Vínculo na empresa do solicitante (não "o primeiro" do usuário, que pode
+    // ser de outra empresa).
     const vinculo = await prisma.usuarioEmpresa.findFirst({
-      where: { usuarioId: id },
+      where: { usuarioId: id, empresaId: requester.empresaId },
     })
 
     if (!vinculo) {

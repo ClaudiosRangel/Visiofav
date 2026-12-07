@@ -1,7 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify'
 import { prisma } from '../lib/prisma'
 
-export type Modulo = 'COMPRAS' | 'VENDAS' | 'FINANCEIRO' | 'WMS' | 'CTE' | 'PCP'
+export type Modulo = 'COMPRAS' | 'VENDAS' | 'FINANCEIRO' | 'WMS' | 'CTE' | 'FISCAL' | 'PCP'
 
 /**
  * Middleware Fastify que valida se o usuário autenticado possui acesso
@@ -46,7 +46,11 @@ export function moduloGuard(modulo: Modulo) {
 
     const modulosAutorizados = vinculo.modulos.split(',').map((m) => m.trim())
 
-    if (!modulosAutorizados.includes(modulo)) {
+    // FISCAL e CTE são o mesmo módulo (a tela de Usuários grava FISCAL; as rotas
+    // históricas usam CTE). Qualquer um dos dois concede acesso ao Fiscal.
+    const equivalentes: string[] = modulo === 'CTE' || modulo === 'FISCAL' ? ['CTE', 'FISCAL'] : [modulo]
+
+    if (!equivalentes.some((m) => modulosAutorizados.includes(m))) {
       return reply.status(403).send({ message: 'Sem acesso ao módulo' })
     }
   }
