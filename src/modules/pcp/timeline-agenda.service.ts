@@ -145,6 +145,19 @@ function duracaoRestante(e: EtapaAgenda): number {
   return (Number(e.tempoSetupMinutos) || 0) + (Number(e.tempoOperacaoMinutos) || 0)
 }
 
+/**
+ * Início efetivo de uma etapa travada (âncora). No modo novo (fração restante informada), uma
+ * etapa ainda NÃO iniciada travada numa data que já passou vai para agora: não se programa
+ * no passado (padrão APS). Sem fração restante ⇒ âncora exata (legado).
+ */
+function ancoraEfetiva(e: EtapaAgenda, agora: Date, turno: TurnoAgenda | null, excecoes: ExcecaoCalendario[]): Date {
+  const ini = ajustarParaTurno(e.inicioAgendadoManual!, turno, excecoes)
+  if (e.fracaoRestante != null && !e.dataInicioReal && ini.getTime() < agora.getTime()) {
+    return ajustarParaTurno(new Date(agora), turno, excecoes)
+  }
+  return ini
+}
+
 /** Saída do motor por etapa: os instantes previstos calculados. */
 export interface ResultadoAgenda {
   etapaId: string
@@ -405,7 +418,7 @@ export function calcularInicioPorFila(
     const janelasTravadas: Array<{ ini: number; fim: number }> = []
     for (const e of fila) {
       if (e.agendaTravada && e.inicioAgendadoManual) {
-        const ini = ajustarParaTurno(e.inicioAgendadoManual, turno, excecoes)
+        const ini = ancoraEfetiva(e, agora, turno, excecoes)
         const fim = avancar(ini, duracao(e), turno, excecoes)
         janelasTravadas.push({ ini: ini.getTime(), fim: fim.getTime() })
         inicioPorEtapa.set(e.id, ini)
@@ -438,7 +451,7 @@ export function calcularInicioPorFila(
       if (e.agendaTravada && e.inicioAgendadoManual) {
         // Já posicionada (ponto fixo). O cursor avança para o fim dela se for
         // além do cursor atual, para as próximas não travadas virem depois.
-        const iniAjustado = ajustarParaTurno(e.inicioAgendadoManual, turno, excecoes)
+        const iniAjustado = ancoraEfetiva(e, agora, turno, excecoes)
         const fim = avancar(iniAjustado, duracao(e), turno, excecoes)
         cursor = new Date(Math.max(cursor.getTime(), fim.getTime()))
         continue
@@ -526,7 +539,7 @@ export function calcularTimelineOp(
     if (e.agendaTravada && e.inicioAgendadoManual) {
       // Ponto fixo: início na âncora, "snapado" ao próximo horário válido do
       // turno (não desenha vão ocioso fora do expediente). Não cruza a cascata.
-      inicio = ajustarParaTurno(e.inicioAgendadoManual, turno, excecoes)
+      inicio = ancoraEfetiva(e, agora, turno, excecoes)
     } else {
       const fromFila = inicioPorFila.get(e.id)
       inicio = fromFila ? new Date(Math.max(cursor.getTime(), fromFila.getTime())) : new Date(cursor)
