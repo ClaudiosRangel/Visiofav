@@ -4056,6 +4056,27 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       },
     })
     if (!orcamento) return reply.status(404).send({ message: 'Orçamento não encontrado' })
+
+    // Orçamento com itens: um pré-cálculo por item, com o mesmo detalhe do relatório do item
+    // (nome do suporte, folhas, R$/kg, tinta fixo/variável, rodapé). O cabeçalho do orçamento
+    // pode ter um cálculo antigo; ele só é usado quando não há item calculado.
+    const itensDoOrcamento = await prisma.itemOrcamentoGrafico.findMany({
+      where: { orcamentoId: id, empresaId: user.empresaId },
+      orderBy: { sequencia: 'asc' },
+      select: { id: true },
+    })
+    const relatoriosItens: ReturnType<typeof montarRelatorio>[] = []
+    for (const it of itensDoOrcamento) {
+      const dados = await montarDadosRelatorioItem(id, it.id, user.empresaId)
+      if (dados && dados !== 'SEM_RESULTADO') relatoriosItens.push(montarRelatorio(dados))
+    }
+    if (relatoriosItens.length > 0) {
+      const pdf = await gerarRelatorioPdf(relatoriosItens)
+      reply.header('Content-Type', 'application/pdf')
+      reply.header('Content-Disposition', `inline; filename="relatorio-${orcamento.numero}.pdf"`)
+      return reply.send(pdf)
+    }
+
     // Orçamentos MULTI-ITEM (ex.: puxar cálculo/repetição) não guardam o
     // `resultadoCalculo` no cabeçalho — ele fica no ITEM. Fallback: usa o
     // resultado do 1º item que tenha cálculo, para o relatório do cabeçalho

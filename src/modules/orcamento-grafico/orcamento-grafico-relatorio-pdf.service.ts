@@ -8,7 +8,9 @@ import type { RelatorioOrcamento, RelatorioSecaoLinha } from './orcamento-grafic
  * seções na ordem: Cabeçalho → Suporte → Matriz → Tinta → Mat.Acabamento →
  * Impressão → Acabamento → Custo de Produção → CEV → Margens.
  */
-export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
+/** Aceita um relatório ou vários (um por item do orçamento, cada um em página nova). */
+export function gerarRelatorioPdf(entrada: RelatorioOrcamento | RelatorioOrcamento[]): Promise<Buffer> {
+  const relatorios = Array.isArray(entrada) ? entrada : [entrada]
   return new Promise((resolve, reject) => {
     try {
       const doc = new PDFDocument({ size: 'A4', margin: 36 })
@@ -30,6 +32,8 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
       const left = doc.page.margins.left
       const right = doc.page.width - doc.page.margins.right
       const width = right - left
+
+      const desenhar = (rel: RelatorioOrcamento) => {
 
       // ── Cabeçalho ──
       doc.fontSize(13).font('Helvetica-Bold').text(rel.cabecalho.empresa || 'Orçamento Gráfico', left, doc.y)
@@ -120,7 +124,6 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
           if (p.corte) desc.push(`Corte: ${p.corte}`)
           if (p.aprovacao) desc.push(`Aprovação: ${p.aprovacao}`)
           if (p.tiragem != null) desc.push(`Tiragem: ${p.tiragem.toLocaleString('pt-BR')}`)
-          if (p.impressao) desc.push(`Impressão: ${p.impressao}`)
           if (p.producaoHora != null) desc.push(`Prod/h: ${num(p.producaoHora)}`)
           if (p.quebraPerc != null) desc.push(`Quebra: ${num(p.quebraPerc)}%`)
           if (p.aparaPerc != null) desc.push(`Apara: ${num(p.aparaPerc)}%`)
@@ -273,6 +276,13 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
         doc.text(audit.join('   ·   '), left)
         doc.fillColor('#000')
       }
+
+      }
+
+      relatorios.forEach((r, idx) => {
+        if (idx > 0) doc.addPage()
+        desenhar(r)
+      })
 
       doc.end()
     } catch (e) {
