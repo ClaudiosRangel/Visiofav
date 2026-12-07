@@ -586,10 +586,60 @@ export function calcularAgenda(
     porOp.set(e.ordemProducaoId, arr)
   }
 
-  const saida = new Map<string, ResultadoAgenda>()
-  for (const [, etapasOp] of porOp) {
-    for (const r of calcularTimelineOp(etapasOp, inicioPorFila, agora)) {
-      saida.set(r.etapaId, r)
+  const calcular = () => {
+    const saida = new Map<string, ResultadoAgenda>()
+    for (const [, etapasOp] of porOp) {
+      for (const r of calcularTimelineOp(etapasOp, inicioPorFila, agora)) saida.set(r.etapaId, r)
+    }
+    return saida
+  }
+  let saida = calcular()
+
+  // ── Fila ESTRITA por máquina (modo novo: fração restante informada) ──
+  // A ordem da fila é respeitada: uma OS nunca começa antes de a anterior da mesma máquina
+  // terminar, mesmo que a anterior esteja esperando a etapa anterior dela (sem "passar na
+  // frente"). A OS em andamento ocupa a máquina primeiro; travadas são pontos fixos.
+  // Relaxação iterativa: só empurra para frente, então converge.
+  if (etapas.some((e) => e.fracaoRestante != null)) {
+    const porCentro = new Map<string, EtapaAgenda[]>()
+    for (const e of etapas) {
+      if (!e.centroProducaoId || e.status === 'CONCLUIDA') continue
+      const arr = porCentro.get(e.centroProducaoId) ?? []
+      arr.push(e)
+      porCentro.set(e.centroProducaoId, arr)
+    }
+    for (const fila of porCentro.values()) {
+      fila.sort((a, b) => {
+        const ra = a.status === 'EM_ANDAMENTO' && iniciadaComRestante(a) ? 0 : 1
+        const rb = b.status === 'EM_ANDAMENTO' && iniciadaComRestante(b) ? 0 : 1
+        return ra - rb || (a.posicaoFila ?? 999) - (b.posicaoFila ?? 999) || a.sequencia - b.sequencia
+      })
+    }
+    for (let iter = 0; iter < 60; iter++) {
+      let mudou = false
+      for (const fila of porCentro.values()) {
+        const turno = fila[0]?.turno ?? null
+        const excecoes = fila[0]?.excecoes ?? []
+        let fimAnterior = -Infinity
+        for (const e of fila) {
+          const r = saida.get(e.id)
+          if (!r) continue
+          const fixa = (e.agendaTravada && e.inicioAgendadoManual) || (e.status === 'EM_ANDAMENTO' && iniciadaComRestante(e))
+          // Início "de máquina" da etapa: iniciada usa o fim projetado menos o que falta.
+          const inicioMaquina = iniciadaComRestante(e) ? Math.max(agora.getTime(), r.inicioPrevisto.getTime()) : r.inicioPrevisto.getTime()
+          if (!fixa && fimAnterior > inicioMaquina + 1000) {
+            const atual = inicioPorFila.get(e.id)?.getTime() ?? 0
+            const novo = ajustarParaTurno(new Date(fimAnterior), turno, excecoes)
+            if (novo.getTime() > atual) {
+              inicioPorFila.set(e.id, novo)
+              mudou = true
+            }
+          }
+          fimAnterior = Math.max(fimAnterior, r.fimPrevisto.getTime())
+        }
+      }
+      if (!mudou) break
+      saida = calcular()
     }
   }
   return saida

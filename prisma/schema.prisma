@@ -8774,3 +8774,21 @@ model MensagemPedidoRep {
   @@index([empresaId, solicitacaoId, criadoEm])
   @@map("mensagem_pedido_rep")
 }
+
+// Cenário de simulação da programação (Visão Geral da Programação → Simular → Salvar).
+// Guarda só as alterações simuladas (velocidade/horas-dia por máquina; velocidade/setup/
+// tiragem por OS). Não afeta Gantt nem Programação até alguém "Aplicar de verdade".
+model CenarioProgramacao {
+  id           String    @id @default(uuid())
+  empresaId    String    @map("empresa_id")
+  nome         String    @db.VarChar(120)
+  descricao    String?   @db.Text
+  simulacao    Json
+  criadoPorId  String    @map("criado_por_id")
+  criadoEm     DateTime  @default(now()) @map("criado_em")
+  atualizadoEm DateTime  @updatedAt @map("atualizado_em")
+  aplicadoEm   DateTime? @map("aplicado_em")
+  aplicadoPorId String?  @map("aplicado_por_id")
+  @@index([empresaId, criadoEm])
+  @@map("cenario_programacao")
+}

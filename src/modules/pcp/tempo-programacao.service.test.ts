@@ -48,6 +48,39 @@ describe('agenda: etapa em andamento projeta de agora em diante', () => {
     expect(m.get('e2')!.inicioPrevisto.getTime()).toBeGreaterThanOrEqual(m.get('e1')!.fimPrevisto.getTime())
   })
 
+  it('a OS em andamento ocupa a máquina primeiro; a pausada só volta depois dela', () => {
+    const agora = new Date('2026-12-07T14:00:00')
+    const m = calcularAgenda([
+      base({ id: 'pausada', ordemProducaoId: 'op1', posicaoFila: 1, status: 'PAUSADA', dataInicioReal: new Date('2026-11-30T10:00:00'), fracaoRestante: 0.5 }),
+      base({ id: 'rodando', ordemProducaoId: 'op2', posicaoFila: 2, status: 'EM_ANDAMENTO', dataInicioReal: new Date('2026-12-07T09:40:00'), fracaoRestante: 0.5 }),
+    ], agora)
+    expect(m.get('pausada')!.fimPrevisto.getTime()).toBeGreaterThanOrEqual(m.get('rodando')!.fimPrevisto.getTime() + 300 * 60000 - 1000)
+  })
+
+  it('mesma regra com turno de 10h (seg a sex)', () => {
+    const turno = { horaInicio: '07:00', horaFim: '17:00', diasSemana: [1, 2, 3, 4, 5], duracaoMinutos: 600 }
+    const agora = new Date('2026-12-07T14:00:00')
+    const m = calcularAgenda([
+      base({ id: 'concl', ordemProducaoId: 'op1', sequencia: 1, centroProducaoId: 'imp', status: 'CONCLUIDA', dataInicioReal: new Date('2026-11-28T08:00:00'), dataFimReal: new Date('2026-11-29T08:00:00'), turno, ordemProcesso: 1, fracaoRestante: 0 }),
+      base({ id: 'pausada', ordemProducaoId: 'op1', sequencia: 2, posicaoFila: 1, status: 'PAUSADA', dataInicioReal: new Date('2026-11-30T10:00:00'), tempoOperacaoMinutos: 1300, fracaoRestante: 0.3, turno, ordemProcesso: 3 }),
+      base({ id: 'rodando', ordemProducaoId: 'op2', posicaoFila: 2, status: 'EM_ANDAMENTO', dataInicioReal: new Date('2026-12-07T09:40:00'), tempoOperacaoMinutos: 2640, fracaoRestante: 0.97, turno, ordemProcesso: 3 }),
+    ], agora)
+    expect(m.get('pausada')!.fimPrevisto.getTime()).toBeGreaterThan(m.get('rodando')!.fimPrevisto.getTime())
+  })
+
+  it('fila estrita: a OS de trás não passa na frente da que espera a etapa anterior', () => {
+    const agora = new Date('2026-12-07T08:00:00')
+    const m = calcularAgenda([
+      // OP A: precisa da impressão (6h) antes da acoplagem; está em 1º na fila da acoplagem.
+      base({ id: 'A-imp', ordemProducaoId: 'A', sequencia: 1, centroProducaoId: 'imp', posicaoFila: 1, status: 'PENDENTE', dataInicioReal: null, tempoSetupMinutos: 0, tempoOperacaoMinutos: 360, ordemProcesso: 1, fracaoRestante: 1 }),
+      base({ id: 'A-aco', ordemProducaoId: 'A', sequencia: 2, centroProducaoId: 'aco', posicaoFila: 1, status: 'PENDENTE', dataInicioReal: null, tempoSetupMinutos: 0, tempoOperacaoMinutos: 60, ordemProcesso: 3, fracaoRestante: 1 }),
+      // OP B: só acoplagem, 2º na fila.
+      base({ id: 'B-aco', ordemProducaoId: 'B', sequencia: 1, centroProducaoId: 'aco', posicaoFila: 2, status: 'PENDENTE', dataInicioReal: null, tempoSetupMinutos: 0, tempoOperacaoMinutos: 60, ordemProcesso: 3, fracaoRestante: 1 }),
+    ], agora)
+    expect(m.get('A-aco')!.inicioPrevisto.getTime()).toBeGreaterThanOrEqual(m.get('A-imp')!.fimPrevisto.getTime())
+    expect(m.get('B-aco')!.inicioPrevisto.getTime()).toBeGreaterThanOrEqual(m.get('A-aco')!.fimPrevisto.getTime())
+  })
+
   it('ordem do processo vem antes da sequência do PDF', () => {
     const agora = new Date('2026-12-05T10:00:00')
     const m = calcularAgenda([

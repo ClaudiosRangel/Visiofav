@@ -5821,6 +5821,22 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "tempo_por_velocidade" BOOLEAN NOT NULL DEFAULT false`)
   console.log('✅ PCP Programação: velocidade_programada + tempo_por_velocidade')
 
+  // Cenários salvos de simulação da programação (Visão Geral → Simular → Salvar).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "cenario_programacao" (
+    "id" TEXT PRIMARY KEY,
+    "empresa_id" TEXT NOT NULL,
+    "nome" VARCHAR(120) NOT NULL,
+    "descricao" TEXT,
+    "simulacao" JSONB NOT NULL,
+    "criado_por_id" TEXT NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "aplicado_em" TIMESTAMP(3),
+    "aplicado_por_id" TEXT
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "cenario_programacao_empresa_id_criado_em_idx" ON "cenario_programacao" ("empresa_id", "criado_em")`)
+  console.log('✅ PCP Programação: cenario_programacao')
+
   // ───────────────────────────────────────────────────────────────────────────
   // Templates de Proposta comercial (spec comercial-templates-proposta, B1).
   // Layout/textos/blocos configuráveis por empresa; um default por empresa.

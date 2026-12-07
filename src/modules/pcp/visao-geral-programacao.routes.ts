@@ -103,6 +103,29 @@ function segmentosPorDia(inicio: Date, fim: Date, turno: TurnoAgenda | null, exc
   return out
 }
 
+/**
+ * Horas por dia do trabalho que falta, contando para trás a partir do término previsto
+ * (assim a OS pausada que volta depois de outra não aparece ocupando a máquina antes da hora).
+ */
+function segmentosAteFim(fim: Date, minutos: number, turno: TurnoAgenda | null, excecoes: ExcecaoCalendario[]) {
+  const out: Array<{ dia: string; horas: number }> = []
+  let resto = Math.max(0, minutos)
+  let dia = new Date(fim.getFullYear(), fim.getMonth(), fim.getDate())
+  for (let i = 0; i < 400 && resto > 0.5; i++) {
+    const jan = janelaDoDia(dia, turno, excecoes)
+    if (jan === null || jan.trabalha) {
+      const ini = jan === null ? dia.getTime() : dia.getTime() + jan.inicioMin * 60000
+      const fimJan = jan === null ? dia.getTime() + 86400000 : dia.getTime() + jan.fimMin * 60000
+      const ate = Math.min(fimJan, fim.getTime())
+      const disponivel = Math.max(0, (ate - ini) / 60000)
+      const usa = Math.min(disponivel, resto)
+      if (usa > 0) { out.unshift({ dia: chaveDia(dia), horas: Math.round((usa / 60) * 100) / 100 }); resto -= usa }
+    }
+    dia = new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() - 1)
+  }
+  return out
+}
+
 function temEncomendado(obs: string | null, itens: Array<{ descricaoProduto: string }>): boolean {
   return (!!obs && /encomendad/i.test(obs)) || itens.some((i) => /encomendad/i.test(i.descricaoProduto))
 }
@@ -360,6 +383,82 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
+  // ── Cenários salvos (simulações com nome) ────────────────────────────────────
+  // Qualquer pessoa com acesso à tela pode salvar e abrir cenários (não mexem na produção).
+  // Excluir: quem criou ou quem tem "editar". Aplicar de verdade continua exigindo "editar".
+  const cenarioBodySchema = z.object({
+    nome: z.string().trim().min(1).max(120),
+    descricao: z.string().max(2000).optional().nullable(),
+    simulacao: simulacaoSchema,
+  })
+
+  app.get('/visao-geral-programacao/cenarios', async (request) => {
+    const user = request.user as { empresaId: string }
+    const lista = await prisma.cenarioProgramacao.findMany({
+      where: { empresaId: user.empresaId },
+      orderBy: { atualizadoEm: 'desc' },
+      take: 100,
+    })
+    const ids = [...new Set(lista.flatMap((c) => [c.criadoPorId, c.aplicadoPorId]).filter(Boolean))] as string[]
+    const usuarios = ids.length ? await prisma.usuario.findMany({ where: { id: { in: ids } }, select: { id: true, nome: true } }) : []
+    const nomes = new Map(usuarios.map((u) => [u.id, u.nome]))
+    return lista.map((c) => {
+      const s = (c.simulacao ?? {}) as Simulacao
+      return {
+        id: c.id, nome: c.nome, descricao: c.descricao, simulacao: s,
+        alteracoes: Object.keys(s.centros ?? {}).length + Object.keys(s.etapas ?? {}).length,
+        criadoPor: nomes.get(c.criadoPorId) ?? null, criadoPorId: c.criadoPorId,
+        criadoEm: c.criadoEm.toISOString(), atualizadoEm: c.atualizadoEm.toISOString(),
+        aplicadoEm: c.aplicadoEm?.toISOString() ?? null, aplicadoPor: c.aplicadoPorId ? nomes.get(c.aplicadoPorId) ?? null : null,
+      }
+    })
+  })
+
+  app.post('/visao-geral-programacao/cenarios', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const body = cenarioBodySchema.parse(request.body)
+    const c = await prisma.cenarioProgramacao.create({
+      data: { empresaId: user.empresaId, nome: body.nome, descricao: body.descricao ?? null, simulacao: body.simulacao as never, criadoPorId: user.id },
+    })
+    return reply.status(201).send({ id: c.id })
+  })
+
+  app.put('/visao-geral-programacao/cenarios/:id', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = cenarioBodySchema.parse(request.body)
+    const atual = await prisma.cenarioProgramacao.findFirst({ where: { id, empresaId: user.empresaId } })
+    if (!atual) return reply.status(404).send({ message: 'Cenário não encontrado' })
+    if (atual.criadoPorId !== user.id && !(await podeEditarProgramacao(user))) {
+      return reply.status(403).send({ message: 'Só quem criou o cenário pode alterá-lo.' })
+    }
+    await prisma.cenarioProgramacao.update({ where: { id }, data: { nome: body.nome, descricao: body.descricao ?? null, simulacao: body.simulacao as never } })
+    return { ok: true }
+  })
+
+  app.delete('/visao-geral-programacao/cenarios/:id', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const atual = await prisma.cenarioProgramacao.findFirst({ where: { id, empresaId: user.empresaId } })
+    if (!atual) return reply.status(404).send({ message: 'Cenário não encontrado' })
+    if (atual.criadoPorId !== user.id && !(await podeEditarProgramacao(user))) {
+      return reply.status(403).send({ message: 'Só quem criou o cenário pode excluí-lo.' })
+    }
+    await prisma.cenarioProgramacao.delete({ where: { id } })
+    return { ok: true }
+  })
+
+  /** Marca o cenário como aplicado (a gravação em si é feita pelas rotas de máquina/etapa). */
+  app.post('/visao-geral-programacao/cenarios/:id/aplicado', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await podeEditarProgramacao(user))) return reply.status(403).send({ message: 'Sem permissão para aplicar.' })
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const atual = await prisma.cenarioProgramacao.findFirst({ where: { id, empresaId: user.empresaId } })
+    if (!atual) return reply.status(404).send({ message: 'Cenário não encontrado' })
+    await prisma.cenarioProgramacao.update({ where: { id }, data: { aplicadoEm: new Date(), aplicadoPorId: user.id } })
+    return { ok: true }
+  })
+
   async function montar(empresaId: string, desde: Date, sim?: Simulacao) {
     const { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda, prog } = await carregar(empresaId, desde, sim)
 
@@ -395,7 +494,8 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         if (ag && (!previsao || ag.fimPrevisto > previsao)) previsao = ag.fimPrevisto
         const contagem = prog.get(e.id)!
         const turno = c.turnoProducao || null
-        const minRest = ag ? minutosDentroDoTurno(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno) : 0
+        // Horas de TRABALHO que faltam (não o intervalo de calendário): já iniciada não refaz setup.
+        const minRest = ag ? (e.dataInicioReal ? 0 : contagem.setupMin) + contagem.operacaoMin * contagem.fracaoRestante : 0
         // Etapa anterior = etapas do tipo de processo imediatamente anterior (ordem dos tipos, como na
         // Programação), não a sequência da OP — a sequência do PDF nem sempre segue o processo.
         const posAtual = c.tipoProcesso?.posicao ?? 999
@@ -423,7 +523,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
           velocidadeOs: contagem.velocidadeOs, velocidadeUsada: contagem.velocidade, origemTempo: contagem.origemTempo,
           horasRestantes: Math.round((minRest / 60) * 10) / 10,
           inicioPrevisto: ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: ag?.fimPrevisto.toISOString() ?? null,
-          segmentos: ag ? segmentosPorDia(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno, excecoesPorCentro[c.id] ?? []) : [],
+          segmentos: ag ? segmentosAteFim(ag.fimPrevisto, minRest, turno, excecoesPorCentro[c.id] ?? []) : [],
           etapaAnterior: anteriores,
         })
         filas.set(c.id, lista)

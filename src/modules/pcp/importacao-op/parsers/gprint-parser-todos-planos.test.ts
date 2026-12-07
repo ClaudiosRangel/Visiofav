@@ -25,5 +25,5 @@ describe.skipIf(!existsSync(PDF))('parser GPrint — OP 3270 (todos os planos)',
     expect(porMaquina('Destacar')).toEqual(['Cartão 01', 'Cartão 02'])
     // nome do centro sem "(Todos os planos)" nem "(Cartão" pendurado
     expect(d.etapas.some((e) => /todos os planos|\(Cart(ão)?\s*$/i.test(e.maquina ?? ''))).toBe(false)
-  })
+  }, 30_000) // lê e extrai um PDF real: pode passar de 5s quando a suíte inteira roda junto
 })

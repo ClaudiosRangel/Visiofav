@@ -1718,6 +1718,40 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
   })
 
   // =========================================================================
+  // POST /api/pcp/etapas/destravar-todas — remove as travas de data (âncoras) de todas as
+  // etapas ativas da empresa (ou de um centro). Cada etapa só é destravada se o usuário tem
+  // "mover" no tipo de processo dela; cada uma grava log na OP.
+  // =========================================================================
+  app.post('/etapas/destravar-todas', async (request) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const body = z.object({ centroProducaoId: z.string().uuid().optional() }).parse(request.body ?? {})
+    const travadas = await prisma.etapaOrdemProducao.findMany({
+      where: {
+        agendaTravada: true,
+        status: { in: ['PENDENTE', 'EM_ANDAMENTO', 'PAUSADA'] },
+        ordemProducao: { empresaId: user.empresaId },
+        ...(body.centroProducaoId ? { centroProducaoId: body.centroProducaoId } : {}),
+      },
+      select: { id: true, ordemProducaoId: true, status: true, descricao: true },
+    })
+    let destravadas = 0
+    let semPermissao = 0
+    for (const e of travadas) {
+      const { permitido } = await verificarPermissaoEtapa(user, e.id, 'podeMover')
+      if (!permitido) { semPermissao++; continue }
+      await prisma.etapaOrdemProducao.update({ where: { id: e.id }, data: { agendaTravada: false, inicioAgendadoManual: null } })
+      await prisma.logOrdemProducao.create({
+        data: {
+          ordemProducaoId: e.ordemProducaoId, statusAnterior: e.status, statusNovo: e.status, usuarioId: user.id,
+          observacao: `Etapa "${e.descricao}" destravada em lote (agenda volta ao cálculo automático)`,
+        },
+      })
+      destravadas++
+    }
+    return { destravadas, semPermissao }
+  })
+
+  // =========================================================================
   // POST /api/pcp/etapas/adicionar-manual — Adiciona OP manualmente à fila de um centro
   // =========================================================================
   app.post('/etapas/adicionar-manual', async (request, reply) => {
