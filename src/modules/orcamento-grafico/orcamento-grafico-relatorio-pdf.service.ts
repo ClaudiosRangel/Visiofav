@@ -189,10 +189,12 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
       doc.fillColor('#000').font('Helvetica').fontSize(8.5)
       const cev = rel.cev
       const partes: string[] = []
+      if (cev.impostos != null) partes.push(`Impostos ${num(cev.impostos)}%`)
       if (cev.icms != null) partes.push(`ICMS ${num(cev.icms)}%`)
       if (cev.juros != null) partes.push(`Juros ${num(cev.juros)}%`)
       if (cev.pisCofins != null) partes.push(`PIS/COFINS ${num(cev.pisCofins)}%`)
       if (cev.comissoes != null) partes.push(`Comissões ${num(cev.comissoes)}%`)
+      if (cev.despAdm) partes.push(`Desp. Adm. ${num(cev.despAdm)}%`)
       if (cev.impostoIpi != null) partes.push(`IPI ${num(cev.impostoIpi)}%`)
       doc.text(`${partes.join('  ·  ')}${partes.length ? '  →  ' : ''}Total CEV ${num(cev.totalPerc)}%`, left)
 
@@ -244,7 +246,8 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
       doc.font('Helvetica').fontSize(8)
       for (const m of rel.margens) {
         const y = doc.y + 2
-        doc.text(`${num(m.markupPerc)}%`, mcol[0], y)
+        doc.font(m.selecionada ? 'Helvetica-Bold' : 'Helvetica')
+        doc.text(`${num(m.markupPerc)}%${m.selecionada ? ' *' : ''}`, mcol[0], y)
         doc.text(money(m.margemValor), mcol[1], y, { width: width * 0.18, align: 'right' })
         doc.text(`${num(m.cmPerc)}%`, mcol[2], y, { width: width * 0.16, align: 'right' })
         doc.text(money(m.cmValor), mcol[3], y, { width: width * 0.2, align: 'right' })
@@ -258,6 +261,7 @@ export function gerarRelatorioPdf(rel: RelatorioOrcamento): Promise<Buffer> {
           doc.fontSize(8).fillColor('#000')
         }
       }
+      doc.font('Helvetica')
 
       // ── Rodapé: incluído / alterado por (layout fiel, Req 12.10) ──
       if (rel.incluidoPor || rel.alteradoPor) {

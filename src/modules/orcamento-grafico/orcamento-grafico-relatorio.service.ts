@@ -23,6 +23,8 @@ export interface RelatorioSecaoLinha {
 }
 
 export interface RelatorioMargem {
+  /** Faixa usada no preço do item (markup do cálculo). */
+  selecionada?: boolean
   markupPerc: number
   margemValor: number
   cmPerc: number
@@ -161,6 +163,8 @@ export interface RelatorioOrcamento {
     juros?: number
     pisCofins?: number
     comissoes?: number
+    impostos?: number
+    despAdm?: number
     totalPerc: number
     // ── Layout fiel (Task 26, §4.5/Req 12.8) ──
     impostoIpi?: number
@@ -203,7 +207,16 @@ export interface DadosRelatorio {
     medidaMm?: number | null
   }>
   cabecalho?: Partial<RelatorioOrcamento['cabecalho']>
-  cev?: { icms: number; juros: number; pisCofins: number; comissoes: number; impostoIpi?: number }
+  cev?: {
+    icms?: number
+    juros?: number
+    pisCofins?: number
+    comissoes?: number
+    /** Impostos da tabela de margem quando não há ICMS/PIS/COFINS separados. */
+    impostos?: number
+    despAdm?: number
+    impostoIpi?: number
+  }
   /** Markups a exibir na tabela de margem (default 10/20 + markup do cálculo). */
   markups?: number[]
   encargoFinanceiroPerc?: number
@@ -296,6 +309,61 @@ export interface DadosRelatorio {
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100
+const r4 = (x: number) => Math.round(x * 10000) / 10000
+
+type CevRelatorio = NonNullable<DadosRelatorio['cev']>
+
+/** Soma dos percentuais do CEV (o IPI não entra: é destacado à parte). */
+export function somaCev(c: CevRelatorio): number {
+  return r4(
+    (c.icms ?? 0) + (c.juros ?? 0) + (c.pisCofins ?? 0) + (c.comissoes ?? 0) + (c.impostos ?? 0) + (c.despAdm ?? 0),
+  )
+}
+
+/** Composição do preço gravada pelo cálculo do item (ver `detalharParaRelatorio`). */
+export interface PrecificacaoGravada {
+  margem?: { impostos: number; comissao: number; despAdm: number; markup: number }
+  cev?: { icms: number; juros: number; pisCofins: number; comissoes: number } | null
+  creditosFiscais?: number
+  encargoFinanceiroPerc?: number
+}
+
+/**
+ * CEV detalhado do item para o rodapé do relatório, a partir da composição gravada no cálculo.
+ * Com CEV detalhado: ICMS, juros, PIS/COFINS e comissões. Sem ele: impostos da tabela de margem
+ * (sem os juros do prazo, mostrados à parte), comissões e despesas administrativas.
+ * Só devolve a composição quando ela fecha com o CEV usado no preço (senão `undefined`).
+ */
+export function composicaoCevDoResultado(r: ResultadoOrcamento, jurosPrazoPerc = 0): CevRelatorio | undefined {
+  const p = (r as unknown as { precificacao?: PrecificacaoGravada }).precificacao
+  if (!p) return undefined
+  let cev: CevRelatorio | undefined
+  if (p.cev) {
+    cev = { icms: p.cev.icms, juros: p.cev.juros, pisCofins: p.cev.pisCofins, comissoes: p.cev.comissoes }
+  } else if (p.margem) {
+    const m = p.margem
+    const juros = Math.min(Math.max(Number(jurosPrazoPerc) || 0, 0), Number(m.impostos) || 0)
+    cev = {
+      impostos: r4((Number(m.impostos) || 0) - juros),
+      juros,
+      comissoes: Number(m.comissao) || 0,
+      despAdm: Number(m.despAdm) || 0,
+    }
+  }
+  if (!cev) return undefined
+  const alvo = Number(r.cevPerc)
+  if (Number.isFinite(alvo) && alvo > 0 && Math.abs(somaCev(cev) - alvo) > 0.01) return undefined
+  return cev
+}
+
+/** Créditos fiscais e encargo financeiro (%) gravados no cálculo do item. */
+export function creditosDoResultado(r: ResultadoOrcamento): { creditoIpi?: number; encargoFinanceiroPerc?: number } {
+  const p = (r as unknown as { precificacao?: PrecificacaoGravada }).precificacao
+  return {
+    creditoIpi: p?.creditosFiscais ? r2(p.creditosFiscais) : undefined,
+    encargoFinanceiroPerc: p?.encargoFinanceiroPerc ? p.encargoFinanceiroPerc : undefined,
+  }
+}
 
 /**
  * Deriva os 3 custos de fechamento (Suporte/Impressão/Acabamento) a partir de um
@@ -499,9 +567,7 @@ export function montarAcabamentosInformativos(
 
 export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
   const { resultado: r, quantidade } = d
-  const cevPerc = d.cev
-    ? d.cev.icms + d.cev.juros + d.cev.pisCofins + d.cev.comissoes
-    : r.cevPerc ?? 0
+  const cevPerc = d.cev ? somaCev(d.cev) : r.cevPerc ?? 0
 
   // Seções detalhadas do nível raiz (compatibilidade): mesma transformação de
   // sempre, agora extraída para o helper puro reutilizável `montarSecoesDoResultado`
@@ -510,7 +576,10 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
     montarSecoesDoResultado(r, d.suporteInfo)
 
   // Encargo financeiro (diferença entre total e custo de produção).
-  const encargoFinanceiro = r2(r.custoTotal - r.custoProducao)
+  // Os créditos informados aparecem em linha própria, então saem do encargo.
+  const creditosInformados =
+    (d.creditosProducao?.creditoIcms ?? 0) + (d.creditosProducao?.creditoIpi ?? 0) + (d.creditosProducao?.creditoPisCofins ?? 0)
+  const encargoFinanceiro = r2(r.custoTotal - r.custoProducao + creditosInformados)
 
   // Margens: markups informados ou default [10, 20, markup do cálculo].
   const markupCalc = (() => {
@@ -521,7 +590,10 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
     }
     return 30
   })()
-  const markups = (d.markups ?? [10, 20, markupCalc]).map((m) => r2(m))
+  // Faixas padrão como no pré-cálculo: 10%, a margem usada no preço e 30%.
+  const markups = d.markups
+    ? d.markups.map((m) => r2(m))
+    : [...new Set([10, r2(markupCalc), 30])].sort((a, b) => a - b)
 
   // Tiragem do primeiro milheiro (default 1000) usada no cálculo Primeiro Mil /
   // Mil Seguinte do layout fiel (Req 12.9).
@@ -538,6 +610,7 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
     const cmPerc = precoTotal > 0 ? r2((cmValor / precoTotal) * 100) : 0
 
     const margem: RelatorioMargem = {
+      selecionada: Math.abs(markup - markupCalc) < 0.01,
       markupPerc: markup,
       margemValor,
       cmPerc,
@@ -652,6 +725,8 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
       juros: d.cev?.juros,
       pisCofins: d.cev?.pisCofins,
       comissoes: d.cev?.comissoes,
+      impostos: d.cev?.impostos,
+      despAdm: d.cev?.despAdm,
       totalPerc: cevPerc,
       // Task 26 (§4.5/Req 12.8): IPO opcional.
       impostoIpi: d.cev?.impostoIpi,

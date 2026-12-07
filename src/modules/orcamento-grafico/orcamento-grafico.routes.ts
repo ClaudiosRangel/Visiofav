@@ -7956,6 +7956,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { id: orcamentoId, empresaId },
       select: {
         numero: true, versao: true, serie: true, clienteNome: true, clienteId: true,
+        prazoPagamento: true, criadoPorId: true,
       },
     })
     if (!orcamento) return null
@@ -8081,6 +8082,31 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       (p) => p.resultadoCalculo && typeof p.resultadoCalculo === 'object',
     )
 
+    // Rodapé: CEV detalhado, créditos/encargo, prazo de pagamento, comissões e quem incluiu.
+    const { composicaoCevDoResultado, creditosDoResultado } = await import('./orcamento-grafico-relatorio.service')
+    const { jurosDoPrazoDoOrcamento, diasDoPrazoDoOrcamento } = await import('./juros-prazo')
+    const [jurosPrazo, diasPrazo, agentes, criador] = await Promise.all([
+      jurosDoPrazoDoOrcamento(empresaId, orcamentoId).catch(() => 0),
+      diasDoPrazoDoOrcamento(empresaId, orcamentoId).catch(() => 0),
+      prisma.orcamentoGraficoAgente.findMany({
+        where: { empresaId, orcamentoGraficoId: orcamentoId },
+        orderBy: { criadoEm: 'asc' },
+        select: { vendedorId: true, percentual: true },
+      }),
+      orcamento.criadoPorId
+        ? prisma.usuario.findFirst({ where: { id: orcamento.criadoPorId }, select: { nome: true } })
+        : null,
+    ])
+    const vendedores = agentes.length
+      ? await prisma.vendedor.findMany({
+          where: { empresaId, id: { in: agentes.map((a) => a.vendedorId) } },
+          select: { id: true, nome: true },
+        })
+      : []
+    const nomeVendedor = new Map(vendedores.map((v) => [v.id, v.nome]))
+    const cevItem = composicaoCevDoResultado(resultadoItem, jurosPrazo)
+    const creditosItem = creditosDoResultado(resultadoItem)
+
     const dados: Parameters<typeof import('./orcamento-grafico-relatorio.service')['montarRelatorio']>[0] = {
       resultado: resultadoItem,
       quantidade: item.quantidade || resultadoItem.quantidade || 0,
@@ -8100,6 +8126,15 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         telefone: contato?.telefone || contato?.celular || cliente?.telefone || cliente?.celular || undefined,
       },
       suporteInfo: suporteInfoItem,
+      cev: cevItem,
+      creditosProducao: creditosItem.creditoIpi ? { creditoIpi: creditosItem.creditoIpi } : undefined,
+      encargoFinanceiroPerc: creditosItem.encargoFinanceiroPerc,
+      prazos: diasPrazo > 0 ? { pagamentoDias: diasPrazo } : undefined,
+      condicoesPagamento: orcamento.prazoPagamento || undefined,
+      comissoes: agentes.length
+        ? agentes.map((a) => ({ vendedor: nomeVendedor.get(a.vendedorId) ?? 'Agente', percentual: Number(a.percentual) || 0 }))
+        : undefined,
+      incluidoPor: criador?.nome || undefined,
       // Planos do item (layout fiel por plano) com nomes de suporte p/ troca.
       planos: planosComResultado.length
         ? planosComResultado.map((p) => ({

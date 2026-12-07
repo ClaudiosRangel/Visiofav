@@ -888,6 +888,13 @@ export function detalharParaRelatorio(resultado: ResultadoOrcamento, params: Par
       }
     })
   }
+  // Composição do preço usada no cálculo (rodapé do relatório: CEV, créditos, encargo, markup).
+  ;(r as unknown as Record<string, unknown>).precificacao = {
+    margem: { ...params.margem },
+    cev: params.cev ? { ...params.cev } : null,
+    creditosFiscais: Number(params.creditosFiscais) || 0,
+    encargoFinanceiroPerc: Number(params.encargoFinanceiroPerc) || 0,
+  }
   return r
 }
 
