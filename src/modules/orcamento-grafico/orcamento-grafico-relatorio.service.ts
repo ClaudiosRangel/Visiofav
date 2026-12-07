@@ -403,6 +403,48 @@ export function montarSecoesDoResultado(r: ResultadoOrcamento, suporteInfo?: Inf
     else matAcabamento.push(linha)
   }
 
+  // Atividade cadastrada como material sem consumo: sai R$ 0,00 — avisa (no pré-cálculo ela é hora de máquina).
+  for (const l of matAcabamento) {
+    if (!(l.subtotal > 0) && !(Number(l.variavel) > 0)) {
+      l.aviso = 'Sem consumo: confira no cadastro de acabamentos se é hora de máquina ou o material da atividade.'
+    }
+  }
+
+  // Itens fixos que o cálculo soma no Material Direto: matriz/chapas e acondicionamento (ex.: "Caixa
+  // Padrão (1000 un)"). A quantidade vem do texto "(N un)"; o unitário é valor ÷ quantidade.
+  const ext = r as unknown as {
+    itensDiversosDetalhe?: Array<{ descricao?: string; valor?: number }>
+    materiaisComputados?: Array<{ nome?: string; quantidade?: number; valorUnitario?: number; subtotal?: number }>
+  }
+  for (const it of ext.itensDiversosDetalhe ?? []) {
+    const valor = Number(it.valor ?? 0)
+    const desc = String(it.descricao ?? '').trim()
+    if (!desc || !(valor > 0) || /^tinta \(consumo direto\)$/i.test(desc)) continue
+    const m = desc.match(/\((\d+(?:[.,]\d+)?)\s*un\)\s*$/i)
+    const qtd = m ? Number(m[1].replace(',', '.')) : undefined
+    const nome = m ? desc.slice(0, m.index).trim() : desc
+    const linha: RelatorioSecaoLinha = {
+      item: nome,
+      unidade: /matriz|chapa/i.test(nome) ? 'PC' : 'UN',
+      variavel: qtd,
+      unitario: qtd && qtd > 0 ? r2(valor / qtd) : undefined,
+      subtotal: r2(valor),
+    }
+    if (/matriz|chapa/i.test(nome)) matrizImpressao.push(linha)
+    else matAcabamento.push(linha)
+  }
+  // Materiais escolhidos no item com "computar no custo" (verniz, cola, BOPP...).
+  for (const m of ext.materiaisComputados ?? []) {
+    const subtotal = Number(m.subtotal ?? 0)
+    if (!(subtotal > 0)) continue
+    matAcabamento.push({
+      item: String(m.nome ?? 'Material'),
+      variavel: Number(m.quantidade ?? 0) || undefined,
+      unitario: Number(m.valorUnitario ?? 0) || undefined,
+      subtotal: r2(subtotal),
+    })
+  }
+
   // TINTA: Fixo = partida (kg), Variável = consumo (kg), Unitário = R$/kg.
   const tinta: RelatorioSecaoLinha[] = (r.tinta?.detalhePorCor ?? [])
     .filter((c) => c.custo > 0)

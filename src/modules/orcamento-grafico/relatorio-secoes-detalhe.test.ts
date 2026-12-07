@@ -30,6 +30,23 @@ describe('seções do relatório com o detalhe do pré-cálculo', () => {
     expect(tinta[0]).toMatchObject({ item: 'Escala', unidade: 'KG', fixo: 0.8, variavel: 20.25, unitario: 44, subtotal: 926.15 })
   })
 
+  it('matriz/chapas, acondicionamento e materiais do item aparecem nas seções', () => {
+    const r = {
+      ...resultado,
+      itensDiversosDetalhe: [
+        { descricao: 'Chapas — Heidelberg CD 5cores (8 un)', valor: 396 },
+        { descricao: 'Caixa Padrão (1000 un)', valor: 7700 },
+      ],
+      materiaisComputados: [{ nome: 'Verniz UV (F100)', quantidade: 111.78, valorUnitario: 57.2, subtotal: 6393.82 }],
+      matAcabamento: { custoTotal: 0, itens: [{ nome: 'Verniz UV Total', natureza: 'MATERIAL_KG', fixo: 0, variavel: 0, unitario: 57.2, subtotal: 0 }] },
+    }
+    const { matrizImpressao, matAcabamento } = montarSecoesDoResultado(r)
+    expect(matrizImpressao[0]).toMatchObject({ item: 'Chapas — Heidelberg CD 5cores', unidade: 'PC', variavel: 8, unitario: 49.5, subtotal: 396 })
+    expect(matAcabamento.find((l) => l.item === 'Caixa Padrão')).toMatchObject({ unidade: 'UN', variavel: 1000, unitario: 7.7, subtotal: 7700 })
+    expect(matAcabamento.find((l) => l.item === 'Verniz UV (F100)')).toMatchObject({ variavel: 111.78, unitario: 57.2, subtotal: 6393.82 })
+    expect(matAcabamento.find((l) => l.item === 'Verniz UV Total')?.aviso).toMatch(/hora de máquina/)
+  })
+
   it('impressão e acabamento: horas e custo-hora', () => {
     const { impressao, acabamento } = montarSecoesDoResultado(resultado)
     expect(impressao[0]).toMatchObject({ unidade: 'H', fixo: 2.73, variavel: 8.93, unitario: 439.82 })
