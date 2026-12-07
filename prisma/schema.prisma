@@ -3123,6 +3123,9 @@ model CentroProducao {
   // OrÃ§amento GrÃ¡fico â€” velocidade e formato da folha
   velocidade          Decimal? @db.Decimal(10, 2) // folhas/hora ou metros/hora
   unidadeVelocidade   String?  @map("unidade_velocidade") @db.VarChar(20) // FOLHAS_HORA, METROS_HORA
+  // Programação: calcular o tempo das etapas pela velocidade (tiragem ÷ velocidade) em vez do
+  // tempo que veio do PDF. false = legado.
+  tempoPorVelocidade  Boolean  @default(false) @map("tempo_por_velocidade")
   formatoFolhaLargura Int?     @map("formato_folha_largura") // mm
   formatoFolhaAltura  Int?     @map("formato_folha_altura") // mm
   pincaMm             Decimal? @map("pinca_mm") @db.Decimal(6, 2) // mm
@@ -3815,6 +3818,9 @@ model EtapaOrdemProducao {
   // quantidade E tiragem prÃ³prias (podem diferir entre partes). null = legado
   // (sem tiragem especÃ­fica â€” etapa nÃ£o resultou desse tipo de desmembramento).
   tiragemPrevista        Decimal?         @map("tiragem_prevista") @db.Decimal(12, 4)
+  // Velocidade informada para esta OS na programação (por hora, na base da etapa).
+  // Tem prioridade sobre a velocidade da máquina. null = usa a máquina ou o tempo do PDF.
+  velocidadeProgramada   Decimal?         @map("velocidade_programada") @db.Decimal(12, 2)
   dataInicioPrevista     DateTime?        @map("data_inicio_prevista")
   dataFimPrevista        DateTime?        @map("data_fim_prevista")
   dataInicioReal         DateTime?        @map("data_inicio_real")

@@ -124,6 +124,25 @@ export interface EtapaAgenda {
   // ── Âncora de agenda (spec pcp-gantt-travar-mover) ──
   agendaTravada: boolean
   inicioAgendadoManual: Date | null
+  /**
+   * Fração da operação que falta produzir (0..1). Quando informada, uma etapa JÁ INICIADA
+   * (em andamento/pausada) é projetada de AGORA em diante só com o que falta (sem setup):
+   * a previsão nunca cai no passado. Ausente ⇒ comportamento legado.
+   */
+  fracaoRestante?: number
+  /** Posição do tipo de processo (corte → impressão → acabamento). Ausente ⇒ só `sequencia`. */
+  ordemProcesso?: number
+}
+
+/** Etapa iniciada com fração restante informada (projeção a partir de agora). */
+function iniciadaComRestante(e: EtapaAgenda): boolean {
+  return e.fracaoRestante != null && !!e.dataInicioReal && (e.status === 'EM_ANDAMENTO' || e.status === 'PAUSADA')
+}
+
+/** Minutos que ainda faltam: iniciada ⇒ só a operação proporcional; senão, setup + operação. */
+function duracaoRestante(e: EtapaAgenda): number {
+  if (iniciadaComRestante(e)) return (Number(e.tempoOperacaoMinutos) || 0) * Math.min(1, Math.max(0, e.fracaoRestante!))
+  return (Number(e.tempoSetupMinutos) || 0) + (Number(e.tempoOperacaoMinutos) || 0)
 }
 
 /** Saída do motor por etapa: os instantes previstos calculados. */
@@ -298,6 +317,7 @@ export function resolverNoOverlap(
   etapasDoCentro: EtapaComInicio[],
   turno: TurnoAgenda | null,
   excecoes: ExcecaoCalendario[] = [],
+  agora?: Date,
 ): Map<string, Date> {
   const resultado = new Map<string, Date>()
 
@@ -328,9 +348,18 @@ export function resolverNoOverlap(
     }
 
     // Não travada: empurra para o primeiro instante livre.
+    // Em andamento com fração restante: está rodando agora, não se move; ocupa a máquina
+    // de agora até terminar o que falta.
+    if (e.status === 'EM_ANDAMENTO' && iniciadaComRestante(e) && agora) {
+      const base = ajustarParaTurno(new Date(Math.max(agora.getTime(), cursorLivre === -Infinity ? 0 : cursorLivre)), turno, excecoes)
+      cursorLivre = Math.max(cursorLivre, avancar(base, duracaoRestante(e), turno, excecoes).getTime())
+      resultado.set(e.id, inicio)
+      continue
+    }
+
     const iniMs = Math.max(inicio.getTime(), cursorLivre === -Infinity ? inicio.getTime() : cursorLivre)
     const iniFinal = new Date(iniMs)
-    const fim = avancar(iniFinal, duracao(e), turno, excecoes)
+    const fim = avancar(iniFinal, duracaoRestante(e), turno, excecoes)
     cursorLivre = fim.getTime()
     resultado.set(e.id, iniFinal)
   }
@@ -423,15 +452,18 @@ export function calcularInicioPorFila(
 
       if (e.status === 'EM_ANDAMENTO' && e.dataInicioReal) {
         inicioPorEtapa.set(e.id, e.dataInicioReal)
-        cursor = avancar(e.dataInicioReal, duracao(e), turno, excecoes)
+        // Com a fração restante: o que falta roda de agora em diante (nunca no passado).
+        cursor = iniciadaComRestante(e)
+          ? avancar(ajustarParaTurno(new Date(Math.max(agora.getTime(), cursor.getTime())), turno, excecoes), duracaoRestante(e), turno, excecoes)
+          : avancar(e.dataInicioReal, duracao(e), turno, excecoes)
         continue
       }
 
       // PENDENTE/PAUSADA: início = cursor, empurrado para fora de travadas.
-      const iniMs = empurrar(cursor.getTime(), duracao(e))
+      const iniMs = empurrar(cursor.getTime(), duracaoRestante(e))
       const ini = new Date(iniMs)
       inicioPorEtapa.set(e.id, ini)
-      cursor = avancar(ini, duracao(e), turno, excecoes)
+      cursor = avancar(ini, duracaoRestante(e), turno, excecoes)
     }
 
     // ── Não-sobreposição por máquina (capacidade finita) — spec pcp-gantt-melhorias ──
@@ -445,7 +477,7 @@ export function calcularInicioPorFila(
         const ini = inicioPorEtapa.get(e.id)
         if (ini) comInicio.push({ etapa: e, inicio: ini })
       }
-      const resolvido = resolverNoOverlap(comInicio, turno, excecoes)
+      const resolvido = resolverNoOverlap(comInicio, turno, excecoes, agora)
       for (const [id, ini] of resolvido) inicioPorEtapa.set(id, ini)
     }
   }
@@ -465,7 +497,8 @@ export function calcularTimelineOp(
   inicioPorFila: Map<string, Date>,
   agora: Date,
 ): ResultadoAgenda[] {
-  const etapas = [...etapasDaOp].sort((a, b) => a.sequencia - b.sequencia)
+  // Ordem do processo (quando informada) e, dentro do mesmo processo, a sequência da OP.
+  const etapas = [...etapasDaOp].sort((a, b) => (a.ordemProcesso ?? 0) - (b.ordemProcesso ?? 0) || a.sequencia - b.sequencia)
   const resultado: ResultadoAgenda[] = []
 
   // Base da cascata: se a 1ª etapa já iniciou, usa o início real.
@@ -499,7 +532,16 @@ export function calcularTimelineOp(
       inicio = fromFila ? new Date(Math.max(cursor.getTime(), fromFila.getTime())) : new Date(cursor)
     }
 
-    const fim = avancar(inicio, dur, turno, excecoes)
+    let fim: Date
+    if (iniciadaComRestante(e)) {
+      // Já iniciada: mostra o início REAL e projeta o que falta de agora (ou da fila) em diante.
+      const fromFila = inicioPorFila.get(e.id)
+      const base = Math.max(agora.getTime(), cursor.getTime(), e.status === 'PAUSADA' && fromFila ? fromFila.getTime() : 0)
+      fim = avancar(ajustarParaTurno(new Date(base), turno, excecoes), duracaoRestante(e), turno, excecoes)
+      inicio = new Date(e.dataInicioReal!)
+    } else {
+      fim = avancar(inicio, dur, turno, excecoes)
+    }
     resultado.push({ etapaId: e.id, inicioPrevisto: inicio, fimPrevisto: fim })
 
     // Próxima etapa da OP começa após o fim + espera.

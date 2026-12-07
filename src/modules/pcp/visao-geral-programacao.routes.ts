@@ -18,11 +18,50 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { calcularAgenda, janelaDoDia, type EtapaAgenda, type ExcecaoCalendario, type TurnoAgenda } from './timeline-agenda.service'
-import { baseContagem, resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
+import { baseContagem, tiragemDaEtapa } from './base-contagem.service'
+import { programacaoDaEtapa } from './tempo-programacao.service'
 import { minutosDentroDoTurno } from './tempo-trabalhavel.service'
-import { verificarAcessoMenu } from './permissoes-pcp.routes'
+import { getPermissoes, verificarAcessoMenu } from './permissoes-pcp.routes'
 
 const MENU = 'visao-geral-programacao'
+
+const velocidadeSchema = z.number().positive().max(10_000_000).nullable()
+const centroEdicaoSchema = z.object({
+  velocidade: velocidadeSchema.optional(),
+  tempoPorVelocidade: z.boolean().optional(),
+  horasDia: z.number().min(1).max(24).optional(),
+})
+const etapaEdicaoSchema = z.object({
+  velocidade: velocidadeSchema.optional(),
+  setupMin: z.number().min(0).max(100_000).optional(),
+})
+const simulacaoSchema = z.object({
+  centros: z.record(z.string().uuid(), centroEdicaoSchema).optional(),
+  etapas: z.record(z.string().uuid(), etapaEdicaoSchema.extend({ tiragem: z.number().positive().max(100_000_000).optional() })).optional(),
+})
+type Simulacao = z.infer<typeof simulacaoSchema>
+
+/**
+ * Editar a programação (velocidade, setup, horas/dia) muda o Gantt e a Programação de todos.
+ * Por isso exige liberação explícita da ação "editar" em PCP > Permissões > Acesso a menus;
+ * administrador sempre pode. (Visualizar segue a regra padrão: sem configuração = liberado.)
+ */
+async function podeEditarProgramacao(user: { id: string; empresaId: string; perfil?: string }): Promise<boolean> {
+  if (user.perfil === 'SUPER_ADMIN' || user.perfil === 'ADMIN') return true
+  const permissoes = await getPermissoes(user.empresaId, user.id)
+  const cfg = ((permissoes as any).acessoMenus as Record<string, { habilitado?: boolean; acoes?: string[] }> | undefined)?.[MENU]
+  return !!cfg && cfg.habilitado !== false && Array.isArray(cfg.acoes) && cfg.acoes.includes('editar')
+}
+
+type TurnoBase = { horaInicio: string; horaFim: string; diasSemana: number[]; duracaoMinutos: number }
+/** Turno com N horas/dia a partir do início atual (sem turno: 07:00, segunda a sexta). */
+function turnoComHoras(turno: TurnoBase | null, horas: number): TurnoBase {
+  const inicio = turno?.horaInicio ?? '07:00'
+  const [h, m] = inicio.split(':').map(Number)
+  const fimMin = Math.min(h * 60 + m + Math.round(horas * 60), 24 * 60 - 1)
+  const horaFim = `${String(Math.floor(fimMin / 60)).padStart(2, '0')}:${String(fimMin % 60).padStart(2, '0')}`
+  return { horaInicio: inicio, horaFim, diasSemana: turno?.diasSemana?.length ? turno.diasSemana : [1, 2, 3, 4, 5], duracaoMinutos: fimMin - (h * 60 + m) }
+}
 
 const STATUS_FILA = ['PROGRAMADA', 'LIBERADA', 'EM_PRODUCAO']
 const ETAPA_ATIVA = ['PENDENTE', 'EM_ANDAMENTO', 'PAUSADA']
@@ -100,17 +139,29 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
   })
 
   /** Carrega tudo o que as 4 telas precisam (uma chamada, atualizada pelo front a cada minuto). */
-  async function carregar(empresaId: string, desde: Date) {
+  async function carregar(empresaId: string, desde: Date, sim?: Simulacao) {
     const agora = new Date()
 
-    const centros = await prisma.centroProducao.findMany({
+    const centrosDb = await prisma.centroProducao.findMany({
       where: { empresaId, status: true, disponivelProgramacao: true },
       select: {
-        id: true, codigo: true, descricao: true, posicao: true, velocidade: true, unidadeVelocidade: true,
+        id: true, codigo: true, descricao: true, posicao: true, velocidade: true, unidadeVelocidade: true, tempoPorVelocidade: true,
         tipoProcesso: { select: { codigo: true, descricao: true, posicao: true } },
         turnoProducao: { select: { horaInicio: true, horaFim: true, diasSemana: true, duracaoMinutos: true } },
       },
       orderBy: [{ posicao: 'asc' }, { codigo: 'asc' }],
+    })
+    // Simulação: sobrepõe velocidade, "calcular pela velocidade" e horas/dia (só em memória).
+    const centros = centrosDb.map((c) => {
+      const s = sim?.centros?.[c.id]
+      if (!s) return { ...c, velocidadeNum: c.velocidade != null ? Number(c.velocidade) : null }
+      const velocidadeNum = s.velocidade !== undefined ? s.velocidade : c.velocidade != null ? Number(c.velocidade) : null
+      return {
+        ...c,
+        velocidadeNum,
+        tempoPorVelocidade: s.tempoPorVelocidade ?? (s.velocidade != null ? true : c.tempoPorVelocidade),
+        turnoProducao: s.horasDia != null ? turnoComHoras(c.turnoProducao, s.horasDia) : c.turnoProducao,
+      }
     })
     const centroMap = new Map(centros.map((c) => [c.id, c]))
 
@@ -145,12 +196,36 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
             id: true, sequencia: true, descricao: true, status: true, posicaoFila: true, centroProducaoId: true,
             tempoSetupMinutos: true, tempoOperacaoCalculado: true, tempoEsperaMinutos: true,
             dataInicioReal: true, dataFimReal: true, quantidadePrevista: true, quantidadeProduzida: true, quantidadePerda: true,
-            agendaTravada: true, inicioAgendadoManual: true,
+            agendaTravada: true, inicioAgendadoManual: true, velocidadeProgramada: true,
             plano: { select: { tiragem: true } },
           },
         },
       },
     })
+
+    // Tempo efetivo, planejado e fração restante por etapa (com as sobreposições da simulação).
+    const prog = new Map<string, ReturnType<typeof programacaoDaEtapa> & { setupMin: number; velocidadeOs: number | null }>()
+    for (const op of ops) {
+      for (const e of op.etapas) {
+        const c = e.centroProducaoId ? centroMap.get(e.centroProducaoId) : undefined
+        const s = sim?.etapas?.[e.id]
+        const velocidadeOs = s && s.velocidade !== undefined ? s.velocidade : e.velocidadeProgramada != null ? Number(e.velocidadeProgramada) : null
+        const p = programacaoDaEtapa(
+          {
+            tipoProcessoCodigo: c?.tipoProcesso?.codigo ?? null,
+            quantidadePrevista: Number(e.quantidadePrevista) || 0,
+            quantidadeProduzida: Number(e.quantidadeProduzida) || 0,
+            tempoOperacaoCalculado: Number(e.tempoOperacaoCalculado) || 0,
+            velocidadeProgramada: velocidadeOs,
+            tiragemPlano: e.plano?.tiragem != null ? Number(e.plano.tiragem) : null,
+            tiragemInformada: s?.tiragem ?? null,
+          },
+          c ? { velocidade: c.velocidadeNum, tempoPorVelocidade: !!c.tempoPorVelocidade } : null,
+          { quantidade: Number(op.quantidade) || 0, observacoes: op.observacoes },
+        )
+        prog.set(e.id, { ...p, setupMin: s?.setupMin ?? (Number(e.tempoSetupMinutos) || 0), velocidadeOs })
+      }
+    }
 
     const clienteIds = [...new Set(ops.map((o) => o.clienteId).filter(Boolean))] as string[]
     const produtoIds = [...new Set(ops.map((o) => o.produtoId).filter(Boolean))] as string[]
@@ -168,9 +243,11 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
       for (const e of op.etapas) {
         if (!e.centroProducaoId || !centroMap.has(e.centroProducaoId)) continue
         const c = centroMap.get(e.centroProducaoId)!
+        const p = prog.get(e.id)!
         etapasAgenda.push({
           id: e.id, ordemProducaoId: op.id, centroProducaoId: e.centroProducaoId, posicaoFila: e.posicaoFila, sequencia: e.sequencia,
-          tempoSetupMinutos: Number(e.tempoSetupMinutos) || 0, tempoOperacaoMinutos: Number(e.tempoOperacaoCalculado) || 0,
+          fracaoRestante: p.fracaoRestante, ordemProcesso: c.tipoProcesso?.posicao ?? 999,
+          tempoSetupMinutos: p.setupMin, tempoOperacaoMinutos: p.operacaoMin,
           tempoEsperaMinutos: Number(e.tempoEsperaMinutos) || 0, status: e.status,
           dataInicioReal: e.dataInicioReal, dataFimReal: e.dataFimReal,
           turno: c.turnoProducao || null, excecoes: excecoesPorCentro[e.centroProducaoId],
@@ -180,16 +257,111 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     }
     const agenda = calcularAgenda(etapasAgenda, agora)
 
-    return { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda }
+    return { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda, prog }
+  }
+
+  const desdeDe = (v?: string) => {
+    const [ano, mes] = (v ?? `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`).split('-').map(Number)
+    return new Date(Date.UTC(ano, mes - 1, 1))
   }
 
   app.get('/visao-geral-programacao', async (request) => {
-    const user = request.user as { empresaId: string }
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
     const q = z.object({ desde: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(request.query)
-    const [ano, mes] = (q.desde ?? `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`).split('-').map(Number)
-    const desde = new Date(Date.UTC(ano, mes - 1, 1))
+    const podeEditar = await podeEditarProgramacao(user)
+    return { ...(await montar(user.empresaId, desdeDe(q.desde))), podeEditar, simulado: false }
+  })
 
-    const { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda } = await carregar(user.empresaId, desde)
+  /**
+   * Simulação ("e se"): recalcula tudo com velocidades, setup, tiragem e horas/dia informados,
+   * SEM gravar nada. O resultado só existe nesta resposta (consulta estimada).
+   */
+  app.post('/visao-geral-programacao/simular', async (request) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const body = z.object({ desde: z.string().regex(/^\d{4}-\d{2}$/).optional(), simulacao: simulacaoSchema }).parse(request.body)
+    const podeEditar = await podeEditarProgramacao(user)
+    return { ...(await montar(user.empresaId, desdeDe(body.desde), body.simulacao)), podeEditar, simulado: true }
+  })
+
+  /** Edição de verdade da máquina: velocidade padrão, calcular pela velocidade e horas/dia. */
+  app.patch('/visao-geral-programacao/maquina/:id', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await podeEditarProgramacao(user))) {
+      return reply.status(403).send({ message: 'Sem permissão para editar a programação.', code: 'PERMISSAO_NEGADA' })
+    }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = centroEdicaoSchema.parse(request.body)
+    const centro = await prisma.centroProducao.findFirst({
+      where: { id, empresaId: user.empresaId },
+      select: { id: true, codigo: true, descricao: true, turnoProducaoId: true, turnoProducao: true },
+    })
+    if (!centro) return reply.status(404).send({ message: 'Máquina não encontrada' })
+
+    const data: Record<string, unknown> = {}
+    if (body.velocidade !== undefined) data.velocidade = body.velocidade
+    if (body.tempoPorVelocidade !== undefined) data.tempoPorVelocidade = body.tempoPorVelocidade
+    else if (body.velocidade != null) data.tempoPorVelocidade = true
+
+    if (body.horasDia != null) {
+      const novo = turnoComHoras(centro.turnoProducao, body.horasDia)!
+      const compartilhado = centro.turnoProducaoId
+        ? await prisma.centroProducao.count({ where: { empresaId: user.empresaId, turnoProducaoId: centro.turnoProducaoId, id: { not: id } } })
+        : 0
+      if (centro.turnoProducaoId && compartilhado === 0) {
+        await prisma.turnoProducao.update({ where: { id: centro.turnoProducaoId }, data: { horaFim: novo.horaFim, duracaoMinutos: novo.duracaoMinutos } })
+      } else {
+        // Turno usado por outras máquinas (ou sem turno): cria um turno só desta máquina, para
+        // não mudar as horas das demais.
+        const turno = await prisma.turnoProducao.create({
+          data: {
+            empresaId: user.empresaId,
+            codigo: `M${Date.now().toString(36).slice(-8).toUpperCase()}`.slice(0, 10),
+            descricao: `${centro.descricao} (${body.horasDia}h/dia)`.slice(0, 100),
+            horaInicio: novo.horaInicio, horaFim: novo.horaFim, diasSemana: novo.diasSemana, duracaoMinutos: novo.duracaoMinutos,
+          },
+        })
+        data.turnoProducaoId = turno.id
+      }
+    }
+    if (Object.keys(data).length) await prisma.centroProducao.update({ where: { id }, data: data as never })
+    request.log.info({ usuario: user.id, centro: id, alteracao: body }, '[PCP] Visão Geral: máquina alterada')
+    return { ok: true }
+  })
+
+  /** Edição de verdade de uma OS na fila: velocidade da OS e setup. */
+  app.patch('/visao-geral-programacao/etapa/:id', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await podeEditarProgramacao(user))) {
+      return reply.status(403).send({ message: 'Sem permissão para editar a programação.', code: 'PERMISSAO_NEGADA' })
+    }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = etapaEdicaoSchema.parse(request.body)
+    const etapa = await prisma.etapaOrdemProducao.findFirst({
+      where: { id, ordemProducao: { empresaId: user.empresaId } },
+      select: { id: true, ordemProducaoId: true, descricao: true, status: true, velocidadeProgramada: true, tempoSetupMinutos: true, ordemProducao: { select: { status: true } } },
+    })
+    if (!etapa) return reply.status(404).send({ message: 'Etapa não encontrada' })
+    if (etapa.status === 'CONCLUIDA') return reply.status(400).send({ message: 'Etapa concluída não pode ser alterada' })
+
+    const data: Record<string, unknown> = {}
+    if (body.velocidade !== undefined) data.velocidadeProgramada = body.velocidade
+    if (body.setupMin !== undefined) data.tempoSetupMinutos = body.setupMin
+    if (!Object.keys(data).length) return { ok: true }
+    await prisma.etapaOrdemProducao.update({ where: { id }, data: data as never })
+    const partes: string[] = []
+    if (body.velocidade !== undefined) partes.push(`velocidade ${etapa.velocidadeProgramada != null ? Number(etapa.velocidadeProgramada) : 'padrão'} → ${body.velocidade ?? 'padrão'}`)
+    if (body.setupMin !== undefined) partes.push(`setup ${Number(etapa.tempoSetupMinutos)} → ${body.setupMin} min`)
+    await prisma.logOrdemProducao.create({
+      data: {
+        ordemProducaoId: etapa.ordemProducaoId, statusAnterior: etapa.ordemProducao.status, statusNovo: etapa.ordemProducao.status, usuarioId: user.id,
+        observacao: `Programação (Visão Geral): etapa "${etapa.descricao}" — ${partes.join(', ')}.`,
+      },
+    })
+    return { ok: true }
+  })
+
+  async function montar(empresaId: string, desde: Date, sim?: Simulacao) {
+    const { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda, prog } = await carregar(empresaId, desde, sim)
 
     const filas = new Map<string, any[]>()
     const aguardando: any[] = []
@@ -221,11 +393,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         if (retidaTotal) continue
         const ag = agenda.get(e.id)
         if (ag && (!previsao || ag.fimPrevisto > previsao)) previsao = ag.fimPrevisto
-        const contagem = resolverPlanejadoDaEtapa(
-          { tipoProcessoCodigo: c.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(e.quantidadePrevista) || 0, quantidadeProduzida: Number(e.quantidadeProduzida) || 0 },
-          { tiragem: tiragemDaEtapa(obs, Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(op.quantidade), e.plano?.tiragem != null ? Number(e.plano.tiragem) : null) },
-          { quantidade: Number(op.quantidade) || 0 },
-        )
+        const contagem = prog.get(e.id)!
         const turno = c.turnoProducao || null
         const minRest = ag ? minutosDentroDoTurno(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno) : 0
         // Etapa anterior = etapas do tipo de processo imediatamente anterior (ordem dos tipos, como na
@@ -239,14 +407,10 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
           .filter((x) => posAnterior != null && x.centroProducaoId && centroMap.get(x.centroProducaoId)?.tipoProcesso?.posicao === posAnterior)
           .map((x) => {
             const cx = centroMap.get(x.centroProducaoId!)!
-            const ct = resolverPlanejadoDaEtapa(
-              { tipoProcessoCodigo: cx.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(x.quantidadePrevista) || 0, quantidadeProduzida: Number(x.quantidadeProduzida) || 0 },
-              { tiragem: tiragemDaEtapa(obs, Number(x.quantidadePrevista) > 0 ? Number(x.quantidadePrevista) : Number(op.quantidade), x.plano?.tiragem != null ? Number(x.plano.tiragem) : null) },
-              { quantidade: Number(op.quantidade) || 0 },
-            )
+            const ct = prog.get(x.id)!
             const agx = agenda.get(x.id)
             return {
-              maquina: cx.descricao, status: x.status, produzido: ct.apontado, planejado: ct.planejado, progresso: ct.progresso,
+              maquina: cx.descricao, status: x.status, produzido: ct.produzido, planejado: ct.planejado, progresso: ct.progresso,
               fimPrevisto: x.status === 'CONCLUIDA' ? (x.dataFimReal?.toISOString() ?? null) : (agx?.fimPrevisto.toISOString() ?? null),
             }
           })
@@ -254,8 +418,9 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         lista.push({
           etapaId: e.id, opId: op.id, os, cliente, produto, descricao: e.descricao, status: e.status, posicaoFila: e.posicaoFila, sequencia: e.sequencia,
           entrega: op.dataEntregaPrevista?.toISOString() ?? null,
-          base: contagem.base, planejado: contagem.planejado, produzido: contagem.apontado, progresso: contagem.progresso,
-          setupMin: Number(e.tempoSetupMinutos) || 0, operacaoMin: Number(e.tempoOperacaoCalculado) || 0,
+          base: contagem.base, planejado: contagem.planejado, produzido: contagem.produzido, progresso: contagem.progresso,
+          setupMin: contagem.setupMin, operacaoMin: contagem.operacaoMin,
+          velocidadeOs: contagem.velocidadeOs, velocidadeUsada: contagem.velocidade, origemTempo: contagem.origemTempo,
           horasRestantes: Math.round((minRest / 60) * 10) / 10,
           inicioPrevisto: ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: ag?.fimPrevisto.toISOString() ?? null,
           segmentos: ag ? segmentosPorDia(new Date(Math.max(agora.getTime(), ag.inicioPrevisto.getTime())), ag.fimPrevisto, turno, excecoesPorCentro[c.id] ?? []) : [],
@@ -307,7 +472,8 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         grupo: c.tipoProcesso?.descricao ?? 'Sem tipo', grupoCodigo: c.tipoProcesso?.codigo ?? null, grupoPosicao: c.tipoProcesso?.posicao ?? 999,
         posicao: c.posicao ?? 999,
         unidade: baseContagem(c.tipoProcesso?.codigo) === 'UNIDADE' ? 'unid.' : 'folhas',
-        velocidade: c.velocidade != null ? Number(c.velocidade) : null,
+        velocidade: c.velocidadeNum,
+        tempoPorVelocidade: !!c.tempoPorVelocidade,
         horasDia: turno ? Math.round((turno.duracaoMinutos / 60) * 10) / 10 : null,
         capacidade,
         fila,
@@ -322,7 +488,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
       maquinas,
       aguardandoCartao: aguardando,
     }
-  })
+  }
 
   /** Consulta de OP: todas as etapas (inclusive concluídas), posição na fila e histórico. */
   app.get('/visao-geral-programacao/op/:os', async (request, reply) => {
@@ -339,7 +505,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     })
     if (!op) return reply.status(404).send({ message: `OS ${os} não encontrada` })
 
-    const { agora, centroMap, ops, clienteMap, produtoMap, agenda } = await carregar(user.empresaId, new Date(Date.UTC(2000, 0, 1)))
+    const { agora, centroMap, ops, clienteMap, produtoMap, agenda, prog } = await carregar(user.empresaId, new Date(Date.UTC(2000, 0, 1)))
     const alvo = ops.find((o) => o.id === op.id)
     if (!alvo) return reply.status(404).send({ message: `OS ${os} não encontrada` })
     const obs = alvo.observacoes
@@ -362,11 +528,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     const etapasOrdenadas = [...alvo.etapas].sort((a, b) => posTipo(a.centroProducaoId) - posTipo(b.centroProducaoId) || a.sequencia - b.sequencia)
     const etapas = etapasOrdenadas.map((e) => {
       const c = e.centroProducaoId ? centroMap.get(e.centroProducaoId) : undefined
-      const ct = resolverPlanejadoDaEtapa(
-        { tipoProcessoCodigo: c?.tipoProcesso?.codigo ?? null, quantidadePrevista: Number(e.quantidadePrevista) || 0, quantidadeProduzida: Number(e.quantidadeProduzida) || 0 },
-        { tiragem: tiragemDaEtapa(obs, Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(alvo.quantidade), e.plano?.tiragem != null ? Number(e.plano.tiragem) : null) },
-        { quantidade: Number(alvo.quantidade) || 0 },
-      )
+      const ct = prog.get(e.id)!
       const fila = e.centroProducaoId ? filaPorCentro.get(e.centroProducaoId) : undefined
       const idx = fila ? fila.findIndex((x) => x.id === e.id) : -1
       const ag = agenda.get(e.id)
@@ -374,7 +536,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         id: e.id, sequencia: e.sequencia, descricao: e.descricao, status: e.status,
         grupo: c?.tipoProcesso?.descricao ?? null, maquina: c?.descricao ?? null,
         posicaoFila: idx >= 0 ? `${idx + 1}/${fila!.length}` : null,
-        base: ct.base, planejado: ct.planejado, produzido: ct.apontado, perda: Number(e.quantidadePerda) || 0, progresso: ct.progresso,
+        base: ct.base, planejado: ct.planejado, produzido: ct.produzido, perda: Number(e.quantidadePerda) || 0, progresso: ct.progresso,
         inicio: e.dataInicioReal?.toISOString() ?? ag?.inicioPrevisto.toISOString() ?? null,
         fim: e.dataFimReal?.toISOString() ?? ag?.fimPrevisto.toISOString() ?? null,
         inicioReal: !!e.dataInicioReal, fimReal: !!e.dataFimReal,

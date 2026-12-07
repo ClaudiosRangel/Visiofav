@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { calcularAgenda, type EtapaAgenda } from './timeline-agenda.service'
+import { programacaoDaEtapa } from './tempo-programacao.service'
 import { getPermissoes, verificarPermissaoAcao } from './permissoes-pcp.routes'
 import { extrairLinhaObs, type LinhaProduto } from './linha-produto.service'
 
@@ -266,10 +267,14 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
             sequenciaTravadaEm: true,
             sequenciaTravadaPorId: true,
             centroProducaoId: true,
+            velocidadeProgramada: true,
+            plano: { select: { tiragem: true } },
             centroProducao: {
               select: {
                 codigo: true,
                 descricao: true,
+                velocidade: true,
+                tempoPorVelocidade: true,
                 status: true,
                 disponivelProgramacao: true,
                 posicao: true,
@@ -346,16 +351,40 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
     // (não-regressão garantida por teste). Etapas travadas viram pontos fixos.
     // ═══════════════════════════════════════════════════════════════════════
     const etapasAgenda: EtapaAgenda[] = []
+    // Tempo de operação efetivo (velocidade da OS > da máquina > PDF) e fração que falta,
+    // calculados uma vez e reaproveitados no motor e na montagem da timeline.
+    const progPorEtapa = new Map<string, ReturnType<typeof programacaoDaEtapa>>()
     for (const op of ops) {
       for (const etapa of op.etapas) {
+        progPorEtapa.set(etapa.id, programacaoDaEtapa(
+          {
+            tipoProcessoCodigo: etapa.centroProducao?.tipoProcesso?.codigo ?? null,
+            quantidadePrevista: Number(etapa.quantidadePrevista) || 0,
+            quantidadeProduzida: Number(etapa.quantidadeProduzida) || 0,
+            tempoOperacaoCalculado: Number(etapa.tempoOperacaoCalculado) || 0,
+            velocidadeProgramada: etapa.velocidadeProgramada != null ? Number(etapa.velocidadeProgramada) : null,
+            tiragemPlano: etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+          },
+          etapa.centroProducao
+            ? { velocidade: etapa.centroProducao.velocidade != null ? Number(etapa.centroProducao.velocidade) : null, tempoPorVelocidade: etapa.centroProducao.tempoPorVelocidade }
+            : null,
+          { quantidade: Number(op.quantidade) || 0, observacoes: op.observacoes },
+        ))
+      }
+    }
+    for (const op of ops) {
+      for (const etapa of op.etapas) {
+        const prog = progPorEtapa.get(etapa.id)!
         etapasAgenda.push({
+          fracaoRestante: prog.fracaoRestante,
+          ordemProcesso: etapa.centroProducao?.tipoProcesso?.posicao ?? 999,
           id: etapa.id,
           ordemProducaoId: op.id,
           centroProducaoId: etapa.centroProducaoId,
           posicaoFila: etapa.posicaoFila,
           sequencia: etapa.sequencia,
           tempoSetupMinutos: Number(etapa.tempoSetupMinutos) || 0,
-          tempoOperacaoMinutos: Number(etapa.tempoOperacaoCalculado) || 0,
+          tempoOperacaoMinutos: prog.operacaoMin,
           tempoEsperaMinutos: Number(etapa.tempoEsperaMinutos) || 0,
           status: etapa.status,
           dataInicioReal: etapa.dataInicioReal ? new Date(etapa.dataInicioReal) : null,
@@ -387,7 +416,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
 
       const etapasTimeline: EtapaTimeline[] = etapas.map((etapa, idx) => {
         const setup = Number(etapa.tempoSetupMinutos) || 0
-        const operacao = Number(etapa.tempoOperacaoCalculado) || 0
+        const operacao = progPorEtapa.get(etapa.id)?.operacaoMin ?? (Number(etapa.tempoOperacaoCalculado) || 0)
         const espera = Number(etapa.tempoEsperaMinutos) || 0
         const totalPrevisto = setup + operacao // espera é entre etapas
 

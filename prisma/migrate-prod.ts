@@ -5814,6 +5814,13 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "tiragem_prevista" DECIMAL(12,4)`)
   console.log('✅ PCP Desmembrar: etapa_ordem_producao.tiragem_prevista')
 
+  // Tempo da programação pela velocidade (Visão Geral da Programação): velocidade
+  // informada na OS (etapa) e opção da máquina de calcular o tempo pela velocidade.
+  // Aditivo/idempotente; null/false = legado (tempo do PDF).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "velocidade_programada" DECIMAL(12,2)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "tempo_por_velocidade" BOOLEAN NOT NULL DEFAULT false`)
+  console.log('✅ PCP Programação: velocidade_programada + tempo_por_velocidade')
+
   // ───────────────────────────────────────────────────────────────────────────
   // Templates de Proposta comercial (spec comercial-templates-proposta, B1).
   // Layout/textos/blocos configuráveis por empresa; um default por empresa.

@@ -22,6 +22,7 @@ import {
 import { getPermissoes, verificarPermissaoAcao, PermissoesPorProcesso } from './permissoes-pcp.routes'
 import { codigoDeposito } from '../deposito/deposito.routes'
 import { resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
+import { programacaoDaEtapa } from './tempo-programacao.service'
 import { montarResumoProducao } from './resumo-producao-op.service'
 
 const idSchema = z.object({ id: z.string().uuid() })
@@ -3373,6 +3374,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     const agora = new Date()
     // Mapa de centroId → turno (do include que já fizemos)
     const turnoMap = new Map(centros.map(c => [c.id, c.turnoProducao || null]))
+    const centroCadMap = new Map(centros.map(c => [c.id, c]))
     // Mapa de etapaId → etapa original (para acessar tempos e dataInicioReal)
     const etapaOriginalMap = new Map(etapasAtivas.map(e => [e.id, e]))
 
@@ -3391,7 +3393,21 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
         }
 
         const tempoSetup = Number(original.tempoSetupMinutos) || 0
-        const tempoOperacao = Number(original.tempoOperacaoCalculado) || 0
+        // Tempo de operação efetivo (velocidade da OS > da máquina > PDF) — mesma regra do Gantt.
+        const centroCad = centroCadMap.get(centroPainel.centro.id)
+        const prog = programacaoDaEtapa(
+          {
+            tipoProcessoCodigo: centroCad?.tipoProcesso?.codigo ?? null,
+            quantidadePrevista: Number(original.quantidadePrevista) || 0,
+            quantidadeProduzida: Number(original.quantidadeProduzida) || 0,
+            tempoOperacaoCalculado: Number(original.tempoOperacaoCalculado) || 0,
+            velocidadeProgramada: (original as any).velocidadeProgramada != null ? Number((original as any).velocidadeProgramada) : null,
+            tiragemPlano: original.plano?.tiragem != null ? Number(original.plano.tiragem) : null,
+          },
+          centroCad ? { velocidade: centroCad.velocidade != null ? Number(centroCad.velocidade) : null, tempoPorVelocidade: !!(centroCad as any).tempoPorVelocidade } : null,
+          { quantidade: Number(original.ordemProducao.quantidade) || 0, observacoes: original.ordemProducao.observacoes },
+        )
+        const tempoOperacao = prog.operacaoMin
         const tempoTotal = tempoSetup + tempoOperacao
         ;(etapa as any).tempoTotalMinutos = tempoTotal
 
@@ -3404,13 +3420,9 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
 
         let minutosRestantes = tempoTotal
 
-        if (etapa.status === 'EM_ANDAMENTO' && original.dataInicioReal) {
-          // Subtrair tempo já decorrido
-          const elapsed = (agora.getTime() - new Date(original.dataInicioReal).getTime()) / 60000
-          minutosRestantes = Math.max(0, tempoTotal - elapsed)
-        } else if (etapa.status === 'PAUSADA') {
-          // Pausada — mantém tempo total restante (não desconta)
-          minutosRestantes = tempoTotal
+        if ((etapa.status === 'EM_ANDAMENTO' || etapa.status === 'PAUSADA') && original.dataInicioReal) {
+          // Já iniciada: setup feito; falta a operação proporcional ao que falta produzir.
+          minutosRestantes = tempoOperacao * prog.fracaoRestante
         }
 
         ;(etapa as any).tempoRestanteMin = Math.round(minutosRestantes)
