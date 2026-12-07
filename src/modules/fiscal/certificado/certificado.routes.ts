@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { certificadoService } from './certificado.service'
 import { certificadoUploadInputSchema } from '../schemas'
 import { ErroFiscal } from '../erros'
+import { prisma } from '../../../lib/prisma'
 
 const idParamsSchema = z.object({
   id: z.string().uuid('ID deve ser um UUID válido'),
@@ -83,10 +84,21 @@ export async function certificadoRoutes(app: FastifyInstance) {
     }
 
     // Validar campos obrigatórios com Zod
+    // O CNPJ é opcional no envio: o front tenta extrair do nome do arquivo, o que
+    // falha em nomes como "A1 EMPRESA 18-03-2027.pfx". Nesse caso usamos o CNPJ da
+    // empresa; o service dá preferência ao CNPJ lido do próprio certificado.
+    if (!/^\d{14}$/.test(cnpj)) {
+      const empresa = await prisma.empresa.findUnique({
+        where: { id: user.empresaId },
+        select: { cnpj: true },
+      })
+      cnpj = (empresa?.cnpj ?? '').replace(/\D/g, '')
+    }
+
     const validation = certificadoUploadInputSchema.safeParse({ senha, cnpj })
     if (!validation.success) {
       return reply.status(400).send({
-        message: 'Dados inválidos',
+        message: validation.error.errors.map((e) => e.message).join('; '),
         erros: validation.error.errors,
       })
     }
