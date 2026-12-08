@@ -52,7 +52,7 @@ import { type EmissaoResponse, type StatusDocumento } from '../tipos'
 import { amarrarPosAutorizacaoNfe } from '../../../financeiro/gerar-titulo-de-documento.service'
 import { mapearRejeicao } from './nfe-rejeicao'
 import { crtDaEmpresa } from '../../reforma-tributaria/reforma-tributaria-config.service'
-import { pendenciasCadastroNFe, sanearDadosNFe } from './nfe-saneamento'
+import { compactarXmlNfe, pendenciasCadastroNFe, sanearDadosNFe } from './nfe-saneamento'
 import { validarNFe } from './nfe-validador'
 
 // === Tipos ===
@@ -156,8 +156,10 @@ export class NFeEmissaoService {
 
     // 4. Obter certificado e assinar XML
     const certificado = await certificadoService.obterParaAssinatura(cnpjEmitente, empresaId)
+    // A SEFAZ não aceita quebras de linha/espaços entre as tags (cStat 588): compacta ANTES de assinar,
+    // para a assinatura valer sobre o XML que é transmitido.
     const { xmlAssinado } = assinarXML({
-      xml: xmlGerado,
+      xml: compactarXmlNfe(xmlGerado),
       pfxBuffer: certificado.pfxBuffer,
       senha: certificado.senha,
       tagParaAssinar: 'infNFe',

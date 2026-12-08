@@ -30,7 +30,8 @@ function nota(p: Partial<DadosNFe> = {}): DadosNFe {
 
 describe('NF-e de exportação', () => {
   it('idDest 3, indFinal 0, estrangeiro e grupo exporta depois do infAdic', () => {
-    const xml = so(buildNFeXml(sanearDadosNFe(nota({ informacoesAdicionais: 'OBS' }))))
+    // Produção: em homologação o nome do destinatário é trocado pelo texto exigido pela SEFAZ.
+    const xml = so(buildNFeXml(sanearDadosNFe(nota({ informacoesAdicionais: 'OBS', ambiente: 1 }))))
     expect(xml).toContain('<idDest>3</idDest>')
     expect(xml).toContain('<indFinal>0</indFinal>')
     expect(xml).toContain('<dest><idEstrangeiro>US123</idEstrangeiro><xNome>ACME INC</xNome>')

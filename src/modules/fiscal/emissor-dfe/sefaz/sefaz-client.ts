@@ -33,7 +33,40 @@ const SOAP_ACTIONS: Partial<Record<ServicoSefaz, string>> = {
   [ServicoSefaz.CTE_RET_AUTORIZACAO]: 'http://www.portalfiscal.inf.br/cte/wsdl/CTeRetRecepcaoV4/cteRetRecepcao',
   [ServicoSefaz.CTE_RECEPCAO_EVENTO]: 'http://www.portalfiscal.inf.br/cte/wsdl/CTeRecepcaoEventoV4/cteRecepcaoEvento',
   [ServicoSefaz.CTE_CONSULTA]: 'http://www.portalfiscal.inf.br/cte/wsdl/CTeConsultaV4/cteConsultaCT',
+  // NF-e / NFC-e 4.00 (SOAP 1.2): sem o action no Content-Type o webservice responde HTTP 400 sem corpo.
+  [ServicoSefaz.AUTORIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote',
+  [ServicoSefaz.RETORNO_AUTORIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4/nfeRetAutorizacaoLote',
+  [ServicoSefaz.CONSULTA_PROTOCOLO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4/nfeConsultaNF',
+  [ServicoSefaz.STATUS_SERVICO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4/nfeStatusServicoNF',
+  [ServicoSefaz.INUTILIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeInutilizacao4/nfeInutilizacaoNF',
+  [ServicoSefaz.RECEPCAO_EVENTO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4/nfeRecepcaoEvento',
 }
+
+/** Namespace do webservice de cada serviço da NF-e 4.00. */
+const NAMESPACES_NFE: Partial<Record<ServicoSefaz, string>> = {
+  [ServicoSefaz.AUTORIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4',
+  [ServicoSefaz.RETORNO_AUTORIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4',
+  [ServicoSefaz.CONSULTA_PROTOCOLO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4',
+  [ServicoSefaz.STATUS_SERVICO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4',
+  [ServicoSefaz.INUTILIZACAO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeInutilizacao4',
+  [ServicoSefaz.RECEPCAO_EVENTO]: 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4',
+}
+
+/** Tira a declaração <?xml ...?> do conteúdo que vai dentro do corpo SOAP (lá ela torna o XML inválido). */
+export function semDeclaracaoXml(xml: string): string {
+  return xml.replace(/^\uFEFF?\s*<\?xml[^>]*\?>\s*/i, '').trim()
+}
+
+/**
+ * Autorização da NF-e 4.00: a <NFe> vai dentro do lote <enviNFe> (idLote + indSinc=1, envio síncrono de uma
+ * nota). Conteúdo que já é um <enviNFe> passa como está.
+ */
+export function loteEnviNFe(xmlNfe: string, idLote: string = String(Date.now()).slice(-15)): string {
+  const nfe = semDeclaracaoXml(xmlNfe)
+  if (/^<enviNFe[\s>]/.test(nfe)) return nfe
+  return `<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><idLote>${idLote}</idLote><indSinc>1</indSinc>${nfe}</enviNFe>`
+}
+
 const MIN_TIMEOUT_MS = 5000
 const MAX_TIMEOUT_MS = 120000
 const DEFAULT_TIMEOUT_MS = 30000
@@ -89,8 +122,10 @@ function criarEnvelopeSoap(xmlPayload: string, servico: ServicoSefaz): string {
     return `<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><${tagDadosMsg} xmlns="${namespace}">${xmlPayload}</${tagDadosMsg}></soap12:Body></soap12:Envelope>`
   }
 
-  // NF-e: envelope padrão com namespace na tag
-  return `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap12:Header/><soap12:Body><${tagDadosMsg} xmlns="${namespace}">${xmlPayload}</${tagDadosMsg}></soap12:Body></soap12:Envelope>`
+  // NF-e: envelope padrão com namespace na tag. O conteúdo vai sem a declaração <?xml?>; na autorização,
+  // dentro do lote <enviNFe>.
+  const conteudo = servico === ServicoSefaz.AUTORIZACAO ? loteEnviNFe(xmlPayload) : semDeclaracaoXml(xmlPayload)
+  return `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap12:Header/><soap12:Body><${tagDadosMsg} xmlns="${namespace}">${conteudo}</${tagDadosMsg}></soap12:Body></soap12:Envelope>`
 }
 
 /**
@@ -125,7 +160,7 @@ function obterNamespaceServico(servico: ServicoSefaz): string {
   if (servico === ServicoSefaz.CTE_CONSULTA) {
     return 'http://www.portalfiscal.inf.br/cte/wsdl/CTeConsultaV4'
   }
-  return 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
+  return NAMESPACES_NFE[servico] ?? 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
 }
 
 function obterTagDadosMsg(servico: ServicoSefaz): string {
@@ -461,17 +496,23 @@ export function criarSefazClient(
   function parsearRespostaSefaz(xmlRetorno: string): RespostaSefaz {
     const parsed = xmlParser.parse(xmlRetorno)
 
-    // Buscar retorno (retEnviNFe, retConsReciNFe, etc.)
-    const cStat = encontrarElemento(parsed, 'cStat')
-    const xMotivo = encontrarElemento(parsed, 'xMotivo')
-    const nProt = encontrarElemento(parsed, 'nProt')
-    const dhRecbto = encontrarElemento(parsed, 'dhRecbto')
+    // Buscar retorno (retEnviNFe, retConsReciNFe, etc.). No envio síncrono o lote volta com cStat 104
+    // ("lote processado") e o resultado da NOTA fica em protNFe/infProt: é ele que vale (senão uma nota
+    // rejeitada seria lida como sucesso).
+    const prot = encontrarElemento(parsed, 'protNFe')
+    const infProt = prot && typeof prot === 'object' ? (encontrarElemento(prot, 'infProt') ?? prot) : undefined
+    const fonte = infProt && typeof infProt === 'object' ? infProt : parsed
+    const cStat = encontrarElemento(fonte, 'cStat') ?? encontrarElemento(parsed, 'cStat')
+    const xMotivo = encontrarElemento(fonte, 'xMotivo') ?? encontrarElemento(parsed, 'xMotivo')
+    const nProt = encontrarElemento(fonte, 'nProt')
+    const dhRecbto = encontrarElemento(fonte, 'dhRecbto') ?? encontrarElemento(parsed, 'dhRecbto')
 
     const codigoStatus = typeof cStat === 'number' ? cStat :
       typeof cStat === 'string' ? parseInt(cStat, 10) : 0
 
     return {
-      sucesso: codigoStatus === 100 || codigoStatus === 104,
+      // 100 = autorizada; 150 = autorizada fora de prazo. 104 sozinho (sem protNFe) é só "lote processado".
+      sucesso: codigoStatus === 100 || codigoStatus === 150 || (codigoStatus === 104 && !infProt),
       protocolo: nProt ? String(nProt) : undefined,
       dataRecebimento: dhRecbto ? String(dhRecbto) : undefined,
       codigoStatus,

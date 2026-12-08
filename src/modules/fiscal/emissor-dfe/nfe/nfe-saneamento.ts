@@ -67,6 +67,25 @@ function sanearDest(dest: DadosDestinatarioNFe | undefined): DadosDestinatarioNF
   }
 }
 
+/** Nome do destinatário exigido pela SEFAZ em homologação (senão: rejeição 598). */
+export const NOME_DEST_HOMOLOGACAO = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+
+function destinatarioDoAmbiente(dest: DadosDestinatarioNFe | undefined, ambiente: unknown): DadosDestinatarioNFe | undefined {
+  if (!dest || Number(ambiente) !== 2) return dest
+  return { ...dest, razaoSocial: NOME_DEST_HOMOLOGACAO }
+}
+
+/**
+ * XML da NF-e sem a declaração e sem espaços/quebras entre as tags (a SEFAZ rejeita com 588). Os textos dos
+ * campos chegam escapados (sem "<"/">"), então só some o espaço entre tags. Puro.
+ */
+export function compactarXmlNfe(xml: string): string {
+  return xml
+    .replace(/^\uFEFF?\s*<\?xml[^>]*\?>\s*/i, '')
+    .replace(/>\s+</g, '><')
+    .trim()
+}
+
 export function sanearDadosNFe(d: DadosNFe): DadosNFe {
   const e = d.emitente
   return {
@@ -79,7 +98,7 @@ export function sanearDadosNFe(d: DadosNFe): DadosNFe {
         ? { ...e.endereco, cep: digitos(e.endereco.cep), codigoMunicipio: digitos(e.endereco.codigoMunicipio), telefone: e.endereco.telefone ? digitos(e.endereco.telefone) || undefined : undefined }
         : e.endereco,
     },
-    destinatario: sanearDest(d.destinatario),
+    destinatario: destinatarioDoAmbiente(sanearDest(d.destinatario), d.ambiente),
     itens: d.itens.map((i) => ({ ...i, ncm: digitos(i.ncm), cfop: digitos(i.cfop) })),
   }
 }
