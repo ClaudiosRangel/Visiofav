@@ -521,6 +521,14 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
           base: contagem.base, planejado: contagem.planejado, produzido: contagem.produzido, progresso: contagem.progresso,
           setupMin: contagem.setupMin, operacaoMin: contagem.operacaoMin,
           velocidadeOs: contagem.velocidadeOs, velocidadeUsada: contagem.velocidade, origemTempo: contagem.origemTempo,
+          // Por que começa mais tarde: espera a etapa anterior do processo desta OS (máquina dela).
+          aguardando: (() => {
+            const id = ag?.aguardandoEtapaId
+            if (!id) return null
+            const ant = op.etapas.find((x) => x.id === id)
+            return ant?.centroProducaoId ? centroMap.get(ant.centroProducaoId)?.descricao ?? 'etapa anterior' : 'etapa anterior'
+          })(),
+          ultrapassada: !!ag?.ultrapassada,
           horasRestantes: Math.round((minRest / 60) * 10) / 10,
           inicioPrevisto: ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: ag?.fimPrevisto.toISOString() ?? null,
           segmentos: ag ? segmentosAteFim(ag.fimPrevisto, minRest, turno, excecoesPorCentro[c.id] ?? []) : [],

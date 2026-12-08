@@ -163,6 +163,12 @@ export interface ResultadoAgenda {
   etapaId: string
   inicioPrevisto: Date
   fimPrevisto: Date
+  /** Começa mais tarde porque espera esta etapa anterior do processo (da mesma OS). */
+  aguardandoEtapaId?: string | null
+  /** Era a próxima da fila, mas a máquina adiantou outra enquanto ela esperava a etapa anterior. */
+  ultrapassada?: boolean
+  /** Quando a máquina volta a trabalhar nela (para iniciadas, ≠ do início real exibido). */
+  inicioMaquina?: Date
 }
 
 /**
@@ -574,6 +580,10 @@ export function calcularAgenda(
   agora: Date,
   opts: OpcoesAgenda = { noOverlap: true },
 ): Map<string, ResultadoAgenda> {
+  // Modo atual (as rotas informam a fração restante): programação para frente com
+  // capacidade finita, em uma passada. Sem fração restante ⇒ cálculo legado abaixo.
+  if (etapas.some((e) => e.fracaoRestante != null)) return agendarCapacidadeFinita(etapas, agora)
+
   // Default do app: no-overlap LIGADO. Não-regressivo por construção (Property 1):
   // sem colisão nas entradas, `resolverNoOverlap` não altera nenhum início.
   const inicioPorFila = calcularInicioPorFila(etapas, agora, opts)
@@ -586,61 +596,182 @@ export function calcularAgenda(
     porOp.set(e.ordemProducaoId, arr)
   }
 
-  const calcular = () => {
-    const saida = new Map<string, ResultadoAgenda>()
-    for (const [, etapasOp] of porOp) {
-      for (const r of calcularTimelineOp(etapasOp, inicioPorFila, agora)) saida.set(r.etapaId, r)
-    }
-    return saida
+  const saida = new Map<string, ResultadoAgenda>()
+  for (const [, etapasOp] of porOp) {
+    for (const r of calcularTimelineOp(etapasOp, inicioPorFila, agora)) saida.set(r.etapaId, r)
   }
-  let saida = calcular()
+  return saida
+}
 
-  // ── Fila ESTRITA por máquina (modo novo: fração restante informada) ──
-  // A ordem da fila é respeitada: uma OS nunca começa antes de a anterior da mesma máquina
-  // terminar, mesmo que a anterior esteja esperando a etapa anterior dela (sem "passar na
-  // frente"). A OS em andamento ocupa a máquina primeiro; travadas são pontos fixos.
-  // Relaxação iterativa: só empurra para frente, então converge.
-  if (etapas.some((e) => e.fracaoRestante != null)) {
-    const porCentro = new Map<string, EtapaAgenda[]>()
-    for (const e of etapas) {
-      if (!e.centroProducaoId || e.status === 'CONCLUIDA') continue
-      const arr = porCentro.get(e.centroProducaoId) ?? []
-      arr.push(e)
-      porCentro.set(e.centroProducaoId, arr)
+/**
+ * PROGRAMAÇÃO PARA FRENTE COM CAPACIDADE FINITA, EM UMA PASSADA (padrão APS:
+ * Opcenter/Preactor, Asprova, PlanetTogether). Usada quando as etapas trazem a fração
+ * restante (modo atual de Gantt, Timeline, Programação e Visão Geral).
+ *
+ * Regras:
+ *  - Concluída: fica nas datas reais; não ocupa máquina.
+ *  - Em andamento: ocupa a máquina primeiro, de agora em diante, só com o que falta.
+ *  - Pausada: volta na posição dela na fila, só com o que falta (sem setup). Como já começou,
+ *    não espera a etapa anterior do processo.
+ *  - Travada (data fixa) e não iniciada: ponto fixo; as demais desviam da janela dela.
+ *  - Demais: a máquina pega a PRÓXIMA DA FILA (posicaoFila) assim que fica livre e a etapa
+ *    anterior do processo da mesma OS termina (+ espera). Se a próxima da fila ainda não tem
+ *    a etapa anterior programada, ela mantém o lugar e a máquina adianta a seguinte já
+ *    liberada (sem ficar parada) — a de trás fica marcada "ultrapassada".
+ *  - Cada etapa é programada uma única vez, sempre no próximo instante possível do conjunto
+ *    (avanço no tempo). Não há laço de ajuste: o cálculo SEMPRE termina e nunca cria espera
+ *    circular entre máquinas.
+ */
+export function agendarCapacidadeFinita(etapas: EtapaAgenda[], agora: Date): Map<string, ResultadoAgenda> {
+  const saida = new Map<string, ResultadoAgenda>()
+  const fimProgramado = new Map<string, number>()
+  const ultrapassadas = new Set<string>()
+
+  // Cadeia do processo por OS: ordem do processo e, dentro dele, a sequência.
+  const anterior = new Map<string, EtapaAgenda | null>()
+  const porOp = new Map<string, EtapaAgenda[]>()
+  for (const e of etapas) {
+    const a = porOp.get(e.ordemProducaoId) ?? []
+    a.push(e)
+    porOp.set(e.ordemProducaoId, a)
+  }
+  for (const lista of porOp.values()) {
+    lista.sort((a, b) => (a.ordemProcesso ?? 0) - (b.ordemProcesso ?? 0) || a.sequencia - b.sequencia || (a.id < b.id ? -1 : 1))
+    lista.forEach((e, i) => anterior.set(e.id, i > 0 ? lista[i - 1] : null))
+  }
+
+  const iniciada = (e: EtapaAgenda) => !!e.dataInicioReal && (e.status === 'EM_ANDAMENTO' || e.status === 'PAUSADA')
+  const travada = (e: EtapaAgenda) => !!e.agendaTravada && !!e.inicioAgendadoManual && !e.dataInicioReal
+  const turnoDe = new Map<string, { turno: TurnoAgenda | null; excecoes: ExcecaoCalendario[] }>()
+  const janelasFixas = new Map<string, Array<{ ini: number; fim: number }>>()
+  const filas = new Map<string, EtapaAgenda[]>()
+
+  for (const e of etapas) {
+    if (e.centroProducaoId && !turnoDe.has(e.centroProducaoId)) {
+      turnoDe.set(e.centroProducaoId, { turno: e.turno, excecoes: e.excecoes ?? [] })
     }
-    for (const fila of porCentro.values()) {
-      fila.sort((a, b) => {
-        const ra = a.status === 'EM_ANDAMENTO' && iniciadaComRestante(a) ? 0 : 1
-        const rb = b.status === 'EM_ANDAMENTO' && iniciadaComRestante(b) ? 0 : 1
-        return ra - rb || (a.posicaoFila ?? 999) - (b.posicaoFila ?? 999) || a.sequencia - b.sequencia
-      })
+    if (e.status === 'CONCLUIDA') {
+      const fim = e.dataFimReal ?? e.dataInicioReal ?? agora
+      saida.set(e.id, { etapaId: e.id, inicioPrevisto: new Date(e.dataInicioReal ?? fim), fimPrevisto: new Date(fim) })
+      fimProgramado.set(e.id, new Date(fim).getTime())
+      continue
     }
-    for (let iter = 0; iter < 60; iter++) {
-      let mudou = false
-      for (const fila of porCentro.values()) {
-        const turno = fila[0]?.turno ?? null
-        const excecoes = fila[0]?.excecoes ?? []
-        let fimAnterior = -Infinity
+    if (travada(e)) {
+      const exc = e.excecoes ?? []
+      const ini = ancoraEfetiva(e, agora, e.turno, exc)
+      const fim = avancar(ini, duracaoRestante(e), e.turno, exc)
+      saida.set(e.id, { etapaId: e.id, inicioPrevisto: ini, fimPrevisto: fim, inicioMaquina: ini })
+      fimProgramado.set(e.id, fim.getTime())
+      if (e.centroProducaoId) {
+        const j = janelasFixas.get(e.centroProducaoId) ?? []
+        j.push({ ini: ini.getTime(), fim: fim.getTime() })
+        janelasFixas.set(e.centroProducaoId, j)
+      }
+      continue
+    }
+    const chave = e.centroProducaoId ?? `__sem_centro__${e.id}`
+    const f = filas.get(chave) ?? []
+    f.push(e)
+    filas.set(chave, f)
+  }
+
+  // Ordem da fila: a que está RODANDO agora primeiro; as demais (inclusive pausadas) seguem a
+  // posição na fila da máquina — a pausada volta no lugar dela, não fura a fila.
+  const rank = (e: EtapaAgenda) => (e.status === 'EM_ANDAMENTO' && iniciada(e) ? 0 : 1)
+  for (const f of filas.values()) {
+    f.sort((a, b) => rank(a) - rank(b) || (a.posicaoFila ?? 1e9) - (b.posicaoFila ?? 1e9) || a.sequencia - b.sequencia || (a.id < b.id ? -1 : 1))
+  }
+
+  const livre = new Map<string, number>()
+  for (const chave of filas.keys()) {
+    const t = turnoDe.get(chave)
+    livre.set(chave, ajustarParaTurno(new Date(agora), t?.turno ?? null, t?.excecoes ?? []).getTime())
+  }
+
+  /** Quando a etapa pode começar pelo processo; null = etapa anterior ainda não programada. */
+  const liberacao = (e: EtapaAgenda): { em: number; porAnterior: string | null } | null => {
+    if (iniciada(e)) return { em: agora.getTime(), porAnterior: null }
+    const p = anterior.get(e.id)
+    if (!p) return { em: agora.getTime(), porAnterior: null }
+    const fimP = fimProgramado.get(p.id)
+    if (fimP == null) return null
+    const em = avancar(new Date(fimP), Number(p.tempoEsperaMinutos) || 0, p.turno, p.excecoes ?? []).getTime()
+    return { em: Math.max(em, agora.getTime()), porAnterior: p.id }
+  }
+
+  /** Encaixa na máquina a partir de `desde`, desviando das janelas fixas (travadas). */
+  const encaixar = (chave: string, e: EtapaAgenda, desde: number) => {
+    const t = turnoDe.get(chave)
+    const turno = t?.turno ?? e.turno
+    const exc = t?.excecoes ?? e.excecoes ?? []
+    const dur = duracaoRestante(e)
+    let ini = ajustarParaTurno(new Date(desde), turno, exc)
+    let fim = avancar(ini, dur, turno, exc)
+    const janelas = (janelasFixas.get(chave) ?? []).slice().sort((a, b) => a.ini - b.ini)
+    for (let k = 0; k <= janelas.length; k++) {
+      const choque = janelas.find((j) => ini.getTime() < j.fim && fim.getTime() > j.ini)
+      if (!choque) break
+      ini = ajustarParaTurno(new Date(choque.fim), turno, exc)
+      fim = avancar(ini, dur, turno, exc)
+    }
+    return { ini, fim }
+  }
+
+  let restantes = [...filas.values()].reduce((t, f) => t + f.length, 0)
+  for (let passo = 0; restantes > 0 && passo < restantes + etapas.length + 10; passo++) {
+    let melhor: { chave: string; e: EtapaAgenda; ini: Date; fim: Date; ultrapassa: boolean; porAnterior: string | null; livreAntes: number } | null = null
+    for (const [chave, fila] of filas) {
+      if (!fila.length) continue
+      let escolhida: EtapaAgenda | null = null
+      let lib: { em: number; porAnterior: string | null } | null = null
+      const libCabeca = liberacao(fila[0])
+      if (libCabeca) {
+        escolhida = fila[0]
+        lib = libCabeca
+      } else {
         for (const e of fila) {
-          const r = saida.get(e.id)
-          if (!r) continue
-          const fixa = (e.agendaTravada && e.inicioAgendadoManual) || (e.status === 'EM_ANDAMENTO' && iniciadaComRestante(e))
-          // Início "de máquina" da etapa: iniciada usa o fim projetado menos o que falta.
-          const inicioMaquina = iniciadaComRestante(e) ? Math.max(agora.getTime(), r.inicioPrevisto.getTime()) : r.inicioPrevisto.getTime()
-          if (!fixa && fimAnterior > inicioMaquina + 1000) {
-            const atual = inicioPorFila.get(e.id)?.getTime() ?? 0
-            const novo = ajustarParaTurno(new Date(fimAnterior), turno, excecoes)
-            if (novo.getTime() > atual) {
-              inicioPorFila.set(e.id, novo)
-              mudou = true
-            }
-          }
-          fimAnterior = Math.max(fimAnterior, r.fimPrevisto.getTime())
+          const l = liberacao(e)
+          if (l) { escolhida = e; lib = l; break }
         }
       }
-      if (!mudou) break
-      saida = calcular()
+      if (!escolhida || !lib) continue
+      const livreAntes = livre.get(chave)!
+      const { ini, fim } = encaixar(chave, escolhida, Math.max(livreAntes, lib.em))
+      const ultrapassa = escolhida !== fila[0]
+      if (!melhor || ini.getTime() < melhor.ini.getTime() || (ini.getTime() === melhor.ini.getTime() && melhor.ultrapassa && !ultrapassa)) {
+        melhor = { chave, e: escolhida, ini, fim, ultrapassa, porAnterior: lib.porAnterior, livreAntes }
+      }
     }
+    if (!melhor) break
+    const fila = filas.get(melhor.chave)!
+    if (melhor.ultrapassa) ultrapassadas.add(fila[0].id)
+    fila.splice(fila.indexOf(melhor.e), 1)
+    livre.set(melhor.chave, melhor.fim.getTime())
+    fimProgramado.set(melhor.e.id, melhor.fim.getTime())
+    const esperouAnterior = !!melhor.porAnterior && (fimProgramado.get(melhor.porAnterior) ?? 0) >= melhor.livreAntes &&
+      melhor.ini.getTime() > melhor.livreAntes + 60000
+    saida.set(melhor.e.id, {
+      etapaId: melhor.e.id,
+      // Em andamento: barra desde o início real. Pausada: quando a máquina volta a ela.
+      inicioPrevisto: melhor.e.status === 'EM_ANDAMENTO' && iniciada(melhor.e) ? new Date(melhor.e.dataInicioReal!) : melhor.ini,
+      fimPrevisto: melhor.fim,
+      aguardandoEtapaId: esperouAnterior ? melhor.porAnterior : null,
+      inicioMaquina: melhor.ini,
+    })
+    restantes--
+  }
+
+  // Segurança (não deve ocorrer): qualquer etapa que sobrar entra no fim da fila da máquina.
+  for (const [chave, fila] of filas) {
+    for (const e of fila) {
+      const { ini, fim } = encaixar(chave, e, livre.get(chave) ?? agora.getTime())
+      livre.set(chave, fim.getTime())
+      saida.set(e.id, { etapaId: e.id, inicioPrevisto: ini, fimPrevisto: fim, inicioMaquina: ini })
+    }
+  }
+  for (const id of ultrapassadas) {
+    const r = saida.get(id)
+    if (r) r.ultrapassada = true
   }
   return saida
 }
