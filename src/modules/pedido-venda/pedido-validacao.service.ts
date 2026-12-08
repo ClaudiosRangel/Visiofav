@@ -22,6 +22,22 @@ export interface ValidacaoCamposInput {
   itens?: Array<{ index: number; precoFinal: number }>
 }
 
+/** Dia civil (AAAA-MM-DD) de uma data informada ou gravada. null sem data. */
+function diaCivil(d: string | Date | null | undefined): string | null {
+  if (!d) return null
+  if (typeof d === 'string') return d.slice(0, 10)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
+}
+
+/**
+ * Na edição, a data só é validada quando muda: o pedido já gravado com a data vencida (ex.: confirmado com
+ * entrega passada) continua podendo ser salvo. Devolve a data a validar, ou undefined quando não mudou.
+ */
+export function dataSeMudou(nova: string | Date | null | undefined, gravada: string | Date | null | undefined) {
+  if (nova == null) return undefined
+  return diaCivil(nova) === diaCivil(gravada) ? undefined : nova
+}
+
 /**
  * Valida se uma data é igual ou posterior à data atual (apenas data, sem hora)
  */

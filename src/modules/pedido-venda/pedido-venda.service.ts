@@ -1,7 +1,7 @@
 import { prisma } from '../../lib/prisma'
 import { calcularPrecoFinal, calcularValorTotalItem, calcularValorTotalPedido, calcularDescontoAbsoluto } from './pedido-calculo.service'
 import { ratearValor } from './pedido-rateio.service'
-import { validarPermissaoEdicao, obterCamposEditaveis, validarCamposPedido, validarPrecoFinalPositivo } from './pedido-validacao.service'
+import { validarPermissaoEdicao, obterCamposEditaveis, validarCamposPedido, validarPrecoFinalPositivo, dataSeMudou } from './pedido-validacao.service'
 import { PRIORIDADES, ORIGENS_PEDIDO } from './pedido-venda.constants'
 import type { CreatePedidoVendaInput, EditPedidoVendaInput } from './pedido-venda.schemas'
 import { validarParcelamento, valorMinimoParcelamento } from '../orcamento-grafico/prazo-orcamento.service'
@@ -564,10 +564,10 @@ export class PedidoVendaService {
     pedido: any,
     input: EditPedidoVendaInput,
   ): Promise<EditarResponse> {
-    // Run field validations
+    // Run field validations (datas: só quando mudaram em relação ao gravado)
     const errosValidacao = validarCamposPedido({
-      dataEntrega: input.dataEntrega,
-      dataValidade: input.dataValidade,
+      dataEntrega: dataSeMudou(input.dataEntrega, pedido.dataEntrega),
+      dataValidade: dataSeMudou(input.dataValidade, pedido.dataValidade),
       dataEntregaItem: input.itens?.map((item, index) => ({ index, data: item.dataEntregaItem! })).filter(i => i.data),
       tipoDesconto: input.tipoDesconto,
       descontoGeral: input.descontoGeral,
@@ -745,7 +745,8 @@ export class PedidoVendaService {
   ): Promise<EditarResponse> {
     // Run field validations for the allowed fields
     const errosValidacao = validarCamposPedido({
-      dataEntrega: input.dataEntrega,
+      // Entrega já vencida e não alterada não impede salvar o pedido confirmado.
+      dataEntrega: dataSeMudou(input.dataEntrega, pedido.dataEntrega),
     })
 
     if (errosValidacao.length > 0) {
