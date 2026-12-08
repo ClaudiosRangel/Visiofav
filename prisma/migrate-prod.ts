@@ -5060,6 +5060,10 @@ async function seedMateriaisFromOPs() {
   )`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "idx_restricao_acab_acabamento" ON "restricao_acabamento"("acabamento_grafico_id")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "idx_restricao_acab_empresa" ON "restricao_acabamento"("empresa_id")`)
+// Ajustes de produtividade da restrição (fator de produção/hora e de acerto) e troca de jogo de chapa.
+await prisma.$executeRawUnsafe(`ALTER TABLE "restricao_acabamento" ADD COLUMN IF NOT EXISTS "fator_producao" DECIMAL(10,4)`)
+await prisma.$executeRawUnsafe(`ALTER TABLE "restricao_acabamento" ADD COLUMN IF NOT EXISTS "fator_acerto" DECIMAL(10,4)`)
+await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "tempo_troca_jogo_por_cor_min" DECIMAL(8,2)`)
   try {
     await prisma.$executeRawUnsafe(`ALTER TABLE "restricao_acabamento" ADD CONSTRAINT "restricao_acab_acabamento_fk" FOREIGN KEY ("acabamento_grafico_id") REFERENCES "acabamento_grafico"("id") ON DELETE CASCADE`)
   } catch {}

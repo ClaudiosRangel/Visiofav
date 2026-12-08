@@ -44,7 +44,17 @@ describe('seções do relatório com o detalhe do pré-cálculo', () => {
     expect(matrizImpressao[0]).toMatchObject({ item: 'Chapas — Heidelberg CD 5cores', unidade: 'PC', variavel: 8, unitario: 49.5, subtotal: 396 })
     expect(matAcabamento.find((l) => l.item === 'Caixa Padrão')).toMatchObject({ unidade: 'UN', variavel: 1000, unitario: 7.7, subtotal: 7700 })
     expect(matAcabamento.find((l) => l.item === 'Verniz UV (F100)')).toMatchObject({ variavel: 111.78, unitario: 57.2, subtotal: 6393.82 })
-    expect(matAcabamento.find((l) => l.item === 'Verniz UV Total')?.aviso).toMatch(/hora de máquina/)
+    // A atividade sem consumo próprio que leva os materiais escolhidos não gera linha (verniz em linha).
+    expect(matAcabamento.find((l) => l.item === 'Verniz UV Total')).toBeUndefined()
+  })
+
+  it('atividade de material sem consumo e sem material escolhido: linha com aviso', () => {
+    const r = {
+      ...resultado,
+      matAcabamento: { custoTotal: 0, itens: [{ nome: 'Verniz', natureza: 'MATERIAL_KG', fixo: 0, variavel: 0, subtotal: 0 }] },
+    }
+    const { matAcabamento } = montarSecoesDoResultado(r)
+    expect(matAcabamento.find((l) => l.item === 'Verniz')?.aviso).toMatch(/hora de máquina/)
   })
 
   it('impressão e acabamento: horas e custo-hora', () => {

@@ -3134,6 +3134,8 @@ model CentroProducao {
   // docs/calcgraf-custo-transformacao.md). Opcionais: ausentes â†’ setup legado.
   acertoPorCorMin     Decimal? @map("acerto_por_cor_min") @db.Decimal(8, 2) // min de acerto por cor (impressÃ£o)
   tempoSetupMin       Decimal? @map("tempo_setup_min") @db.Decimal(8, 2) // acerto fixo/1Âº acerto (min)
+  /// Impressão: troca de chapas por cor a cada jogo a mais (min). Ex.: Heidelberg CD 5 cores = 16.
+  tempoTrocaJogoPorCorMin Decimal? @map("tempo_troca_jogo_por_cor_min") @db.Decimal(8, 2)
   // Fator de folhas-equivalentes na OPERAÃ‡ÃƒO de impressÃ£o (paridade Calcgraf):
   // a impressÃ£o offset reimprime a folha (passagens/retiro) â†’ folhas-equiv >
   // folhas puras. Multiplica as folhas no tempo variÃ¡vel (nÃ£o no acerto).
@@ -3359,6 +3361,10 @@ model RestricaoAcabamento {
   nome                String  @db.VarChar(100)
   tempoAcertoMin      Decimal @map("tempo_acerto_min") @db.Decimal(10, 2)
   tempoOperacaoMin    Decimal @map("tempo_operacao_min") @db.Decimal(10, 2)
+  /// Ajuste de produtividade da restrição: multiplica a produção/hora (ex.: Fundo Automático Normal 0,715).
+  fatorProducao       Decimal? @map("fator_producao") @db.Decimal(10, 4)
+  /// Ajuste de produtividade da restrição: multiplica o 1º acerto (ex.: Acerto Acoplado Colagem Lateral 1,34).
+  fatorAcerto         Decimal? @map("fator_acerto") @db.Decimal(10, 4)
   criadoEm            DateTime @default(now()) @map("criado_em")
 
   // Spec orcamento-grafico-cadastros-relacoes (design Â§4.2, Req 6.2/16.4) â€” aditivo.

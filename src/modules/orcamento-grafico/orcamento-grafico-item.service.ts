@@ -90,6 +90,10 @@ export interface AcabamentoRicoInput {
   tempoVarHoras?: number
   /** Fator de folhas-equivalentes na operação (paridade Calcgraf). Default 1. */
   fatorOperacao?: number
+  /** Produção/hora digitada no Editor: não segue a faixa por tiragem nem o fator da restrição. */
+  producaoDigitada?: boolean
+  /** Acerto digitado no Editor: o fator de acerto da restrição não é aplicado. */
+  acertoDigitado?: boolean
   /**
    * Centro de produção escolhido para a atividade (tela do Plano). Vale o custo/hora e a velocidade
    * desse centro no lugar dos do cadastro da atividade (overrides digitados continuam valendo).
@@ -421,8 +425,18 @@ export async function montarAcabamentosRicos(
             acab.tempoPorAcertoMin = acertoMin
           }
           if (operacaoMin > 0) acab.tempoVarHoras = operacaoMin / 60
+          // Ajuste de produtividade da restrição, como no sistema de referência: o acerto multiplica o
+          // 1º acerto (arredondado ao minuto); a produção multiplica a produção/hora (depois da faixa).
+          // Valor digitado no Editor não é ajustado.
+          const fatorAcerto = Number((r as { fatorAcerto?: unknown }).fatorAcerto ?? 0)
+          if (fatorAcerto > 0 && !it.acertoDigitado && Number(acab.tempoPrimeiroAcertoMin) > 0) {
+            acab.tempoPrimeiroAcertoMin = Math.round(Number(acab.tempoPrimeiroAcertoMin) * fatorAcerto)
+          }
+          const fatorProducao = Number((r as { fatorProducao?: unknown }).fatorProducao ?? 0)
+          if (fatorProducao > 0 && !it.producaoDigitada) acab.fatorProducaoRestricao = fatorProducao
         }
       }
+      if (it.producaoDigitada) acab.producaoDigitada = true
       resolvidos.push(acab)
     }
   }
@@ -726,8 +740,9 @@ export async function montarParamsDoItem(
           ? input.formatoCorteAlturaMm
           : maquina.formatoFolhaAltura) || 960,
       pinca: Number(maquina.pincaMm) || 10,
-      // setup: usa o cadastrado (tempoSetupMin) quando houver; senão 30 (legado)
-      setupMinutos: tempoSetupMin ?? 30,
+      // setup: usa o cadastrado (tempoSetupMin) quando houver; senão 30 (legado). Cada jogo de chapa a mais
+      // soma a troca de chapas: (jogos − 1) × nº de cores × tempo de troca por cor da máquina.
+      setupMinutos: (tempoSetupMin ?? 30) + acertoTrocaDeJogoMin(maquina, input),
       acertoPorCorMin,
       // Nº de cores preservado SEMPRE do input (mesmo no CONSUMO_DIRETO, onde a
       // cobertura das cores é zerada) — alimenta o acerto por cor / CT.
@@ -966,6 +981,32 @@ function ajustarTinta(params: ParamsOrcamento, input: ItemOrcamentoInput): void 
  * impressão e nas atividades por hora de máquina, e cortadeira em metros por hora. Só age quando o
  * centro tem faixas cadastradas ou velocidade em METROS_HORA; senão nada muda (não-regressão).
  */
+/** Aplica o fator de produção da restrição (uma vez) sobre a produção/hora já resolvida. */
+function aplicarFatorProducaoDasRestricoes(acabs: Array<Record<string, unknown>>): void {
+  for (const a of acabs) {
+    const f = Number(a.fatorProducaoRestricao ?? 0)
+    if (!(f > 0) || a.producaoDigitada) continue
+    const v = Number(a.producaoHora)
+    if (v > 0) a.producaoHora = Math.round(v * f)
+    delete a.fatorProducaoRestricao
+  }
+}
+
+/**
+ * Acerto da troca de jogo de chapa na impressão: (jogos − 1) × nº de cores × tempo de troca por cor do
+ * cadastro da máquina (ex.: Heidelberg CD 5 cores = 16 min). Máquina sem o tempo cadastrado ou 1 jogo → 0.
+ */
+export function acertoTrocaDeJogoMin(
+  maquina: { tempoTrocaJogoPorCorMin?: unknown },
+  input: { chapas?: { quantidade?: number | null; jogos?: number | null } | null; cores: unknown[] },
+): number {
+  const troca = Number(maquina.tempoTrocaJogoPorCorMin ?? 0)
+  const jogos = Math.floor(Number(input.chapas?.jogos ?? 1))
+  if (!(troca > 0) || !(jogos > 1)) return 0
+  const cores = chapasDeMatriz(input.cores as never) || input.cores.length
+  return (jogos - 1) * cores * troca
+}
+
 async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcamento, maquina: any): Promise<void> {
   const aprov = Number(params.aproveitamentoManual)
   const folhas = aprov > 0 && params.quantidade > 0 ? Math.ceil(params.quantidade / aprov) : null
@@ -980,7 +1021,10 @@ async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcam
 
   const acabs = (params.acabamentos ?? []) as Array<Record<string, unknown>>
   const ids = [...new Set(acabs.map((a) => a.centroProducaoId).filter((x): x is string => typeof x === 'string' && x !== ''))]
-  if (ids.length === 0) return
+  if (ids.length === 0) {
+    aplicarFatorProducaoDasRestricoes(acabs)
+    return
+  }
   const centros = await prisma.centroProducao.findMany({
     where: { empresaId, id: { in: ids } },
     select: { id: true, unidadeVelocidade: true, producaoPorTiragem: true },
@@ -990,6 +1034,7 @@ async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcam
     if (a.naturezaCusto !== 'HORA_MAQUINA' || typeof a.centroProducaoId !== 'string') continue
     const c = porId.get(a.centroProducaoId)
     if (!c) continue
+    if (a.producaoDigitada) continue
     const porProduto = a.unidadeBase === 'PRODUTO'
     const faixas = lerFaixas(c.producaoPorTiragem)
     const chave = porProduto ? params.quantidade : folhas
@@ -1002,6 +1047,7 @@ async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcam
       if (fph) a.producaoHora = fph
     }
   }
+  aplicarFatorProducaoDasRestricoes(acabs)
 }
 
 /**

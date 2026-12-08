@@ -18,6 +18,7 @@ import {
 } from '../orcamento-grafico-item.service'
 import type { ParamsOrcamento, ResultadoOrcamento } from '../orcamento-grafico-calculo.service'
 import { calcularPlano } from '../plano-calculo.service'
+import { papelPorSuporteEGramatura } from '../papel-do-plano'
 import { unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
 import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
 import { aparaCalculada, consumoDoMaterial, type UnidadeMaterial } from './atividade-plano'
@@ -111,7 +112,7 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
   const item = await prisma.itemOrcamentoGrafico.findFirst({
     where: { id: itemId, empresaId },
     select: {
-      descricao: true, papelId: true, gramatura: true, cores: true, maquinaId: true, acabamentosRicos: true,
+      descricao: true, papelId: true, suporteId: true, gramatura: true, cores: true, maquinaId: true, acabamentosRicos: true,
       formatoCorteLarguraMm: true, formatoCorteAlturaMm: true, microondulado: true, microSuporteId: true,
       tipoPlanoId: true, processoImpressao: true, coberturaTintaTexto: true, resultadoCalculo: true,
       formatoAbertoLarguraMm: true, formatoAbertoAlturaMm: true,
@@ -142,6 +143,14 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     const { linha } = await modeloDoItem(empresaId, itemId)
     const nomePlano = (tipoPlano?.nome ?? linha ?? item.descricao ?? '').trim().slice(0, 60) || 'Plano'
     const planif = ((item.resultadoCalculo ?? {}) as { planificacao?: { larguraMm?: unknown; alturaMm?: unknown } }).planificacao
+    // Papel do plano: o do item; item gravado só com suporte + gramatura usa o papel do cadastro do par.
+    const papelDoItem =
+      item.papelId ??
+      (await papelPorSuporteEGramatura(empresaId, item.suporteId, num(item.gramatura), {
+        largura: num(item.formatoCorteLarguraMm),
+        altura: num(item.formatoCorteAlturaMm),
+      }))?.id ??
+      null
     const abertoL = num(item.formatoAbertoLarguraMm) ?? num(planif?.larguraMm)
     const abertoA = num(item.formatoAbertoAlturaMm) ?? num(planif?.alturaMm)
     return {
@@ -156,7 +165,7 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
           formatoAlturaMm: abertoL != null && abertoA != null ? Math.round(abertoA * 100) / 100 : null,
           formatoFolhaLarguraMm: num(item.formatoCorteLarguraMm),
           formatoFolhaAlturaMm: num(item.formatoCorteAlturaMm),
-          capa: { suporteId: item.papelId, gramatura: num(item.gramatura) },
+          capa: { suporteId: papelDoItem, gramatura: num(item.gramatura) },
           impressao: cores.length > 0
             ? {
                 cores: `${cores.length}x0`,
@@ -388,10 +397,10 @@ function acabamentosDaFolha(
       acabamentoId: a.acabamentoId,
       ...(d.centroProducaoId ? { centroProducaoId: d.centroProducaoId } : {}),
       ...(restricao ? { restricaoAcabamentoId: restricao } : {}),
-      ...(num(d.producaoHora) != null ? { producaoHora: Number(d.producaoHora) } : {}),
+      ...(num(d.producaoHora) != null ? { producaoHora: Number(d.producaoHora), producaoDigitada: true } : {}),
       ...(num(d.quantAcertos) != null ? { quantAcertos: Number(d.quantAcertos) } : {}),
       ...(num(d.tempoPorAcertoMin) != null ? { tempoPorAcertoMin: Number(d.tempoPorAcertoMin) } : {}),
-      ...(num(d.tempoPrimeiroAcertoMin) != null ? { tempoPrimeiroAcertoMin: Number(d.tempoPrimeiroAcertoMin) } : {}),
+      ...(num(d.tempoPrimeiroAcertoMin) != null ? { tempoPrimeiroAcertoMin: Number(d.tempoPrimeiroAcertoMin), acertoDigitado: true } : {}),
     }
   })
 }

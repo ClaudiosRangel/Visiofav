@@ -62,6 +62,7 @@ import { resolverEstrutura } from './hierarquia/dados-item.service'
 import { aplicarTiragemEscolhida, itensComTiragens, pendenciasDeEscolha } from './hierarquia/aprovacao-tiragem'
 import { HierarquiaError } from './hierarquia/hierarquia-common'
 import { calcularOrcamentoGrafico as calcularMotorTiragem } from './orcamento-grafico-calculo.service'
+import { completarPapelPeloSuporte, papelPorSuporteEGramatura } from './papel-do-plano'
 import { recalcularTiragensDoItem } from './hierarquia/tiragens-item.service'
 import { congelarComissoesDoPedido } from '../comissao-agentes/comissao-agentes.service'
 import { registrarRotasTiragens } from './hierarquia/tiragens-item.routes'
@@ -6198,6 +6199,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     const erroProduto = await validarProdutoGraficoDaEmpresa(user.empresaId, body.produtoGraficoId)
     if (erroProduto) return reply.status(422).send({ message: erroProduto })
+    // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
+    await completarPapelPeloSuporte(user.empresaId, body)
 
     // Sigla Acabado escolhida no Pedido/Proposta vira o padrão do item novo.
     if (!body.siglaAcabado) {
@@ -6715,6 +6718,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     // Preserva formato de corte/aproveitamento persistidos quando o body não traz.
     await preservarEngenhariaDoItem(body, itemId)
+    // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
+    await completarPapelPeloSuporte(user.empresaId, body)
 
     // Item de vários planos sem papel: grava os dados do item e refaz o custo pelos planos.
     if (await adiarCalculoDoItem(user.empresaId, body)) {
@@ -6861,6 +6866,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // e sem eles o motor cairia no encaixe geométrico (ex.: 4 em vez de 3) e na
     // folha genérica da máquina, divergindo do Calcgraf. Lemos por SQL raw.
     await preservarEngenhariaDoItem(body, itemId)
+    // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
+    await completarPapelPeloSuporte(user.empresaId, body)
 
     // Item de vários planos sem papel: o cálculo é a soma dos planos.
     if (await adiarCalculoDoItem(user.empresaId, body)) {
@@ -7988,6 +7995,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         id: true, descricao: true, quantidade: true, resultadoCalculo: true,
         suporteId: true, suporteProducaoId: true,
         papelId: true, papelDescricao: true, siglaAcabado: true, produtoGraficoId: true, medidas: true,
+        gramatura: true, formatoCorteLarguraMm: true, formatoCorteAlturaMm: true,
         comprimentoMm: true, larguraMm: true, alturaMm: true,
         formatoFinalLarguraMm: true, formatoFinalAlturaMm: true,
         // P16 — seleção informativa (restrição/material/medida) por acabamento.
@@ -8061,9 +8069,25 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       ? await prisma.precoMateriaPrima.findMany({ where: { id: { in: papelIds }, empresaId }, select: { id: true, descricao: true } })
       : []
     const papelPorId = new Map(papeis.map((p) => [p.id, p.descricao]))
+    // Como no pré-cálculo: nome do suporte + gramatura ("Billerud Board 251"). Item gravado só com suporte e
+    // gramatura (sem o "Preço do Papel") resolve o papel do cadastro pelo par, para não acusar "sem cadastro".
+    const gramaturaItem = Number(item.gramatura ?? 0)
+    const papelDoItemCadastrado = !!(item.papelId && papelPorId.has(item.papelId))
+    const papelPeloSuporte = papelDoItemCadastrado
+      ? null
+      : await papelPorSuporteEGramatura(empresaId, item.suporteId, gramaturaItem, {
+          largura: item.formatoCorteLarguraMm != null ? Number(item.formatoCorteLarguraMm) : null,
+          altura: item.formatoCorteAlturaMm != null ? Number(item.formatoCorteAlturaMm) : null,
+        })
+    const nomeSuporte = item.suporteId ? nomePorId.get(item.suporteId)?.trim() : null
     const suporteInfoItem = {
-      nome: (item.papelId ? papelPorId.get(item.papelId) : null) || item.papelDescricao || null,
-      doCadastro: !!(item.papelId && papelPorId.has(item.papelId)),
+      nome:
+        (nomeSuporte && gramaturaItem > 0 ? `${nomeSuporte} ${String(gramaturaItem).replace('.', ',')}` : null) ||
+        (item.papelId ? papelPorId.get(item.papelId) : null) ||
+        papelPeloSuporte?.descricao ||
+        item.papelDescricao ||
+        null,
+      doCadastro: papelDoItemCadastrado || !!papelPeloSuporte,
     }
 
     // Cabeçalho: produto, código do acabado, formato final, contato e telefone do cliente.

@@ -471,11 +471,17 @@ export function montarSecoesDoResultado(r: ResultadoOrcamento, suporteInfo?: Inf
     else matAcabamento.push(linha)
   }
 
-  // Atividade cadastrada como material sem consumo: sai R$ 0,00 — avisa (no pré-cálculo ela é hora de máquina).
-  for (const l of matAcabamento) {
-    if (!(l.subtotal > 0) && !(Number(l.variavel) > 0)) {
-      l.aviso = 'Sem consumo: confira no cadastro de acabamentos se é hora de máquina ou o material da atividade.'
-    }
+  // Atividade de material sem consumo próprio (R$ 0,00). Quando o item tem materiais escolhidos, ela é a
+  // atividade que leva esses materiais (ex.: "Verniz" em linha na impressora leva o Verniz Primer) e, como
+  // no pré-cálculo, não gera linha: o material aparece na própria linha. Sem nenhum material escolhido, a
+  // linha fica com aviso (cadastro a conferir).
+  const extMat = (r as unknown as { materiaisComputados?: Array<{ subtotal?: number }> }).materiaisComputados ?? []
+  const temMaterialEscolhido = extMat.some((m) => Number(m.subtotal ?? 0) > 0)
+  for (let i = matAcabamento.length - 1; i >= 0; i--) {
+    const l = matAcabamento[i]
+    if (l.subtotal > 0 || Number(l.variavel) > 0 || Number(l.fixo) > 0) continue
+    if (temMaterialEscolhido) matAcabamento.splice(i, 1)
+    else l.aviso = 'Sem consumo: confira no cadastro de acabamentos se é hora de máquina ou o material da atividade.'
   }
 
   // Itens fixos que o cálculo soma no Material Direto: matriz/chapas e acondicionamento (ex.: "Caixa
