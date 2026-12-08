@@ -579,7 +579,7 @@ export function criarSefazClient(
     const url = urlResolver.resolverUrl(uf, ServicoSefaz.CONSULTA_PROTOCOLO, config.ambiente)
     const envelope = criarEnvelopeSoap(xmlConsulta, ServicoSefaz.CONSULTA_PROTOCOLO)
 
-    const xmlResposta = await executarComRetry(url, envelope)
+    const xmlResposta = await executarComRetry(url, envelope, SOAP_ACTIONS[ServicoSefaz.CONSULTA_PROTOCOLO])
     const xmlResultado = extrairResultadoSoap(xmlResposta)
     const parsed = xmlParser.parse(xmlResultado)
 

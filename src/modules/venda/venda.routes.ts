@@ -116,7 +116,7 @@ export async function vendaRoutes(app: FastifyInstance) {
 
     const empresa = await prisma.empresa.findUnique({
       where: { id: user.empresaId },
-      select: { usaWms: true, cnpj: true },
+      select: { usaWms: true, cnpj: true, ambienteNFe: true },
     })
 
     if (!empresa) return reply.status(404).send({ message: 'Empresa não encontrada' })
@@ -173,7 +173,7 @@ export async function vendaRoutes(app: FastifyInstance) {
     // Se rejeitado pela SEFAZ → rollback (não efetivar) e retornar 422 (Requirement 2.4)
     if (emissaoResult.status === 'REJEITADO') {
       return reply.status(422).send({
-        message: 'NF-e rejeitada pela SEFAZ',
+        message: `NF-e rejeitada pela SEFAZ${emissaoResult.codigoRejeicao ? ` (${emissaoResult.codigoRejeicao})` : ''}${emissaoResult.motivoRejeicao ? `: ${emissaoResult.motivoRejeicao}` : ''}`,
         cStat: emissaoResult.codigoRejeicao,
         xMotivo: emissaoResult.motivoRejeicao,
       })
@@ -181,6 +181,19 @@ export async function vendaRoutes(app: FastifyInstance) {
 
     // Se autorizado ou contingência, efetivar a venda (Requirement 2.3, 2.5)
     const isContingencia = emissaoResult.contingencia === true || emissaoResult.status === 'CONTINGENCIA'
+
+    // Homologação: a nota é só de teste (sem valor fiscal). Fica no Fiscal → NF-e, mas o pedido continua
+    // como está (pode ser emitido de novo, inclusive em produção) e não há venda, título nem baixa de estoque.
+    if (Number(empresa.ambienteNFe) === 2) {
+      return reply.status(201).send({
+        homologacao: true,
+        status: emissaoResult.status,
+        documentoFiscalId: emissaoResult.documentoFiscalId,
+        chaveAcesso: emissaoResult.chaveAcesso,
+        protocolo: emissaoResult.protocolo,
+        contingencia: isContingencia,
+      })
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       // Criar venda efetivada

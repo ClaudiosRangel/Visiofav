@@ -323,7 +323,16 @@ export async function baixarEstoqueDeNfeProtegido(prisma: PrismaClient, document
  *
  * Requirements: 2.1, 2.2, 2.3, 2.4
  */
-export async function amarrarPosAutorizacaoNfe(prisma: PrismaClient, documentoFiscalId: string) {
+export async function amarrarPosAutorizacaoNfe(
+  prisma: PrismaClient,
+  documentoFiscalId: string,
+  opts: { mesmoEmHomologacao?: boolean } = {},
+) {
+  // Nota de homologação não tem valor fiscal: não gera conta a receber, não baixa estoque nem libera comissão.
+  if (!opts.mesmoEmHomologacao) {
+    const doc = await prisma.documentoFiscal.findUnique({ where: { id: documentoFiscalId }, select: { ambiente: true } })
+    if (doc && Number(doc.ambiente) === 2) return { titulos: null, estoque: null, homologacao: true as const }
+  }
   const titulos = await gerarTituloDeNfeProtegido(prisma, documentoFiscalId)
   const estoque = await baixarEstoqueDeNfeProtegido(prisma, documentoFiscalId)
   // Comissão de agentes: libera o que a regra prevê no faturamento (protegido, nunca lança).

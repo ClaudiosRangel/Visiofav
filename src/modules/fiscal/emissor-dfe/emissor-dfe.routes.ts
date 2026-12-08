@@ -67,6 +67,8 @@ const listNFeQuerySchema = z.object({
   serie: z.coerce.number().int().min(1).optional(),
   numero: z.coerce.number().int().min(1).optional(),
   chaveAcesso: z.string().regex(/^\d{44}$/).optional(),
+  destRazao: z.string().optional(),
+  ambiente: z.coerce.number().int().min(1).max(2).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 })
@@ -218,72 +220,8 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
           .max(255, 'Justificativa deve ter no máximo 255 caracteres'),
       }).parse(request.body)
 
-      // Buscar documento fiscal
-      const documento = await prisma.documentoFiscal.findFirst({
-        where: { id, empresaId: user.empresaId, tipo: 'NFE' },
-        include: { eventos: true },
-      })
-
-      if (!documento) {
-        return reply.status(404).send({ message: 'NF-e não encontrada' })
-      }
-
-      if (documento.status !== 'AUTORIZADO') {
-        return reply.status(422).send({
-          message: `Apenas NF-e com status AUTORIZADO pode ser cancelada. Status atual: ${documento.status}`,
-        })
-      }
-
-      if (!documento.chaveAcesso || !documento.protocolo) {
-        return reply.status(422).send({ message: 'NF-e sem chave de acesso ou protocolo de autorização' })
-      }
-
-      // Montar dados para evento
-      const docEvento: DocumentoParaEvento & { protocolo: string } = {
-        id: documento.id,
-        chaveAcesso: documento.chaveAcesso,
-        cnpjEmitente: documento.emitenteCnpj,
-        ambiente: documento.ambiente,
-        dataAutorizacao: documento.dataAutorizacao || documento.criadoEm,
-        proximoSeqEvento: documento.eventos.length + 1,
-        protocolo: documento.protocolo,
-      }
-
-      // Obter dependências (certificado e SEFAZ client)
-      const deps = await obterDependenciasEventos(documento.emitenteCnpj, user.empresaId, documento.emitenteUf)
-
-      const resultado = await cancelar(
-        { documentoId: id, justificativa: body.justificativa },
-        docEvento,
-        deps,
-      )
-
-      // Se sucesso, atualizar status e registrar evento no banco
-      if (resultado.sucesso) {
-        await prisma.$transaction([
-          prisma.documentoFiscal.update({
-            where: { id },
-            data: { status: 'CANCELADO' },
-          }),
-          prisma.eventoDocumentoFiscal.create({
-            data: {
-              documentoFiscalId: id,
-              tipoEvento: '110111',
-              sequencia: docEvento.proximoSeqEvento,
-              dataEvento: resultado.dataEvento,
-              protocolo: resultado.protocolo,
-              justificativa: body.justificativa,
-              status: 'REGISTRADO',
-            },
-          }),
-        ])
-
-        // Reversão pós-cancelamento (F2): cancela títulos em aberto e estorna
-        // estoque baixado por esta NF-e, de forma idempotente e protegida.
-        await reverterPosAutorizacaoNfe(prisma, user.empresaId, id).catch(() => {})
-      }
-
-      return reply.status(resultado.sucesso ? 200 : 422).send(resultado)
+      const r = await cancelarNfeDocumento(user.empresaId, id, body.justificativa)
+      return reply.status(r.http).send(r.corpo)
     } catch (err: any) {
       if (err instanceof ErroFiscal) {
         return reply.status(422).send(err.toJSON())
@@ -349,7 +287,7 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
       }
 
       // Obter dependências
-      const deps = await obterDependenciasEventos(documento.emitenteCnpj, user.empresaId, documento.emitenteUf)
+      const deps = await obterDependenciasEventos(documento.emitenteCnpj, user.empresaId, documento.emitenteUf, documento.ambiente)
 
       const resultado = await cartaCorrecao(
         { documentoId: id, textoCorrecao: body.textoCorrecao },
@@ -406,8 +344,11 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
         return reply.status(404).send({ message: 'Empresa não encontrada' })
       }
 
-      const cnpjEmitente = (empresa as any).cnpj || ''
+      // CNPJ só com dígitos (o cadastro pode estar com máscara; XML e coluna aceitam 14 dígitos).
+      const cnpjEmitente = String((empresa as any).cnpj || '').replace(/\D/g, '')
       const ufEmitente = (empresa as any).uf || ''
+      // Ambiente: fonte única = cadastro da empresa (mesmo da emissão); o body é só fallback.
+      body.ambiente = Number((empresa as any).ambienteNFe) || body.ambiente
 
       const docInut: DocumentoParaInutilizacao = {
         cnpjEmitente,
@@ -416,7 +357,7 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
       }
 
       // Obter dependências
-      const deps = await obterDependenciasEventos(cnpjEmitente, user.empresaId, ufEmitente)
+      const deps = await obterDependenciasEventos(cnpjEmitente, user.empresaId, ufEmitente, body.ambiente)
 
       const resultado = await inutilizar(
         {
@@ -540,6 +481,14 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
         where.destCpfCnpj = filtros.destCpfCnpj
       }
 
+      if (filtros.destRazao) {
+        where.destRazao = { contains: filtros.destRazao, mode: 'insensitive' }
+      }
+
+      if (filtros.ambiente) {
+        where.ambiente = filtros.ambiente
+      }
+
       if (filtros.serie) {
         where.serie = filtros.serie
       }
@@ -576,13 +525,24 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
             contingencia: true,
             ambiente: true,
             criadoEm: true,
+            codigoRejeicao: true,
+            motivoRejeicao: true,
+            vendaEfetivada: { select: { pedidoVendaId: true } },
           },
         }),
         prisma.documentoFiscal.count({ where }),
       ])
 
+      const ambienteEmpresa = await prisma.empresa.findUnique({
+        where: { id: user.empresaId },
+        select: { ambienteNFe: true },
+      })
+
       return {
+        // `data` é o formato lido pela tela; `dados` mantido por compatibilidade.
+        data: dados,
         dados,
+        ambiente: ambienteEmpresa?.ambienteNFe ?? null,
         total,
         page: filtros.page,
         limit: filtros.limit,
@@ -758,6 +718,193 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
   })
 
   // ==========================================================================
+  // POST /nfe/:id/consultar-sefaz — Consulta a situação da NF-e na SEFAZ (só leitura)
+  // ==========================================================================
+  app.post('/nfe/:id/consultar-sefaz', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    try {
+      const { id } = idParamsSchema.parse(request.params)
+      const doc = await prisma.documentoFiscal.findFirst({
+        where: { id, empresaId: user.empresaId, tipo: 'NFE' },
+        select: { chaveAcesso: true, emitenteCnpj: true, emitenteUf: true, ambiente: true },
+      })
+      if (!doc) return reply.status(404).send({ message: 'NF-e não encontrada' })
+      if (!doc.chaveAcesso) {
+        return reply.status(422).send({ message: 'NF-e sem chave de acesso (nunca foi transmitida)' })
+      }
+      const deps = await obterDependenciasEventos(doc.emitenteCnpj, user.empresaId, doc.emitenteUf, doc.ambiente)
+      const r = await deps.sefazClient.consultarProtocolo(doc.chaveAcesso)
+      return {
+        sucesso: true,
+        cStat: r.codigoStatus,
+        xMotivo: r.motivoStatus,
+        protocolo: r.protocolo || null,
+        dataRecebimento: r.dataAutorizacao || null,
+      }
+    } catch (err: any) {
+      if (err instanceof ErroFiscal) return reply.status(422).send(err.toJSON())
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'ID inválido', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro ao consultar SEFAZ' })
+    }
+  })
+
+  // ==========================================================================
+  // POST /nfe/:id/enviar-email — Envia XML + DANFE por e-mail
+  // ==========================================================================
+  app.post('/nfe/:id/enviar-email', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    try {
+      const { id } = idParamsSchema.parse(request.params)
+      const body = z.object({
+        emails: z.array(z.string().email()).min(1, 'Informe ao menos um e-mail'),
+        incluirPdf: z.boolean().default(true),
+        incluirXml: z.boolean().default(true),
+      }).parse(request.body)
+
+      const doc = await prisma.documentoFiscal.findFirst({
+        where: { id, empresaId: user.empresaId, tipo: 'NFE' },
+        include: { empresa: true },
+      })
+      if (!doc) return reply.status(404).send({ message: 'NF-e não encontrada' })
+      if (doc.status !== 'AUTORIZADO' && doc.status !== 'CANCELADO') {
+        return reply.status(422).send({ message: `Só é possível enviar NF-e AUTORIZADA ou CANCELADA. Status atual: ${doc.status}` })
+      }
+
+      const smtp = await criarTransporteSmtpEmpresa(user.empresaId)
+      if (!smtp) {
+        return reply.status(422).send({ message: 'Configuração SMTP não encontrada. Acesse Configurações → Email/SMTP para configurar o servidor de e-mail.' })
+      }
+      const attachments = await anexosNfe(doc, user.empresaId, body.incluirXml, body.incluirPdf)
+      if (attachments.length === 0) {
+        return reply.status(422).send({ message: 'Nenhum anexo disponível para envio (XML ou DANFE)' })
+      }
+
+      const empresa = doc.empresa
+      const valor = Number(doc.valorTotal).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      const html = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #1976d2;">NF-e nº ${doc.numero}</h2>
+          <p style="margin: 0 0 12px;"><strong>${empresa?.razaoSocial || 'Emitente'}</strong>${empresa?.cnpj ? ` — CNPJ: ${empresa.cnpj}` : ''}</p>
+          <table style="width: 100%; border-collapse: collapse; margin: 12px 0;">
+            <tr><td style="padding: 6px; border: 1px solid #ddd; font-weight: bold;">Chave de Acesso</td><td style="padding: 6px; border: 1px solid #ddd;">${doc.chaveAcesso || 'N/A'}</td></tr>
+            <tr><td style="padding: 6px; border: 1px solid #ddd; font-weight: bold;">Série</td><td style="padding: 6px; border: 1px solid #ddd;">${doc.serie}</td></tr>
+            <tr><td style="padding: 6px; border: 1px solid #ddd; font-weight: bold;">Valor Total</td><td style="padding: 6px; border: 1px solid #ddd;">${valor}</td></tr>
+            <tr><td style="padding: 6px; border: 1px solid #ddd; font-weight: bold;">Status</td><td style="padding: 6px; border: 1px solid #ddd;">${doc.status}</td></tr>
+            <tr><td style="padding: 6px; border: 1px solid #ddd; font-weight: bold;">Protocolo</td><td style="padding: 6px; border: 1px solid #ddd;">${doc.protocolo || 'N/A'}</td></tr>
+          </table>
+          ${doc.ambiente === 2 ? '<p style="color:#c92a2a;"><strong>Emitida em ambiente de homologação — sem valor fiscal.</strong></p>' : ''}
+          <p style="font-size: 12px; color: #666;">E-mail enviado automaticamente por ${empresa?.razaoSocial || 'Vizor ERP'}.</p>
+        </div>
+      `.trim()
+
+      await smtp.transporter.sendMail({
+        from: smtp.from,
+        to: body.emails.join(', '),
+        subject: `NF-e nº ${doc.numero} - ${empresa?.razaoSocial || 'Emitente'}`,
+        html,
+        attachments,
+      })
+      return { sucesso: true, message: `E-mail enviado para ${body.emails.join(', ')}` }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro ao enviar e-mail' })
+    }
+  })
+
+  // ==========================================================================
+  // POST /nfe/enviar-email-lote — Envia várias NF-e (uma mensagem por nota)
+  // ==========================================================================
+  app.post('/nfe/enviar-email-lote', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    try {
+      const body = z.object({
+        ids: z.array(z.string().uuid()).min(1).max(50),
+        emails: z.array(z.string().email()).min(1),
+        incluirPdf: z.boolean().default(true),
+        incluirXml: z.boolean().default(true),
+      }).parse(request.body)
+
+      const smtp = await criarTransporteSmtpEmpresa(user.empresaId)
+      if (!smtp) return reply.status(422).send({ message: 'Configuração SMTP não encontrada. Acesse Configurações → Email/SMTP.' })
+
+      const resultados: Array<{ id: string; numero?: number; sucesso: boolean; message?: string }> = []
+      for (const docId of body.ids) {
+        try {
+          const doc = await prisma.documentoFiscal.findFirst({
+            where: { id: docId, empresaId: user.empresaId, tipo: 'NFE', status: { in: ['AUTORIZADO', 'CANCELADO'] } },
+            include: { empresa: true },
+          })
+          if (!doc) {
+            resultados.push({ id: docId, sucesso: false, message: 'NF-e não encontrada ou status inválido' })
+            continue
+          }
+          const attachments = await anexosNfe(doc, user.empresaId, body.incluirXml, body.incluirPdf)
+          if (attachments.length === 0) {
+            resultados.push({ id: docId, numero: doc.numero, sucesso: false, message: 'Nenhum anexo disponível' })
+            continue
+          }
+          await smtp.transporter.sendMail({
+            from: smtp.from,
+            to: body.emails.join(', '),
+            subject: `NF-e nº ${doc.numero} - ${doc.empresa?.razaoSocial || 'Emitente'}`,
+            html: `<p>NF-e nº ${doc.numero} | Chave: ${doc.chaveAcesso || 'N/A'} | Valor: R$ ${Number(doc.valorTotal).toFixed(2)}</p>`,
+            attachments,
+          })
+          resultados.push({ id: docId, numero: doc.numero, sucesso: true, message: 'Enviado' })
+        } catch (err: any) {
+          resultados.push({ id: docId, sucesso: false, message: err.message })
+        }
+      }
+      return {
+        resumo: { total: body.ids.length, enviados: resultados.filter(r => r.sucesso).length, falhas: resultados.filter(r => !r.sucesso).length },
+        resultados,
+      }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  // ==========================================================================
+  // POST /nfe/cancelar-lote — Cancela várias NF-e autorizadas
+  // ==========================================================================
+  app.post('/nfe/cancelar-lote', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    try {
+      const body = z.object({
+        ids: z.array(z.string().uuid()).min(1).max(50),
+        justificativa: z.string().min(15).max(255),
+      }).parse(request.body)
+
+      const resultados: Array<{ id: string; sucesso: boolean; message?: string }> = []
+      for (const docId of body.ids) {
+        try {
+          const r = await cancelarNfeDocumento(user.empresaId, docId, body.justificativa)
+          const ok = r.http === 200
+          resultados.push({
+            id: docId,
+            sucesso: ok,
+            message: ok ? 'Cancelada' : (r.corpo?.message || r.corpo?.erros?.map((e: any) => e.descricao || e.mensagem).join('; ') || 'Falha no cancelamento'),
+          })
+        } catch (err: any) {
+          resultados.push({ id: docId, sucesso: false, message: err.message })
+        }
+      }
+      return {
+        resumo: { total: body.ids.length, cancelados: resultados.filter(r => r.sucesso).length, falhas: resultados.filter(r => !r.sucesso).length },
+        resultados,
+      }
+    } catch (err: any) {
+      if (err.name === 'ZodError') return reply.status(400).send({ message: 'Dados inválidos', erros: err.errors })
+      return reply.status(500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  // ==========================================================================
   // POST /nfce/emitir — Emitir NFC-e (modelo 65)
   // Requirements: 5.8
   // ==========================================================================
@@ -899,16 +1046,119 @@ function obterCodigoUF(uf: string): number {
 }
 
 /**
+ * Cancela uma NF-e autorizada (evento 110111) e reverte título/estoque.
+ * Usado pela rota individual e pelo cancelamento em lote. Isolado por empresa.
+ */
+async function cancelarNfeDocumento(
+  empresaId: string,
+  id: string,
+  justificativa: string,
+): Promise<{ http: number; corpo: any }> {
+  const documento = await prisma.documentoFiscal.findFirst({
+    where: { id, empresaId, tipo: 'NFE' },
+    include: { eventos: true },
+  })
+  if (!documento) return { http: 404, corpo: { message: 'NF-e não encontrada' } }
+  if (documento.status !== 'AUTORIZADO') {
+    return {
+      http: 422,
+      corpo: { message: `Apenas NF-e com status AUTORIZADO pode ser cancelada. Status atual: ${documento.status}` },
+    }
+  }
+  if (!documento.chaveAcesso || !documento.protocolo) {
+    return { http: 422, corpo: { message: 'NF-e sem chave de acesso ou protocolo de autorização' } }
+  }
+
+  const docEvento: DocumentoParaEvento & { protocolo: string } = {
+    id: documento.id,
+    chaveAcesso: documento.chaveAcesso,
+    cnpjEmitente: documento.emitenteCnpj,
+    ambiente: documento.ambiente,
+    dataAutorizacao: documento.dataAutorizacao || documento.criadoEm,
+    proximoSeqEvento: documento.eventos.length + 1,
+    protocolo: documento.protocolo,
+  }
+
+  const deps = await obterDependenciasEventos(documento.emitenteCnpj, empresaId, documento.emitenteUf, documento.ambiente)
+  const resultado = await cancelar({ documentoId: id, justificativa }, docEvento, deps)
+
+  if (resultado.sucesso) {
+    await prisma.$transaction([
+      prisma.documentoFiscal.update({ where: { id }, data: { status: 'CANCELADO' } }),
+      prisma.eventoDocumentoFiscal.create({
+        data: {
+          documentoFiscalId: id,
+          tipoEvento: '110111',
+          sequencia: docEvento.proximoSeqEvento,
+          dataEvento: resultado.dataEvento,
+          protocolo: resultado.protocolo,
+          justificativa,
+          status: 'REGISTRADO',
+        },
+      }),
+    ])
+    // Reversão pós-cancelamento: cancela títulos em aberto e estorna estoque (idempotente).
+    await reverterPosAutorizacaoNfe(prisma, empresaId, id).catch(() => {})
+  }
+
+  return { http: resultado.sucesso ? 200 : 422, corpo: resultado }
+}
+
+/** Monta o transporte SMTP da empresa (config do banco, com fallback para env). */
+async function criarTransporteSmtpEmpresa(empresaId: string): Promise<{ transporter: any; from: string } | null> {
+  const nodemailer = require('nodemailer')
+  const configSmtp = await prisma.configSmtp.findUnique({ where: { empresaId } })
+  const smtpHost = configSmtp?.host || process.env.SMTP_HOST
+  const smtpUser = configSmtp?.usuario || process.env.SMTP_USER
+  const smtpPass = configSmtp?.senha || process.env.SMTP_PASS
+  const smtpPort = configSmtp?.porta || Number(process.env.SMTP_PORT) || 587
+  if (!smtpHost || !smtpUser || !smtpPass) return null
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: smtpPort === 465,
+    auth: { user: smtpUser, pass: smtpPass },
+    tls: (configSmtp?.usarTls ?? true) ? { rejectUnauthorized: false } : undefined,
+  })
+  return { transporter, from: configSmtp?.emailFrom || process.env.SMTP_FROM || smtpUser }
+}
+
+/** Anexos (XML + DANFE) de uma NF-e para envio por e-mail. */
+async function anexosNfe(
+  doc: { id: string; chaveAcesso: string | null; serie: number; numero: number; status: string; xmlAutorizado: string | null },
+  empresaId: string,
+  incluirXml: boolean,
+  incluirPdf: boolean,
+): Promise<any[]> {
+  const anexos: any[] = []
+  if (incluirXml && doc.xmlAutorizado) {
+    const nome = doc.chaveAcesso ? `${doc.chaveAcesso}-nfe.xml` : `NFe-${doc.serie}-${doc.numero}.xml`
+    anexos.push({ filename: nome, content: doc.xmlAutorizado, contentType: 'application/xml' })
+  }
+  if (incluirPdf && doc.status === 'AUTORIZADO') {
+    try {
+      const pdf = await danfePdfService.gerarDanfe(doc.id, empresaId)
+      anexos.push({ filename: `DANFE-${doc.numero}-${doc.serie}.pdf`, content: pdf, contentType: 'application/pdf' })
+    } catch (e: any) {
+      console.warn(`[nfe-email] Falha ao gerar DANFE: ${e?.message}`)
+    }
+  }
+  return anexos
+}
+
+/**
  * Obtém as dependências necessárias para eventos (certificado + SEFAZ client).
  */
 async function obterDependenciasEventos(
   cnpjEmitente: string,
   empresaId: string,
   ufEmitente: string,
+  ambienteDoc?: number | null,
 ): Promise<DependenciasEventos> {
   const certificado = await certificadoService.obterParaAssinatura(cnpjEmitente, empresaId)
 
-  const ambiente = Number(process.env.SEFAZ_AMBIENTE) || 2
+  // Ambiente vem do próprio documento (mesmo valor do tpAmb do XML); a env var é só fallback.
+  const ambiente = Number(ambienteDoc) || Number(process.env.SEFAZ_AMBIENTE) || 2
 
   const sefazConfig: SefazConfig = {
     ambiente: ambiente === 1 ? AmbienteSefaz.PRODUCAO : AmbienteSefaz.HOMOLOGACAO,

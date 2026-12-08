@@ -531,7 +531,8 @@ export async function qaSeedRoutes(app: FastifyInstance) {
     })
 
     // Dispara o ponto único (fora da transação de criação, como no fluxo real)
-    await amarrarPosAutorizacaoNfe(prisma, resultado.doc.id)
+    // O seed testa a amarração: amarra mesmo sendo documento de homologação.
+    await amarrarPosAutorizacaoNfe(prisma, resultado.doc.id, { mesmoEmHomologacao: true })
 
     return reply.status(201).send({
       nfeId: resultado.doc.id,
@@ -554,7 +555,7 @@ export async function qaSeedRoutes(app: FastifyInstance) {
       select: { id: true },
     })
     if (!doc) return reply.status(404).send({ message: 'NF-e não encontrada' })
-    const r = await amarrarPosAutorizacaoNfe(prisma, nfeId)
+    const r = await amarrarPosAutorizacaoNfe(prisma, nfeId, { mesmoEmHomologacao: true })
     return reply.send({ ok: true, amarracao: { titulos: r.titulos, estoque: r.estoque } })
   })
 }
