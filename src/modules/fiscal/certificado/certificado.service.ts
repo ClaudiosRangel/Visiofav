@@ -3,6 +3,22 @@ import { prisma } from '../../../lib/prisma'
 import { CodigoErroFiscal, ErroFiscal } from '../erros'
 import { encryptPfx, decryptPfx, encryptSenha, decryptSenha } from './certificado-crypto'
 
+/**
+ * Formas do mesmo CNPJ para casar com o cadastro do certificado: como veio, só dígitos e com máscara.
+ * O cadastro da empresa pode ter "23.787.041/0001-75" e o certificado "23787041000175". Puro.
+ */
+export function variantesCnpj(cnpj: string | null | undefined): string[] {
+  const original = String(cnpj ?? '').trim()
+  const digitos = original.replace(/\D/g, '')
+  const formas = new Set<string>([original, digitos])
+  if (digitos.length === 14) {
+    formas.add(digitos.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'))
+  } else if (digitos.length === 11) {
+    formas.add(digitos.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4'))
+  }
+  return [...formas].filter((x) => x !== '')
+}
+
 // === Interfaces ===
 
 export interface CertificadoInfo {
@@ -315,10 +331,11 @@ export class CertificadoService {
     const agora = new Date()
 
     // Buscar certificado ativo para o CNPJ que não esteja expirado
+    const cnpjs = variantesCnpj(cnpjEmitente)
     const certificado = await prisma.certificadoDigital.findFirst({
       where: {
         empresaId,
-        cnpj: cnpjEmitente,
+        cnpj: { in: cnpjs },
         ativo: true,
         validoAte: { gt: agora },
       },
@@ -330,7 +347,7 @@ export class CertificadoService {
       const expirado = await prisma.certificadoDigital.findFirst({
         where: {
           empresaId,
-          cnpj: cnpjEmitente,
+          cnpj: { in: cnpjs },
           ativo: true,
           validoAte: { lte: agora },
         },

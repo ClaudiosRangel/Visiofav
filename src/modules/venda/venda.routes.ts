@@ -5,6 +5,7 @@ import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { vendaFiscalService } from '../fiscal/integracao/venda-fiscal.service'
 import { CodigoErroFiscal, ErroFiscal } from '../fiscal/erros'
+import { variantesCnpj } from '../fiscal/certificado/certificado.service'
 import { amarrarPosAutorizacaoNfe } from '../financeiro/gerar-titulo-de-documento.service'
 import { reconciliarPorVenda } from '../comissao-agentes/comissao-agentes.service'
 import {
@@ -121,10 +122,11 @@ export async function vendaRoutes(app: FastifyInstance) {
     if (!empresa) return reply.status(404).send({ message: 'Empresa não encontrada' })
 
     // Verificar certificado antes de iniciar (Requirement 2.7)
+    // CNPJ com ou sem máscara: o da empresa pode estar formatado e o do certificado só com dígitos.
     const certificadoExiste = await prisma.certificadoDigital.findFirst({
       where: {
         empresaId: user.empresaId,
-        cnpj: empresa.cnpj,
+        cnpj: { in: variantesCnpj(empresa.cnpj) },
         ativo: true,
         validoAte: { gt: new Date() },
       },
