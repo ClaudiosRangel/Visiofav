@@ -87,6 +87,7 @@ import { carregamentoRoutes } from './modules/carregamento/carregamento.routes'
 import { posicionamentoRoutes } from './modules/posicionamento/posicionamento.routes'
 import { portariaRoutes } from './modules/portaria/portaria.routes'
 import { manutencaoEstoqueRoutes } from './modules/manutencao-estoque/manutencao-estoque.routes'
+import { almoxarifadoRoutes } from './modules/almoxarifado/almoxarifado.routes'
 import { conferenciaEntradaRoutes } from './modules/conferencia/conferencia-entrada.routes'
 import { wmsConfigMenusRoutes } from './modules/wms-config-menus/wms-config-menus.routes'
 import { hierarquiaMercadologicaRoutes } from './modules/hierarquia-mercadologica/hierarquia.routes'
@@ -458,6 +459,7 @@ async function bootstrap() {
   await app.register(posicionamentoRoutes, { prefix: '/api/posicionamento' })
   await app.register(portariaRoutes, { prefix: '/api/portaria' })
   await app.register(manutencaoEstoqueRoutes, { prefix: '/api/manutencao-estoque' })
+await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   await app.register(conferenciaEntradaRoutes, { prefix: '/api/conferencia-entrada' })
   await app.register(configEmailFiscalRoutes, { prefix: '/api/config-email-fiscal' })
   await app.register(configSmtpRoutes, { prefix: '/api/config-smtp' })
