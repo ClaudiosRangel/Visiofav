@@ -392,6 +392,7 @@ export async function montarAcabamentosRicos(
       const acab: any = {
         naturezaCusto: 'HORA_MAQUINA',
         nome,
+        acabamentoId: it.acabamentoId,
         custoHora: it.custoHora ?? num(cad?.custoHora) ?? 0,
         producaoHora: it.producaoHora ?? num(cad?.producaoHora),
         unidadeBase: it.unidadeBase ?? (cad?.unidadeBase as 'FOLHA' | 'PRODUTO' | undefined),

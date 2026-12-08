@@ -36,8 +36,25 @@ execFileSync('sqlcmd', [
 ])
 const linhas = readFileSync(saida, 'utf16le').split(/\r?\n/).map((l) => l.split('~').map((x) => x.trim())).filter((r) => r.length >= 4 && /^\d+$/.test(r[0]))
 unlinkSync(saida)
-const ajustes = linhas.map(([cod, dado, valor, fator]) => ({ codigo: `CG-ACAB-${cod}`, dado, restricao: valor, fator: Number(fator) }))
-console.log(`Ajustes na base restaurada: ${ajustes.length}`)
+const todosAjustes = linhas.map(([cod, dado, valor, fator]) => ({ cod, codigo: `CG-ACAB-${cod}`, dado, restricao: valor, fator: Number(fator) }))
+
+// O sistema de referência só aplica o ajuste quando o nome da restrição da atividade é EXATAMENTE o do ajuste
+// (ex.: "Normal Repetição " com espaço no fim nunca casa com "Normal Repetição": o fator 0,2 não é aplicado
+// — conferido nos cálculos 15673..15730, acerto da Bobst E fica 150 min). Lê os nomes crus com marcador.
+const saidaR = join(tmpdir(), `restricoes-${Date.now()}.txt`)
+execFileSync('sqlcmd', [
+  '-S', 'localhost', '-E', '-C', '-d', process.env.CALCGRAF_DB || 'CalcgrafCartonWega2026', '-y', '0', '-s', '~', '-u', '-o', saidaR,
+  '-Q', "SET NOCOUNT ON; SELECT CodAtividade, '[' + Nome + ']' FROM RestricoesManuais",
+])
+const nomesCrus = new Set(
+  readFileSync(saidaR, 'utf16le').split(/\r?\n/).map((l) => l.split('~')).filter((r) => r.length >= 2 && /^\s*\d+\s*$/.test(r[0]))
+    .map((r) => `${r[0].trim()}|${r[1].trim().replace(/^\[/, '').replace(/\]$/, '')}`),
+)
+unlinkSync(saidaR)
+const ajustes = todosAjustes.filter((a) => nomesCrus.has(`${a.cod}|${a.restricao}`))
+const ignorados = todosAjustes.filter((a) => !nomesCrus.has(`${a.cod}|${a.restricao}`))
+console.log(`Ajustes na base restaurada: ${todosAjustes.length} (aplicados no sistema de referência: ${ajustes.length})`)
+if (ignorados.length) console.log('Sem efeito no sistema de referência (nome da restrição não bate exatamente):\n  ' + ignorados.map((a) => `${a.codigo} · ${a.restricao} (${a.dado} ${a.fator})`).join('\n  '))
 
 const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
 await c.connect()

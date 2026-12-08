@@ -53,6 +53,8 @@ export interface TipoPlanoEntrada {
   /** Formato da folha (C) do Tipo de Plano (hoje o formato de corte do plano). */
   formatoFolhaLarguraMm?: number | null
   formatoFolhaAlturaMm?: number | null
+  /** Peças por folha (montagem) do Tipo de Plano. Plano único: a montagem do item. Ausente = não mexe. */
+  aproveitamento?: number | null
   capa: SuporteEntrada
   impressao: ImpressaoEntrada | null
   micro?: SuporteEntrada | null
@@ -75,6 +77,7 @@ export interface FolhaGerada {
   suporteId: string | null
   gramatura: number | null
   impressao: ImpressaoEntrada[] | null
+  aproveitamento?: number | null
   camposManuais: string[]
   alteradaNoEditor: boolean
   /** Valores da folha anterior para os campos manuais (o serviço repõe na gravação). */
@@ -116,7 +119,25 @@ function folhaBase(t: TipoPlanoEntrada, papel: PapelFolha, s: SuporteEntrada, im
     suporteId: s.suporteId,
     gramatura: s.gramatura ?? null,
     impressao: impressao ? [impressao] : null,
+    ...(t.aproveitamento !== undefined ? { aproveitamento: t.aproveitamento } : {}),
   }
+}
+
+/** Campos da impressão que só existem no Editor (o item não tem): ficam como digitados. */
+const IMPRESSAO_DO_EDITOR = ['chapasQuantidade', 'chapasJogos', 'lavagens'] as const
+
+/**
+ * Plano único: a impressão do plano é a do item (cores, processo, máquina, tintas); do Editor ficam só
+ * chapas, jogos, lavagens e os processos 2 e 3. Assim a primeira parte e o Editor andam juntos.
+ */
+export function juntarImpressaoDoItem(gerada: ImpressaoEntrada[] | null, digitada: unknown): ImpressaoEntrada[] | null {
+  const antiga = Array.isArray(digitada) ? (digitada as ImpressaoEntrada[]) : []
+  const g0 = gerada?.[0]
+  if (!g0) return antiga.length > 0 ? antiga : null
+  const base: ImpressaoEntrada = { ...g0 }
+  const a0 = (antiga[0] ?? {}) as unknown as Record<string, unknown>
+  for (const k of IMPRESSAO_DO_EDITOR) if (a0[k] != null) (base as unknown as Record<string, unknown>)[k] = a0[k]
+  return [base, ...antiga.slice(1)]
 }
 
 export interface ResultadoGeracao {
@@ -183,6 +204,10 @@ export function gerarFolhas(
     if (antiga.camposManuais.length > 0) {
       f.manter = {}
       for (const campo of antiga.camposManuais) {
+        if (campo === 'impressao' && f.planoId === null && f.papel === 'CAPA') {
+          f.impressao = juntarImpressaoDoItem(f.impressao, antiga.valores.impressao)
+          continue
+        }
         const novo = (f as unknown as Record<string, unknown>)[campo]
         const velho = antiga.valores[campo]
         f.manter[campo] = velho
@@ -223,7 +248,7 @@ export function gerarFolhas(
 /** Campos da folha que a geração preenche (os demais só mudam pelo Editor). */
 export const CAMPOS_GERADOS = [
   'nome', 'tiragem', 'ocorrencias', 'formatoLarguraMm', 'formatoAlturaMm',
-  'formatoFolhaLarguraMm', 'formatoFolhaAlturaMm', 'suporteId', 'gramatura', 'impressao',
+  'formatoFolhaLarguraMm', 'formatoFolhaAlturaMm', 'suporteId', 'gramatura', 'impressao', 'aproveitamento',
 ] as const
 
 /** Nome exibido no Editor: o micro ganha " (M)", como no sistema de referência. */

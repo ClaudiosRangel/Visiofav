@@ -107,6 +107,21 @@ async function classesDasAtividades(empresaId: string, ids: string[]) {
   return new Map(acab.map((a) => [a.id, classeDaAtividade({ nome: a.nome, tipoProcessoCodigo: a.centroProducao?.tipoProcesso?.codigo ?? null })]))
 }
 
+/** Peças por folha digitadas no item (coluna fora do client tipado). null sem valor. */
+async function aproveitamentoManualDoItem(empresaId: string, itemId: string): Promise<number | null> {
+  try {
+    const rows = await prisma.$queryRawUnsafe<Array<{ a: unknown }>>(
+      'SELECT aproveitamento_manual AS a FROM item_orcamento_grafico WHERE id = $1 AND empresa_id = $2',
+      itemId,
+      empresaId,
+    )
+    const v = num(rows[0]?.a)
+    return v != null && v > 0 ? v : null
+  } catch {
+    return null
+  }
+}
+
 /** Tipos de Plano do item + atividades do produto (item de vários planos). */
 export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ tipos: TipoPlanoEntrada[]; atividadesProduto: string[] }> {
   const item = await prisma.itemOrcamentoGrafico.findFirst({
@@ -116,8 +131,11 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
       formatoCorteLarguraMm: true, formatoCorteAlturaMm: true, microondulado: true, microSuporteId: true,
       tipoPlanoId: true, processoImpressao: true, coberturaTintaTexto: true, resultadoCalculo: true,
       formatoAbertoLarguraMm: true, formatoAbertoAlturaMm: true,
+      montagemLinhas: true, montagemColunas: true,
     },
   })
+  // aproveitamento_manual não está no client tipado: lido por SQL (isolado por empresa).
+  const aproveitamentoDoItem = await aproveitamentoManualDoItem(empresaId, itemId)
   if (!item) throw new EditorCalculoError(404, 'Item de orçamento não encontrado')
   const planos = (
     await prisma.planoCalculoGrafico.findMany({
@@ -165,6 +183,13 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
           formatoAlturaMm: abertoL != null && abertoA != null ? Math.round(abertoA * 100) / 100 : null,
           formatoFolhaLarguraMm: num(item.formatoCorteLarguraMm),
           formatoFolhaAlturaMm: num(item.formatoCorteAlturaMm),
+          // Montagem do item (peças por folha): digitada ou linhas × colunas.
+          aproveitamento:
+            (aproveitamentoDoItem ?? 0) > 0
+              ? Math.round(Number(aproveitamentoDoItem))
+              : (num(item.montagemLinhas) ?? 0) > 0 && (num(item.montagemColunas) ?? 0) > 0
+                ? Number(item.montagemLinhas) * Number(item.montagemColunas)
+                : null,
           capa: { suporteId: papelDoItem, gramatura: num(item.gramatura) },
           impressao: cores.length > 0
             ? {
@@ -268,6 +293,7 @@ export async function gerarFolhasDoItem(empresaId: string, itemId: string): Prom
       formatoLarguraMm: num(f.formatoLarguraMm), formatoAlturaMm: num(f.formatoAlturaMm),
       formatoFolhaLarguraMm: num(f.formatoFolhaLarguraMm), formatoFolhaAlturaMm: num(f.formatoFolhaAlturaMm),
       suporteId: f.suporteId, gramatura: num(f.gramatura), impressao: f.impressao,
+      aproveitamento: f.aproveitamento,
     },
   }))
   const gerado = gerarFolhas(modelo, tipos, paraGerador)
@@ -292,6 +318,7 @@ export async function gerarFolhasDoItem(empresaId: string, itemId: string): Prom
         impressao: (f.impressao ?? undefined) as Prisma.InputJsonValue | undefined,
         camposManuais: f.camposManuais as unknown as Prisma.InputJsonValue,
         alteradaNoEditor: f.alteradaNoEditor,
+        ...(f.aproveitamento !== undefined ? { aproveitamento: f.aproveitamento } : {}),
       }
       if (f.idExistente) {
         // AVULSO não é tocada pela geração (só a posição).
@@ -387,10 +414,12 @@ export interface OpcoesFolha {
 function acabamentosDaFolha(
   base: Map<string, AcabamentoRicoInput>,
   atividades: Array<{ acabamentoId: string; detalhes: unknown }>,
+  ctx: { quantidade: number; aproveitamento: number | null } = { quantidade: 0, aproveitamento: null },
 ): AcabamentoRicoInput[] {
   return atividades.map((a) => {
     const d = (a.detalhes ?? {}) as DetalhesAtividade
     const b = base.get(a.acabamentoId) ?? { acabamentoId: a.acabamentoId }
+    const fator = fatorOperacaoDigitado(d, b.unidadeBase, ctx)
     const restricao = Array.isArray(d.restricaoIds) ? d.restricaoIds.find((x) => typeof x === 'string' && x !== '') : undefined
     return {
       ...b,
@@ -401,8 +430,61 @@ function acabamentosDaFolha(
       ...(num(d.quantAcertos) != null ? { quantAcertos: Number(d.quantAcertos) } : {}),
       ...(num(d.tempoPorAcertoMin) != null ? { tempoPorAcertoMin: Number(d.tempoPorAcertoMin) } : {}),
       ...(num(d.tempoPrimeiroAcertoMin) != null ? { tempoPrimeiroAcertoMin: Number(d.tempoPrimeiroAcertoMin), acertoDigitado: true } : {}),
+      ...(fator !== 1 ? { fatorOperacao: (Number(b.fatorOperacao) > 0 ? Number(b.fatorOperacao) : 1) * fator } : {}),
     }
   })
+}
+
+/** "2x2" → 4; inválido → null. */
+export function pecasDaRepeticao(v: unknown): number | null {
+  const m = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(String(v ?? ''))
+  if (!m) return null
+  const p = Number(m[1]) * Number(m[2])
+  return p > 0 ? p : null
+}
+
+/**
+ * Fator sobre as unidades processadas pela máquina quando o Editor tem valores digitados, como no sistema
+ * de referência: entradas multiplicam as passagens; a tiragem digitada troca a do item; as repetições
+ * digitadas trocam as peças por folha (atividade por folha) ou dividem as peças (atividade por produto).
+ * Sem nada digitado = 1 (o cálculo não muda).
+ */
+export function fatorOperacaoDigitado(
+  d: DetalhesAtividade,
+  unidadeBase: unknown,
+  ctx: { quantidade: number; aproveitamento: number | null },
+): number {
+  let f = 1
+  const entradas = num(d.entradas)
+  if (entradas != null && entradas > 0) f *= entradas
+  const tiragem = num(d.tiragem)
+  if (tiragem != null && tiragem > 0 && ctx.quantidade > 0) f *= tiragem / ctx.quantidade
+  const rep = pecasDaRepeticao(d.repeticoes)
+  if (rep != null) {
+    if (unidadeBase === 'PRODUTO') f /= rep
+    else if (ctx.aproveitamento && ctx.aproveitamento > 0) f *= ctx.aproveitamento / rep
+  }
+  return f
+}
+
+/** Valores que o cálculo usou em cada atividade (mostrados na janela "Detalhes..." do Editor). */
+function atividadesCalculadas(params: ParamsOrcamento, resultado: ResultadoOrcamento) {
+  const aprov = Number(resultado.encaixe?.aproveitamento ?? params.aproveitamentoManual ?? 0)
+  const lin = Number((params as unknown as { montagemLinhas?: unknown }).montagemLinhas ?? 0)
+  const col = Number((params as unknown as { montagemColunas?: unknown }).montagemColunas ?? 0)
+  const repFolha = lin > 0 && col > 0 && lin * col === aprov ? `${lin}x${col}` : aprov > 0 ? `${aprov}x1` : null
+  return ((params.acabamentos ?? []) as unknown as Array<Record<string, unknown>>)
+    .filter((a) => a.naturezaCusto === 'HORA_MAQUINA' && typeof a.acabamentoId === 'string')
+    .map((a) => ({
+      acabamentoId: a.acabamentoId as string,
+      tiragem: params.quantidade,
+      producaoHora: num(a.producaoHora),
+      entradas: 1,
+      repeticoes: a.unidadeBase === 'PRODUTO' ? '1x1' : repFolha,
+      tempoPrimeiroAcertoMin: num(a.tempoPrimeiroAcertoMin),
+      quantAcertos: num(a.quantAcertos),
+      tempoPorAcertoMin: num(a.tempoPorAcertoMin),
+    }))
 }
 
 /** Folha sem impressão (micro, impressão vazia ou "não cobrar impressão"): tira máquina e tinta do custo. */
@@ -541,8 +623,11 @@ export async function calcularFolhas(
     if (opts.exigirMaquina && imprime && !(imp?.maquinaId ?? inputBase.maquinaId)) {
       throw new EditorCalculoError(400, `Escolha o centro de produção da impressão do plano "${f.nome}" antes de calcular.`)
     }
+    const primeiraCalculada = saida.every((s) => s.resultado === null)
     const input: ItemOrcamentoInput = {
       ...inputBase,
+      // Acondicionamento (caixas do produto) entra uma vez, no 1º plano calculado.
+      ...(primeiraCalculada ? {} : { acondicionamento: null, conteudoVolume: null }),
       chapas: { quantidade: num(imp?.chapasQuantidade), jogos: num(imp?.chapasJogos) },
       quantidade: Math.max(1, Math.round(qtdBase * (f.ocorrencias > 0 ? f.ocorrencias : 1))),
       ...(f.aproveitamento && f.aproveitamento > 0 ? { aproveitamentoManual: f.aproveitamento, montagemLinhas: null, montagemColunas: null } : {}),
@@ -560,10 +645,14 @@ export async function calcularFolhas(
       numCores: tintas.length,
       cores: tintas,
       maquinaId: imp?.maquinaId ?? null,
-      acabamentosRicos: acabamentosDaFolha(base, comProduto),
+      acabamentosRicos: acabamentosDaFolha(base, comProduto, {
+        quantidade: input.quantidade,
+        aproveitamento: (num(input.aproveitamentoManual) ?? 0) > 0 ? Number(input.aproveitamentoManual) : null,
+      }),
     }
     const params = await montarParamsDoPlano(empresaId, input, plano)
     let resultado = rotularImpressaoComMaquina(calcularPlano(params), params)
+    ;(resultado as unknown as Record<string, unknown>).atividadesCalculadas = atividadesCalculadas(params, resultado)
     if (!imprime) resultado = semImpressao(resultado)
     resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
     saida.push({ folhaId: f.id, sequencia: f.sequencia, resultado, params })
@@ -589,6 +678,24 @@ export async function recalcularEGravarFolhas(empresaId: string, itemId: string,
 // ============================================================================
 // Visão do Editor
 // ============================================================================
+
+function calculadoDaAtividade(
+  folhas: Array<{ id: string; resultadoCalculo: unknown }>,
+  folhaId: string | null,
+  acabamentoId: string,
+): Record<string, unknown> | null {
+  // Atividade do produto (sem plano) roda no 1º plano calculado.
+  const alvo = folhaId ? folhas.filter((f) => f.id === folhaId) : folhas
+  for (const f of alvo) {
+    const lista = (f.resultadoCalculo as { atividadesCalculadas?: Array<Record<string, unknown>> } | null)?.atividadesCalculadas
+    const achada = Array.isArray(lista) ? lista.find((x) => x.acabamentoId === acabamentoId) : undefined
+    if (achada) {
+      const { acabamentoId: _a, ...valores } = achada
+      return valores
+    }
+  }
+  return null
+}
 
 export async function montarVisaoEditor(empresaId: string, orcamentoId: string, itemId: string) {
   const item = await prisma.itemOrcamentoGrafico.findFirst({
@@ -686,6 +793,8 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
       nome: nomes.get(a.acabamentoId) ?? 'Atividade',
       centroPadraoId: centroPadrao.get(a.acabamentoId) ?? null,
       camposManuais: lista(a.camposManuais),
+      // Valores que o cálculo usou (tiragem, produção/hora da faixa × restrição, repetições, acertos).
+      calculado: calculadoDaAtividade(folhas, a.folhaId, a.acabamentoId),
     })),
     custoFolhas: r2(folhas.reduce((s, f) => s + (num(f.custoTotal) ?? 0), 0)),
   }
@@ -713,6 +822,12 @@ export async function atualizarFolha(empresaId: string, itemId: string, folhaId:
     if ((CAMPOS_GERADOS as readonly string[]).includes(campo) && f.papel !== 'AVULSO') manuais.add(campo)
   }
   if ('nome' in data && typeof data.nome === 'string') data.nome = data.nome.slice(0, 60)
+  // Plano único: o plano do Editor é o próprio item. Papel, gramatura, formato (C), montagem e a impressão
+  // (máquina, processo, tintas) gravam no item, e deixam de contar como "digitados" no plano — a próxima
+  // geração já traz o valor do item. Uma fonte só: a primeira parte e o Editor mostram o mesmo.
+  if (f.planoId === null && f.papel === 'CAPA') {
+    for (const campo of await espelharNoItem(empresaId, itemId, data)) manuais.delete(campo)
+  }
   await prisma.folhaCalculoGrafico.updateMany({
     where: { id: folhaId, empresaId },
     data: { ...data, camposManuais: [...manuais] as unknown as Prisma.InputJsonValue, alteradaNoEditor: manuais.size > 0 || f.papel === 'AVULSO' } as Prisma.FolhaCalculoGraficoUpdateManyMutationInput,
@@ -727,6 +842,68 @@ export async function atualizarFolha(empresaId: string, itemId: string, folhaId:
     if (!valida) throw new EditorCalculoError(422, 'Máquina de impressão não encontrada.')
     await prisma.itemOrcamentoGrafico.updateMany({ where: { id: itemId, empresaId, maquinaId: null }, data: { maquinaId: maquinaEscolhida } })
   }
+}
+
+/**
+ * Grava no item (plano único) os campos do plano alterados no Editor. Devolve os campos que passaram a
+ * ser do item (saem da lista de digitados do plano). `empresaId` explícito.
+ */
+async function espelharNoItem(empresaId: string, itemId: string, data: Record<string, unknown>): Promise<string[]> {
+  const item: Record<string, unknown> = {}
+  const doItem: string[] = []
+  if ('suporteId' in data) {
+    const papelId = typeof data.suporteId === 'string' && data.suporteId ? data.suporteId : null
+    const papel = papelId
+      ? await prisma.precoMateriaPrima.findFirst({ where: { id: papelId, empresaId }, select: { descricao: true, suporteId: true, gramatura: true } })
+      : null
+    if (papelId && !papel) throw new EditorCalculoError(422, 'Suporte não encontrado no cadastro.')
+    item.papelId = papelId
+    item.papelDescricao = papel?.descricao ?? null
+    if (papel?.suporteId) item.suporteId = papel.suporteId
+    if (papel?.gramatura != null && !('gramatura' in data)) item.gramatura = papel.gramatura
+    doItem.push('suporteId')
+  }
+  if ('gramatura' in data && num(data.gramatura) != null) {
+    item.gramatura = num(data.gramatura)
+    doItem.push('gramatura')
+  }
+  if ('formatoFolhaLarguraMm' in data || 'formatoFolhaAlturaMm' in data) {
+    item.formatoCorteLarguraMm = num(data.formatoFolhaLarguraMm)
+    item.formatoCorteAlturaMm = num(data.formatoFolhaAlturaMm)
+    doItem.push('formatoFolhaLarguraMm', 'formatoFolhaAlturaMm')
+  }
+  if ('aproveitamento' in data) {
+    const a = num(data.aproveitamento)
+    // Coluna fora do client tipado: gravada por SQL (isolada por empresa).
+    await prisma.$executeRawUnsafe(
+      'UPDATE item_orcamento_grafico SET aproveitamento_manual = $1 WHERE id = $2 AND empresa_id = $3',
+      a && a > 0 ? a : null,
+      itemId,
+      empresaId,
+    )
+    // A montagem linhas × colunas só vale se ainda bate com as peças por folha.
+    const atual = await prisma.itemOrcamentoGrafico.findFirst({ where: { id: itemId, empresaId }, select: { montagemLinhas: true, montagemColunas: true } })
+    if (atual && a && Number(atual.montagemLinhas ?? 0) * Number(atual.montagemColunas ?? 0) !== a) {
+      item.montagemLinhas = null
+      item.montagemColunas = null
+    }
+    doItem.push('aproveitamento')
+  }
+  if (Array.isArray(data.impressao)) {
+    const imp = (data.impressao as Array<Record<string, unknown>>)[0] ?? {}
+    if (typeof imp.maquinaId === 'string' && imp.maquinaId) {
+      const valida = await prisma.centroProducao.findFirst({ where: { id: imp.maquinaId, empresaId }, select: { id: true } })
+      if (!valida) throw new EditorCalculoError(422, 'Máquina de impressão não encontrada.')
+      item.maquinaId = imp.maquinaId
+    }
+    if (typeof imp.processoImpressao === 'string' && imp.processoImpressao.trim()) item.processoImpressao = imp.processoImpressao.trim()
+    if (Array.isArray(imp.tintas) && imp.tintas.length > 0) {
+      item.cores = imp.tintas as Prisma.InputJsonValue
+    }
+    // Chapas, jogos e lavagens só existem no plano: a impressão continua marcada como do Editor.
+  }
+  if (Object.keys(item).length > 0) await prisma.itemOrcamentoGrafico.updateMany({ where: { id: itemId, empresaId }, data: item })
+  return doItem
 }
 
 /** "Voltar ao calculado": tira o campo da lista de manuais (a próxima geração repõe o valor do Tipo de Plano). */

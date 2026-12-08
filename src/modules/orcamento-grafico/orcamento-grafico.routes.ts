@@ -1111,6 +1111,12 @@ type ItemPersistidoBase = {
   resultadoCalculo: unknown
   /** Orçamento do item (juros pelo prazo); presente quando a linha foi lida inteira. */
   orcamentoId?: string
+  /** Campos do item que também entram no cálculo (base dos Planos do Cálculo do Editor). */
+  aproveitamentoManual?: unknown
+  acondicionamento?: unknown
+  conteudoVolume?: unknown
+  abaColaMm?: unknown
+  abaFechamentoMm?: unknown
 }
 
 const numOuUndef = (v: unknown): number | undefined =>
@@ -1173,6 +1179,12 @@ function reconstruirInputBaseDoItem(
     montagemColunas: item.montagemColunas ?? null,
     formatoCorteLarguraMm: numOuUndef(item.formatoCorteLarguraMm) ?? null,
     formatoCorteAlturaMm: numOuUndef(item.formatoCorteAlturaMm) ?? null,
+    // Montagem, acondicionamento e abas do item: o plano calcula com o mesmo que a primeira parte.
+    ...(Number(item.aproveitamentoManual ?? 0) > 0 ? { aproveitamentoManual: Number(item.aproveitamentoManual) } : {}),
+    acondicionamento: Array.isArray(item.acondicionamento) ? (item.acondicionamento as ItemOrcamentoInput['acondicionamento']) : null,
+    conteudoVolume: numOuUndef(item.conteudoVolume) ?? null,
+    abaColaMm: numOuUndef(item.abaColaMm) ?? null,
+    abaFechamentoMm: numOuUndef(item.abaFechamentoMm) ?? null,
   }
 }
 
@@ -6797,6 +6809,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         Number(body.aproveitamentoManual), itemId,
       )
     }
+    // Item com Planos do Cálculo (Editor): o plano acompanha o que mudou no item (regera e recalcula) e o
+    // custo e o resultado do item voltam a ser os do plano. Uma fonte só entre a primeira parte e o Editor.
+    if (await itemTemFolhas(user.empresaId, itemId)) await reconsolidarItemComPlanos(id, itemId, user.empresaId)
 
     await reconsolidarOrcamento(id, user.empresaId)
 
@@ -6944,6 +6959,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         Number(body.aproveitamentoManual), itemId,
       )
     }
+    // Item com Planos do Cálculo (Editor): o plano acompanha o que mudou no item (regera e recalcula) e o
+    // custo e o resultado do item voltam a ser os do plano. Uma fonte só entre a primeira parte e o Editor.
+    if (await itemTemFolhas(user.empresaId, itemId)) await reconsolidarItemComPlanos(id, itemId, user.empresaId)
     await reconsolidarOrcamento(id, user.empresaId)
 
     // Várias tiragens (aditivo): recalcula as linhas do item com o mesmo input desta chamada.
@@ -6961,6 +6979,21 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     }
     // Passo aditivo: cálculo próprio do item do zero acompanha o cálculo.
     await sincronizarCalculoProprioSemFalhar(request, user, itemId, body.aproveitamentoManual)
+
+    // Item com Planos do Cálculo: a tela mostra o que ficou gravado (o resultado e o custo do plano).
+    if (await itemTemFolhas(user.empresaId, itemId)) {
+      const gravado = await prisma.itemOrcamentoGrafico.findFirst({
+        where: { id: itemId, empresaId: user.empresaId },
+        select: { resultadoCalculo: true, custoProducao: true, valorTotal: true },
+      })
+      if (gravado?.resultadoCalculo && typeof gravado.resultadoCalculo === 'object') {
+        return {
+          resultado: gravado.resultadoCalculo,
+          fechamento: { custoProducao: Number(gravado.custoProducao ?? 0), valorTotal: Number(gravado.valorTotal ?? 0) },
+          ...(tiragensCalculadas ? { tiragens: tiragensCalculadas.map(({ contexto: _c, ...l }) => l) } : {}),
+        }
+      }
+    }
 
     return {
       resultado,
@@ -7166,6 +7199,10 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         formatoCorteAlturaMm: true,
         margemSelecionada: true,
         resultadoCalculo: true,
+        acondicionamento: true,
+        conteudoVolume: true,
+        abaColaMm: true,
+        abaFechamentoMm: true,
       },
     })
   }
@@ -7185,11 +7222,58 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
   }
 
   /** Input do item para calcular as folhas do Editor (mesmo input dos planos). */
+  /**
+   * Materiais escolhidos no item (cola, vernizes, BOPP...) entram no 1º Plano do Cálculo, com o consumo
+   * refeito pela área e pelas folhas desse plano — como na primeira parte. Item puxado de cálculo
+   * existente fica de fora (custo ancorado). Grava o resultado do plano já com os materiais.
+   */
+  async function somarMateriaisDoItemNoPlano(
+    empresaId: string,
+    itemId: string,
+    calculadas: Array<{ folhaId: string; resultado: ResultadoOrcamento | null }>,
+    base: ItemOrcamentoInput,
+  ): Promise<void> {
+    const primeira = calculadas.find((c) => c.resultado)
+    if (!primeira?.resultado) return
+    const atual = await prisma.itemOrcamentoGrafico.findFirst({
+      where: { id: itemId, empresaId },
+      select: { materiaisAcabamento: true, calculoGraficoOrigemId: true },
+    })
+    if (!atual || !Array.isArray(atual.materiaisAcabamento) || atual.materiaisAcabamento.length === 0) return
+    const novo = await recalcularSelecoesDoItem(empresaId, itemId, primeira.resultado, {
+      gramatura: base.gramatura,
+      quantidade: base.quantidade,
+      itemPuxado: !!atual.calculoGraficoOrigemId,
+      materiaisJson: atual.materiaisAcabamento,
+    })
+    const lista = (Array.isArray(novo) ? novo : atual.materiaisAcabamento) as MaterialAcabamentoVinculo[]
+    aplicarMateriaisComputadosAoResultado(primeira.resultado, somarMateriaisComputados(lista), lista)
+    await prisma.folhaCalculoGrafico.updateMany({
+      where: { id: primeira.folhaId, empresaId },
+      data: {
+        resultadoCalculo: primeira.resultado as unknown as Prisma.InputJsonValue,
+        custoTotal: Math.round((Number(primeira.resultado.custoProducao) || 0) * 100) / 100,
+      },
+    })
+  }
+
   async function inputBaseDoItemParaFolhas(orcamentoId: string, itemId: string, empresaId: string) {
     const item = await carregarItemDaEmpresa(orcamentoId, itemId, empresaId)
     if (!item) return null
     const precoItem = await precoKgPapelDoItem(item.papelId, empresaId)
-    return reconstruirInputBaseDoItem(item, precoItem)
+    // Peças por folha digitadas no item (coluna fora do client tipado): o plano calcula com a mesma montagem.
+    let aproveitamentoManual: unknown = null
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ a: unknown }>>(
+        'SELECT aproveitamento_manual AS a FROM item_orcamento_grafico WHERE id = $1 AND empresa_id = $2',
+        itemId,
+        empresaId,
+      )
+      aproveitamentoManual = rows[0]?.a ?? null
+    } catch {
+      aproveitamentoManual = null
+    }
+    return reconstruirInputBaseDoItem({ ...item, aproveitamentoManual }, precoItem)
   }
 
   /**
@@ -7206,12 +7290,29 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         select: { resultadoCalculo: true, valorTotal: true, quantidade: true },
       })
       if (!item) return
-      if (item.resultadoCalculo != null && !ehResultadoAgregado(item.resultadoCalculo)) return
       const folhas = await cliente.folhaCalculoGrafico.findMany({
         where: { itemId, empresaId },
         orderBy: { sequencia: 'asc' },
         select: { sequencia: true, nome: true, papel: true, resultadoCalculo: true, opcoes: true },
       }).catch(() => [])
+      // Item com Planos do Cálculo: o custo do item É o dos planos (uma fonte só). O resultado mostrado na
+      // tela do item e no relatório passa a ser o dos planos; com um plano só, o resultado completo dele.
+      if (folhas.length > 0) {
+        // Item puxado de um cálculo existente: o custo fica ancorado no valor real; os planos são só exibição.
+        if (await itemAncorado(itemId, empresaId)) return
+        const calculadas = folhas.filter(
+          (f) => (f.opcoes as { naoCalcular?: unknown } | null)?.naoCalcular !== true && f.resultadoCalculo && typeof f.resultadoCalculo === 'object',
+        )
+        if (calculadas.length === 1) {
+          await cliente.itemOrcamentoGrafico.updateMany({
+            where: { id: itemId, empresaId },
+            data: { resultadoCalculo: calculadas[0].resultadoCalculo as Prisma.InputJsonValue },
+          })
+          return
+        }
+      } else if (item.resultadoCalculo != null && !ehResultadoAgregado(item.resultadoCalculo)) {
+        return
+      }
       const fontes =
         folhas.length > 0
           ? folhas
@@ -7278,6 +7379,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       const base = await inputBaseDoItemParaFolhas(orcamentoId, itemId, empresaId)
       if (base) {
         const calculadas = await recalcularEGravarFolhas(empresaId, itemId, base)
+        await somarMateriaisDoItemNoPlano(empresaId, itemId, calculadas, base)
         const comResultado = calculadas.filter((c) => c.resultado)
         if (comResultado.length > 0 && !(await itemAncorado(itemId, empresaId))) {
           const soma = somaPlanos(comResultado.map((c) => fechamentoPlanoDoResultado(c.sequencia, c.resultado!)))
