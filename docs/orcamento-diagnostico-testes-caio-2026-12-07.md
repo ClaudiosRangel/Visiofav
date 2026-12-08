@@ -93,3 +93,29 @@ Regras confirmadas na base:
    18.000 → 10.296/h; 23.500 → 12.131/h, todos com "Fundo Automático Normal"). Para 300.000 peças:
    faixa interpolada 48.000/h × 0,715 = 34.320/h → **variável 08:44**, fixo 01:30. O Vizor deu 06:15
    porque não aplica o fator da restrição.
+
+## 5. Implementado (08/12/2026)
+
+Back `26dc06ce2`, `1e4eae80b`; front `3d03068`, `a0b9083`. Produção: preço do Billerud Board 251 = 6,65;
+44 fatores de restrição e o tempo de troca de jogo de 10 máquinas de impressão gravados
+(`scripts/importar-fatores-restricao-calcgraf.mjs`, idempotente, só preenche vazio).
+
+1. Papel pelo suporte + gramatura quando o "Preço do Papel" não é escolhido (`papel-do-plano.ts`:
+   `escolherPapelDoSuporte` — bobina pelo lado da folha, depois o genérico; nunca inventa). Relatório mostra
+   "suporte + gramatura". O nome antigo de outra escolha é limpo.
+2. Atividade de material sem consumo próprio não gera linha quando o item tem materiais escolhidos
+   (verniz em linha).
+3. Restrição: `fator_producao` (multiplica a produção/hora depois da faixa) e `fator_acerto` (multiplica
+   o 1º acerto). Só os ajustes cujo nome bate EXATO no sistema de referência (ex.: "Normal Repetição " tem
+   espaço no fim e lá nunca aplica — Bobst E fica 150 min). Impressão: `tempo_troca_jogo_por_cor_min`
+   (CD5 16, CD7 20, KBA 14, RVU 25, SM 12) × (jogos − 1) × cores. Valor digitado no Editor não é ajustado.
+4. Plano único: o plano do Editor É o item. Papel, gramatura, formato (C), montagem e impressão (máquina,
+   processo, tintas) gravam no item; chapas, jogos e lavagens ficam no plano. Salvar/calcular o item regera
+   e recalcula o plano; o resultado e o custo do item passam a ser os do plano (exceto item puxado de
+   cálculo, que segue ancorado). Materiais escolhidos e acondicionamento entram no 1º plano.
+5. Janela da atividade mostra o calculado (tiragem, produção/hora da faixa × restrição, repetições,
+   acertos) e grava só o digitado. Entradas, tiragem e repetições digitadas mudam o custo (fator sobre as
+   unidades processadas). Botão Editor grava o rascunho e abre o Editor.
+
+Pendente: ponto 8 (tela da Offset igual às demais) — desenho a combinar com o Caio. Conferir o orçamento 43
+na tela depois do deploy (recalcular o item).
