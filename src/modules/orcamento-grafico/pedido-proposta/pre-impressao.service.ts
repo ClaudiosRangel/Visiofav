@@ -7,6 +7,8 @@
 import { prisma } from '../../../lib/prisma'
 import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from '../cadastros/serie-documento.service'
 import { registrarEvento } from './servico-eventos.service'
+import { dataEntregaParaTexto } from './data-entrega'
+import { resumirAcabamentos } from './pedido-resumo.service'
 import { operacaoDoPedido } from '../fluxo-operacao/fluxo-operacao.motor'
 import { caminhoPreImpressao, setorDe, isTerminal, type Situacao, type TipoPedido } from './status-fiel.motor'
 import {
@@ -133,6 +135,19 @@ export interface ResumoPedidoBoard {
   tempoParadoMinutos: number | null
   etapasResumo: EtapaResumoTooltip[] // para o tooltip (concluídas/atual/faltam)
   preCalculoStatus: string | null
+  // Detalhes tecnicos para a tela principal (sem valores financeiros).
+  tipoEmbalagem: string | null
+  quantidade: number | null
+  tiragens: string | null
+  cartao: string | null
+  gramatura: string | null
+  medidas: string | null
+  acabamentos: string | null
+  siglaAcabado: string | null
+  dataEntrega: string | null
+  operacao: string
+  orcamentoNumero: number | null
+  etapaCalculo: string | null
 }
 
 /** Lista pedidos em EM_PRE_IMPRESSAO com resumo do board. empresaId explícito. */
@@ -142,6 +157,10 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
     tipoEmbalagem: true, tipoPedidoDerivado: true, tipoPedido: true,
     setorResponsavel: true, responsavelDesde: true, situacaoInterna: true,
     preCalculoStatus: true,
+    quantidade: true, tiragensTexto: true, cartao: true, gramatura: true, medidasTexto: true,
+    acabamentos: true, acabamentosSelecionados: true, siglaAcabado: true, dataEntrega: true,
+    orcamentoGraficoId: true,
+    exigeAmostra: true, exigeProva: true, situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true,
   } as const
   const emPreImpressao = await prisma.pedidoProposta.findMany({
     where: { empresaId, statusMacro: 'EM_PRE_IMPRESSAO' },
@@ -197,6 +216,11 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
     if (!idsParalelos.has(p.id)) return true
     return !boardConcluido(caminhoDoPedido(p), porPedido.get(p.id) ?? {})
   })
+  const orcIds = pedidos.map((p) => p.orcamentoGraficoId).filter((v): v is string => !!v)
+  const orcs = orcIds.length
+    ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: orcIds } }, select: { id: true, numero: true, etapaCalculo: true } })
+    : []
+  const orcPorId = new Map(orcs.map((o) => [o.id, o]))
   return pedidos.map((p) => {
     const caminho = caminhoDoPedido(p)
     const relevantes = etapasRelevantes(caminho)
@@ -217,6 +241,18 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
       tempoParadoMinutos: tempo,
       etapasResumo: resumoEtapasTooltip(caminho, st),
       preCalculoStatus: (p as { preCalculoStatus?: string | null }).preCalculoStatus ?? null,
+      tipoEmbalagem: p.tipoEmbalagem,
+      quantidade: p.quantidade,
+      tiragens: p.tiragensTexto,
+      cartao: p.cartao,
+      gramatura: p.gramatura,
+      medidas: p.medidasTexto,
+      acabamentos: resumirAcabamentos(p.acabamentosSelecionados, p.acabamentos),
+      siglaAcabado: p.siglaAcabado,
+      dataEntrega: dataEntregaParaTexto(p.dataEntrega),
+      operacao: operacaoDoPedido(p as never),
+      orcamentoNumero: p.orcamentoGraficoId ? (orcPorId.get(p.orcamentoGraficoId)?.numero ?? null) : null,
+      etapaCalculo: p.orcamentoGraficoId ? (orcPorId.get(p.orcamentoGraficoId)?.etapaCalculo ?? null) : null,
     }
   })
 }

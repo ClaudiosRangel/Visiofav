@@ -4935,6 +4935,8 @@ model PedidoProposta {
   siglaAcabado          String?   @map("sigla_acabado") @db.VarChar(60)
   /// Quando o Orcamento foi concluido (botao "Concluir Orcamento"). Alimenta o menu PCP > Pedidos em Andamento.
   orcamentoConcluidoEm  DateTime? @map("orcamento_concluido_em")
+  /// Data de entrega desejada pelo cliente (somente a data).
+  dataEntrega           DateTime? @map("data_entrega") @db.Date
   @@index([empresaId, orcamentoConcluidoEm])
 }
 
@@ -7705,6 +7707,8 @@ model SolicitacaoOrcamentoRep {
   @@index([empresaId, vendedorId, status])
   @@map("solicitacao_orcamento_rep")
   // Alinhamento Portal Rep x Pedidos/Propostas (reuniao 24/11/2026) - aditivo.
+  /// Data de entrega desejada pelo cliente (somente a data).
+  dataEntrega           DateTime? @map("data_entrega") @db.Date
   /// Varias tiragens separadas por virgula (ex.: 1000, 5000).
   tiragensTexto         String?   @map("tiragens_texto") @db.VarChar(200)
   /// Camadas de materia-prima: [{ funcao, suporte, gramatura }]

@@ -30,6 +30,7 @@ import { liberarPedidoDePedidoProposta, type FasePendente } from './liberar-pedi
 import { ESTADOS_VALIDOS, PedidoPropostaError, type EstadoProposta } from './pedido-proposta-estado.service'
 import { enriquecerCnpj } from '../../prospeccao/provider'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
+import { formatarDataEntrega } from './data-entrega'
 
 function tratarErro(err: unknown, reply: any) {
   if (err instanceof PedidoPropostaError) {
@@ -74,6 +75,7 @@ const corpoCriar = z.object({
   variacoesArte: z.string().max(60).optional().nullable(),
   exportacao: z.enum(['COMUM', 'EXPORTACAO']).optional().nullable(),
   dataValidade: z.string().max(60).optional().nullable(),
+  dataEntrega: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de entrega inválida.').optional().nullable(),
   discriminacao: z.string().optional().nullable(),
   observacoes: z.string().optional().nullable(),
   exigeAmostra: z.boolean().optional(),
@@ -327,6 +329,7 @@ export async function pedidoPropostaRoutes(app: FastifyInstance) {
           variacoesArte: p.variacoesArte,
           exportacao: p.exportacao,
           dataValidade: p.dataValidade,
+          dataEntrega: formatarDataEntrega((p as { dataEntrega?: Date | null }).dataEntrega),
           exigeAmostra: p.exigeAmostra,
           discriminacao: p.discriminacao,
           observacoes: p.observacoes,

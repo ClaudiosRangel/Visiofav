@@ -58,6 +58,7 @@ const criarSolicitacaoSchema = z.object({
   prazoPagamento: z.string().max(60).optional(),
   produtoNome: z.string().max(200).optional(),
   dataValidade: z.string().max(60).optional(),
+  dataEntrega: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de entrega inválida.').optional(),
   variacoesArte: z.string().max(60).optional(),
   exportacao: z.enum(['COMUM', 'EXPORTACAO']).optional(),
   cartao: z.string().max(120).optional(),

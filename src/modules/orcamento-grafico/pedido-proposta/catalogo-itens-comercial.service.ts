@@ -3,12 +3,12 @@
  * (reunião 02/02/2026). Cada item tem um nome exibido e se vincula (N:N) a atividades de
  * acabamento (AcabamentoGrafico) ou suportes (SuporteGrafico) do cadastro de produção.
  *
- * Tipos: ACABAMENTO | CARTAO | ACONDICIONAMENTO.
+ * Tipos: ACABAMENTO | CARTAO | MICROONDULADO | ACONDICIONAMENTO.
  * Isolamento: empresaId EXPLÍCITO em toda query.
  */
 import { prisma } from '../../../lib/prisma'
 
-export const TIPOS_ITEM = ['ACABAMENTO', 'CARTAO', 'ACONDICIONAMENTO'] as const
+export const TIPOS_ITEM = ['ACABAMENTO', 'CARTAO', 'MICROONDULADO', 'ACONDICIONAMENTO'] as const
 export type TipoItemComercial = (typeof TIPOS_ITEM)[number]
 
 export class CatalogoItemError extends Error {
@@ -20,7 +20,7 @@ export class CatalogoItemError extends Error {
 
 /** Tipo de vínculo aceito por tipo de item (acondicionamento também é uma atividade de produção). */
 export function refTipoDe(tipo: TipoItemComercial): 'ACABAMENTO' | 'SUPORTE' {
-  return tipo === 'CARTAO' ? 'SUPORTE' : 'ACABAMENTO'
+  return tipo === 'CARTAO' || tipo === 'MICROONDULADO' ? 'SUPORTE' : 'ACABAMENTO'
 }
 
 export function validarTipo(t: string): TipoItemComercial {
@@ -152,10 +152,13 @@ const SUGERIDOS: Record<TipoItemComercial, Array<{ nome: string; casar: string[]
     { nome: 'Verniz Brilho', casar: ['verniz ba brilho', 'verniz offset brilho'] },
     { nome: 'Verniz Fosco', casar: ['verniz ba fosco', 'verniz offset fosco'] },
   ],
+  // Microondulado: o Comercial define as opções na aba própria (depende dos suportes cadastrados).
+  MICROONDULADO: [],
   ACONDICIONAMENTO: [
-    { nome: 'Pallet', casar: ['pallet', 'palete'] },
-    { nome: 'Caixa opcional', casar: ['caixa opcional'] },
-    { nome: 'Caixa padrão', casar: ['caixa padrão', 'caixa padrao'] },
+    { nome: 'Caixa Padrão', casar: ['caixa padrão', 'caixa padrao'] },
+    { nome: 'Caixa Opcional', casar: ['caixa opcional'] },
+    { nome: 'Palete', casar: ['palete', 'pallet'] },
+    { nome: 'Pacote', casar: ['pacote'] },
   ],
 }
 

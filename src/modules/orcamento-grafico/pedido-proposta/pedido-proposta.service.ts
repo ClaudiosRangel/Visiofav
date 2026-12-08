@@ -8,6 +8,7 @@
  */
 import { prisma } from '../../../lib/prisma'
 import { garantirPrazoLivreNoPedido, PrazoOrcamentoError } from '../prazo-orcamento.service'
+import { DataEntregaError, parseDataEntrega } from './data-entrega'
 import { encaminharAutomaticoSeFluxoIniciaNoOrcamento } from '../fluxo-operacao/orcamento-automatico.service'
 import {
   validarTransicao,
@@ -61,6 +62,8 @@ export interface CriarPedidoPropostaInput {
   variacoesArte?: string | null
   exportacao?: 'COMUM' | 'EXPORTACAO' | null
   dataValidade?: string | null
+  /** Data de entrega desejada (AAAA-MM-DD). */
+  dataEntrega?: string | null
   discriminacao?: string | null
   observacoes?: string | null
   exigeAmostra?: boolean
@@ -148,6 +151,15 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
     if (input[b] !== undefined) dados[b] = !!input[b]
   }
 
+  // Data de entrega: texto AAAA-MM-DD -> coluna DATE (vazio limpa).
+  if (input.dataEntrega !== undefined) {
+    try {
+      dados.dataEntrega = parseDataEntrega(input.dataEntrega)
+    } catch (e) {
+      if (e instanceof DataEntregaError) throw new PedidoPropostaError(400, e.message, 'DATA_ENTREGA_INVALIDA')
+      throw e
+    }
+  }
   // Origem INTERNA dispensa representante/vendedor.
   if (input.origem === 'INTERNA') {
     dados.representanteId = null

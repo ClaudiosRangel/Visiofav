@@ -2,6 +2,7 @@ import { prisma } from '../../../lib/prisma'
 import { PortalRepUser } from '../auth/portal-rep-auth.middleware'
 import { criarPedidoProposta } from '../../orcamento-grafico/pedido-proposta/pedido-proposta.service'
 import { criarNotificacaoComercial } from '../../orcamento-grafico/handoff-comercial/notificacao-comercial.service'
+import { DataEntregaError, parseDataEntrega, validarDataEntregaFutura } from '../../orcamento-grafico/pedido-proposta/data-entrega'
 
 /**
  * Serviço de Solicitação de Orçamento do Portal do Representante.
@@ -41,6 +42,8 @@ export interface CriarSolicitacaoInput {
   prazoPagamento?: string
   produtoNome?: string
   dataValidade?: string
+  /** Data de entrega desejada (AAAA-MM-DD). */
+  dataEntrega?: string
   variacoesArte?: string
   exportacao?: string
   cartao?: string
@@ -108,6 +111,7 @@ const SOLICITACAO_SELECT = {
   prazoPagamento: true,
   produtoNome: true,
   dataValidade: true,
+  dataEntrega: true,
   variacoesArte: true,
   exportacao: true,
   cartao: true,
@@ -150,6 +154,13 @@ export async function criarSolicitacao(
   ip?: string,
 ) {
   const { empresaId, vendedorId, representanteId } = portalRepUser
+  // Data de entrega desejada: formato válido e não pode estar no passado.
+  try {
+    validarDataEntregaFutura(dados.dataEntrega)
+  } catch (e) {
+    if (e instanceof DataEntregaError) throw { statusCode: 400, message: e.message, code: 'DATA_ENTREGA_INVALIDA' }
+    throw e
+  }
 
   // Nome do cliente a gravar (congela a razão social no momento da solicitação
   // quando é cliente da carteira; caso prospect, usa o nome informado).
@@ -247,6 +258,7 @@ export async function criarSolicitacao(
       prazoPagamento: dados.prazoPagamento || null,
       produtoNome: dados.produtoNome || null,
       dataValidade: dados.dataValidade || null,
+      dataEntrega: parseDataEntrega(dados.dataEntrega),
       variacoesArte: dados.variacoesArte || null,
       exportacao: dados.exportacao || null,
       cartao: dados.materiaPrimaCamadas?.length
@@ -447,6 +459,7 @@ async function espelharEmPedidoProposta(
     variacoesArte: dados.variacoesArte || null,
     exportacao,
     dataValidade: dados.dataValidade || null,
+    dataEntrega: dados.dataEntrega || null,
     discriminacao: dados.discriminacao || null,
     observacoes: [dados.observacoes, refSolicitacao].filter(Boolean).join('\n'),
   })

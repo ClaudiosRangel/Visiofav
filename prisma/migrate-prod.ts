@@ -6272,6 +6272,11 @@ async function seedMateriaisFromOPs() {
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "pedido_proposta_empresa_id_orcamento_concluido_em_idx" ON "pedido_proposta"("empresa_id","orcamento_concluido_em")`)
   console.log('✅ pedido_proposta: orcamento_concluido_em')
 
+  // Data de entrega desejada (portal do representante + pedido/proposta)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "data_entrega" DATE`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "data_entrega" DATE`)
+  console.log('✅ pedido_proposta + solicitacao_orcamento_rep: data_entrega')
+
   // Envios do cliente pelo link de aprovação (observação / alteração / peça piloto), até 4 imagens por envio
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "envio_link_aprovacao" (

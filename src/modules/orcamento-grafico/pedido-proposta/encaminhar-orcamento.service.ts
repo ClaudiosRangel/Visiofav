@@ -15,6 +15,7 @@
 import { prisma } from '../../../lib/prisma'
 import { PedidoPropostaError } from './pedido-proposta-estado.service'
 import { aoCriarOrcamento } from './pedido-integracoes.service'
+import { formatarDataEntrega } from './data-entrega'
 import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from '../cadastros/serie-documento.service'
 
 /** Normaliza texto p/ comparação: minúsculas, sem acento, trim. */
@@ -108,6 +109,7 @@ export async function criarOrcamentoDePedidoProposta(
       entregaEndereco: true,
       prazoPagamento: true,
       prazoPagamentoId: true,
+      dataEntrega: true,
     } as never,
   })
   if (!rfq) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
@@ -198,6 +200,7 @@ export async function criarOrcamentoDePedidoProposta(
   }
   if (r.alteracaoImpressao) obsPartes.push(`Alteração na impressão: ${r.alteracaoImpressao}`)
   if (r.acondicionamento) obsPartes.push(`Acondicionamento: ${r.acondicionamento}`)
+  if (r.dataEntrega) obsPartes.push(`Data de entrega: ${formatarDataEntrega(r.dataEntrega)}`)
   if (r.entregaMesmoEndereco === false && r.entregaEndereco) obsPartes.push(`Entrega em: ${r.entregaEndereco}`)
   if (rfq.acabamentos) obsPartes.push(`Acabamentos solicitados: ${rfq.acabamentos}`)
   if (rfq.observacoes) obsPartes.push(rfq.observacoes)

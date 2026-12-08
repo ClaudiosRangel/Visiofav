@@ -14,6 +14,8 @@ export interface CatalogoComercial {
   acabamentos: Array<{ id: string; codigo: string; nome: string }>
   acondicionamentos: Array<{ id: string; nome: string }>
   suportes: Array<{ id: string; descricao: string; tipoSuporte: string; gramaturas: string[] }>
+  /** Opções de microondulado (composição Cartão + Microondulado). Definidas na aba Microondulados do Catálogo. */
+  microondulados: Array<{ id: string; descricao: string; tipoSuporte: string; gramaturas: string[] }>
   prazos: Array<{ id: string; descricao: string }>
 }
 
@@ -68,16 +70,19 @@ export async function obterCatalogoComercial(empresaId: string): Promise<Catalog
     }),
   ])
 
+  const suportesView = suportes.map((s) => ({
+    id: s.id,
+    descricao: s.descricao,
+    tipoSuporte: s.tipoSuporte,
+    gramaturas: gramaturasDe(s.gramaturas),
+  }))
   const base: CatalogoComercial = {
     tiposEmbalagem: unicosPor(tipos as CatalogoComercial['tiposEmbalagem'], (t) => t.descricao),
     acabamentos: unicosPor(acabs as CatalogoComercial['acabamentos'], (a) => a.nome),
     acondicionamentos: unicosPor(acond as CatalogoComercial['acondicionamentos'], (a) => a.nome),
-    suportes: suportes.map((s) => ({
-      id: s.id,
-      descricao: s.descricao,
-      tipoSuporte: s.tipoSuporte,
-      gramaturas: gramaturasDe(s.gramaturas),
-    })),
+    suportes: suportesView,
+    // Sem aba Microondulados cadastrada: usa os suportes do tipo microondulado (comportamento anterior).
+    microondulados: suportesView.filter((s) => /MICRO/i.test(s.tipoSuporte)),
     prazos,
   }
   return aplicarItensComerciais(empresaId, base)
@@ -98,7 +103,7 @@ async function aplicarItensComerciais(empresaId: string, base: CatalogoComercial
   })
   if (itens.length === 0) return base
 
-  const idsSuporte = [...new Set(itens.filter((i) => i.tipo === 'CARTAO').flatMap((i) => i.vinculos.map((v) => v.refId)))]
+  const idsSuporte = [...new Set(itens.filter((i) => i.tipo === 'CARTAO' || i.tipo === 'MICROONDULADO').flatMap((i) => i.vinculos.map((v) => v.refId)))]
   const suportesVinc = idsSuporte.length
     ? await prisma.suporteGrafico.findMany({
         where: { empresaId, id: { in: idsSuporte } },
@@ -111,6 +116,7 @@ async function aplicarItensComerciais(empresaId: string, base: CatalogoComercial
   const acab = itens.filter((i) => i.tipo === 'ACABAMENTO')
   const acond = itens.filter((i) => i.tipo === 'ACONDICIONAMENTO')
   const cartao = itens.filter((i) => i.tipo === 'CARTAO')
+  const micro = itens.filter((i) => i.tipo === 'MICROONDULADO')
 
   if (acab.length) {
     out.acabamentos = acab.map((i) => ({ id: i.vinculos[0]?.refId ?? i.id, codigo: '', nome: i.nome }))
@@ -118,16 +124,17 @@ async function aplicarItensComerciais(empresaId: string, base: CatalogoComercial
   if (acond.length) {
     out.acondicionamentos = acond.map((i) => ({ id: i.vinculos[0]?.refId ?? i.id, nome: i.nome }))
   }
-  if (cartao.length) {
-    out.suportes = cartao.map((i) => {
+  const montar = (lista: typeof cartao, tipoPadrao: string) =>
+    lista.map((i) => {
       const vinc = i.vinculos.map((v) => porSuporte.get(v.refId)).filter((x): x is NonNullable<typeof x> => !!x)
       return {
         id: i.vinculos[0]?.refId ?? i.id,
         descricao: i.nome,
-        tipoSuporte: vinc[0]?.tipoSuporte ?? 'CARTAO',
+        tipoSuporte: vinc[0]?.tipoSuporte ?? tipoPadrao,
         gramaturas: [...new Set(vinc.flatMap((s) => gramaturasDe(s.gramaturas)))],
       }
     })
-  }
+  if (cartao.length) out.suportes = montar(cartao, 'CARTAO')
+  if (micro.length) out.microondulados = montar(micro, 'MICRO')
   return out
 }

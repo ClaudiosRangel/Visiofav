@@ -56,6 +56,7 @@ export interface DadosPedidoPropostaPdf {
   variacoesArte?: string | null
   exportacao?: string | null
   dataValidade?: string | null
+  dataEntrega?: string | null
   exigeAmostra?: boolean | null
   discriminacao?: string | null
   observacoes?: string | null
@@ -201,6 +202,7 @@ export async function gerarPedidoPropostaPdf(
         { rotulo: 'Variações de arte / cores', valor: p.variacoesArte || '—' },
         { rotulo: 'Matriz', valor: p.matriz || '—' },
         { rotulo: 'Qtd. por volume', valor: p.quantidadePorVolume || '—' },
+        { rotulo: 'Data de entrega', valor: p.dataEntrega || '—' },
         { rotulo: 'Validade', valor: p.dataValidade || '—' },
         { rotulo: 'Cartão FSC', valor: sim(p.cartaoFsc) },
         { rotulo: 'Corte interno (verso)', valor: sim(p.corteInternoVerso) },

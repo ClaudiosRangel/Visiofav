@@ -12,6 +12,7 @@
 import { prisma } from '../../../lib/prisma'
 import { operacaoDoPedido, ROTULO_OPERACAO } from '../../orcamento-grafico/fluxo-operacao/fluxo-operacao.motor'
 import { listarEnviosDoPedido } from '../../orcamento-grafico/pedido-proposta/envio-cliente.service'
+import { dataEntregaParaTexto } from '../../orcamento-grafico/pedido-proposta/data-entrega'
 import {
   obterFichaRascunho,
   salvarFichaRascunho,
@@ -51,6 +52,7 @@ const SELECT_LISTA = {
   origem: true,
   orcamentoGraficoId: true,
   orcamentoConcluidoEm: true,
+  dataEntrega: true,
   aprovacaoArteEm: true,
   tipoPedido: true,
   tipoPedidoDerivado: true,
@@ -77,6 +79,7 @@ type LinhaPedido = {
   origem: string
   orcamentoGraficoId: string | null
   orcamentoConcluidoEm: Date | null
+  dataEntrega: Date | null
   aprovacaoArteEm: Date | null
   tipoPedido: string
   tipoPedidoDerivado: string | null
@@ -224,6 +227,7 @@ export async function listarPedidosEmAndamento(empresaId: string, f: FiltrosAnda
       orcamentoNumero: a.orc?.numero ?? null,
       valor: a.orc?.valor ?? null,
       orcamentoConcluidoEm: p.orcamentoConcluidoEm,
+      dataEntrega: dataEntregaParaTexto(p.dataEntrega),
       paradoHaDias: desde ? Math.max(0, Math.floor((agora - desde.getTime()) / 86_400_000)) : null,
       podeAlterar: a.podeAlterar,
     }
@@ -307,6 +311,7 @@ export async function detalharPedidoEmAndamento(empresaId: string, id: string) {
     ops: a.ops,
     orcamento: p.orcamentoGraficoId ? { id: p.orcamentoGraficoId, ...(a.orc ?? { numero: null, status: '', valor: null }) } : null,
     orcamentoConcluidoEm: p.orcamentoConcluidoEm,
+    dataEntrega: dataEntregaParaTexto(p.dataEntrega),
     podeAlterar: a.podeAlterar,
     ficha,
     envios,

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { authenticate } from '../../../middleware/authenticate'
 import { guardaSetorPedido, guardaSetorPedidoPorQuery } from '../fluxo-operacao/fluxo-guard'
 import { definirSiglaPedido, SiglaAcabadoError } from './sigla-acabado.service'
+import { obterResumoTecnicoPedido } from './pedido-resumo.service'
 import { preOrcamentoVisivel } from '../fluxo-operacao/configuracao-comercial.service'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
 import {
@@ -54,6 +55,19 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
   })
 
   // Board de um pedido.
+  // Resumo tecnico compacto do pedido + orcamento (sem valores), para a Pre-impressao.
+  app.get('/pedidos-proposta/:id/resumo-tecnico', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await obterResumoTecnicoPedido(user.empresaId, id)
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
   app.get('/pedidos-proposta/:id/board', async (request, reply) => {
     const user = request.user as Usuario
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
