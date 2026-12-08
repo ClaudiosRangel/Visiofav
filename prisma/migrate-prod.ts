@@ -6458,6 +6458,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarCenarioFiscal()
   await migrarComissoes()
   await migrarClienteComplementar()
+  await migrarAlmoxarifado()
 }
 
 /**
@@ -7350,4 +7351,153 @@ async function migrarCatalogoComercialItens() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   console.log('✅ Catálogo comercial N:N + chat representante x Comercial + quem envia a proposta')
+}
+
+/**
+ * Almoxarifado — livro de movimentos, saldo, camadas PEPS e requisições.
+ * ADITIVO e idempotente (tabelas novas apenas). Spec: .kiro/specs/almoxarifado.
+ */
+async function migrarAlmoxarifado() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_local" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "codigo" VARCHAR(20) NOT NULL,
+    "nome" VARCHAR(120) NOT NULL,
+    "tipo" VARCHAR(24) NOT NULL DEFAULT 'INSUMOS',
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "deposito_id" TEXT,
+    "codigo_legado" INTEGER,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "almox_local_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "almox_local_empresa_id_codigo_key" ON "almox_local"("empresa_id","codigo")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_local_empresa_id_status_idx" ON "almox_local"("empresa_id","status")`)
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_saldo" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "local_id" TEXT NOT NULL,
+    "produto_id" TEXT NOT NULL,
+    "quantidade" DECIMAL(14,4) NOT NULL DEFAULT 0,
+    "reservado" DECIMAL(14,4) NOT NULL DEFAULT 0,
+    "custo_medio" DECIMAL(14,6) NOT NULL DEFAULT 0,
+    "valor_total" DECIMAL(16,4) NOT NULL DEFAULT 0,
+    "estoque_minimo" DECIMAL(14,4),
+    "ultima_movimentacao" TIMESTAMP(3),
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "almox_saldo_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "almox_saldo_empresa_id_local_id_produto_id_key" ON "almox_saldo"("empresa_id","local_id","produto_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_saldo_empresa_id_produto_id_idx" ON "almox_saldo"("empresa_id","produto_id")`)
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_camada" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "local_id" TEXT NOT NULL,
+    "produto_id" TEXT NOT NULL,
+    "movimento_id" TEXT NOT NULL,
+    "quantidade_inicial" DECIMAL(14,4) NOT NULL,
+    "quantidade_restante" DECIMAL(14,4) NOT NULL,
+    "custo_unitario" DECIMAL(14,6) NOT NULL,
+    "lote" VARCHAR(60),
+    "validade" TIMESTAMP(3),
+    "entrada_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "almox_camada_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_camada_empresa_id_local_id_produto_id_entrada_em_idx" ON "almox_camada"("empresa_id","local_id","produto_id","entrada_em")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_camada_movimento_id_idx" ON "almox_camada"("movimento_id")`)
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_movimento" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "numero" INTEGER NOT NULL,
+    "local_id" TEXT NOT NULL,
+    "produto_id" TEXT NOT NULL,
+    "tipo" VARCHAR(24) NOT NULL,
+    "quantidade" DECIMAL(14,4) NOT NULL,
+    "custo_medio" DECIMAL(14,6) NOT NULL DEFAULT 0,
+    "custo_peps" DECIMAL(14,6) NOT NULL DEFAULT 0,
+    "valor_medio" DECIMAL(16,4) NOT NULL DEFAULT 0,
+    "valor_peps" DECIMAL(16,4) NOT NULL DEFAULT 0,
+    "saldo_apos" DECIMAL(14,4) NOT NULL,
+    "custo_medio_apos" DECIMAL(14,6) NOT NULL DEFAULT 0,
+    "lote" VARCHAR(60),
+    "validade" TIMESTAMP(3),
+    "documento" VARCHAR(60),
+    "fornecedor_nome" VARCHAR(200),
+    "ordem_producao_id" TEXT,
+    "op_numero" INTEGER,
+    "op_referencia" VARCHAR(40),
+    "requisicao_id" TEXT,
+    "transferencia_id" TEXT,
+    "setor" VARCHAR(80),
+    "solicitante_nome" VARCHAR(150),
+    "usuario_id" TEXT NOT NULL,
+    "usuario_nome" VARCHAR(150) NOT NULL,
+    "observacao" TEXT,
+    "estorno_de_id" TEXT,
+    "estornado" BOOLEAN NOT NULL DEFAULT false,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "almox_movimento_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "almox_movimento_empresa_id_numero_key" ON "almox_movimento"("empresa_id","numero")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_movimento_empresa_id_produto_id_criado_em_idx" ON "almox_movimento"("empresa_id","produto_id","criado_em")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_movimento_empresa_id_local_id_criado_em_idx" ON "almox_movimento"("empresa_id","local_id","criado_em")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_movimento_empresa_id_ordem_producao_id_idx" ON "almox_movimento"("empresa_id","ordem_producao_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_movimento_empresa_id_requisicao_id_idx" ON "almox_movimento"("empresa_id","requisicao_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_movimento_empresa_id_criado_em_idx" ON "almox_movimento"("empresa_id","criado_em")`)
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_requisicao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "numero" INTEGER NOT NULL,
+    "status" VARCHAR(24) NOT NULL DEFAULT 'PENDENTE',
+    "prioridade" VARCHAR(10) NOT NULL DEFAULT 'NORMAL',
+    "setor" VARCHAR(80),
+    "solicitante_id" TEXT NOT NULL,
+    "solicitante_nome" VARCHAR(150) NOT NULL,
+    "ordem_producao_id" TEXT,
+    "op_numero" INTEGER,
+    "op_referencia" VARCHAR(40),
+    "centro_producao_id" TEXT,
+    "centro_nome" VARCHAR(200),
+    "necessario_em" TIMESTAMP(3),
+    "justificativa" TEXT,
+    "exige_aprovacao" BOOLEAN NOT NULL DEFAULT false,
+    "motivo_exigencia" VARCHAR(200),
+    "valor_estimado" DECIMAL(16,4) NOT NULL DEFAULT 0,
+    "decidido_por_id" TEXT,
+    "decidido_por_nome" VARCHAR(150),
+    "decidido_em" TIMESTAMP(3),
+    "motivo_decisao" TEXT,
+    "atendido_por_id" TEXT,
+    "atendido_por_nome" VARCHAR(150),
+    "atendido_em" TIMESTAMP(3),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "almox_requisicao_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "almox_requisicao_empresa_id_numero_key" ON "almox_requisicao"("empresa_id","numero")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_requisicao_empresa_id_status_idx" ON "almox_requisicao"("empresa_id","status")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_requisicao_empresa_id_ordem_producao_id_idx" ON "almox_requisicao"("empresa_id","ordem_producao_id")`)
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "almox_requisicao_item" (
+    "id" TEXT NOT NULL,
+    "requisicao_id" TEXT NOT NULL,
+    "produto_id" TEXT NOT NULL,
+    "local_id" TEXT NOT NULL,
+    "quantidade_solicitada" DECIMAL(14,4) NOT NULL,
+    "quantidade_aprovada" DECIMAL(14,4),
+    "quantidade_atendida" DECIMAL(14,4) NOT NULL DEFAULT 0,
+    "valor_estimado" DECIMAL(16,4) NOT NULL DEFAULT 0,
+    "observacao" VARCHAR(300),
+    CONSTRAINT "almox_requisicao_item_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_requisicao_item_requisicao_id_idx" ON "almox_requisicao_item"("requisicao_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "almox_requisicao_item_produto_id_idx" ON "almox_requisicao_item"("produto_id")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "almox_requisicao_item" ADD CONSTRAINT "almox_requisicao_item_requisicao_id_fkey" FOREIGN KEY ("requisicao_id") REFERENCES "almox_requisicao"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* FK já existe */ }
+  console.log('✅ Almoxarifado: local, saldo, camada PEPS, movimento, requisição')
 }

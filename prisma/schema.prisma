@@ -8802,3 +8802,171 @@ model CenarioProgramacao {
   @@index([empresaId, criadoEm])
   @@map("cenario_programacao")
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ALMOXARIFADO — livro de movimentos imutável + saldo derivado + requisições
+// Spec: .kiro/specs/almoxarifado/. Sem relações Prisma com Empresa/Produto de
+// propósito (módulo isolado; todas as queries filtram empresaId EXPLÍCITO).
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Local de estoque (almoxarifado lógico). Equivale ao "Local de Estoque" do
+/// Calcgraf. `depositoId` liga opcionalmente ao Deposito físico do WMS.
+model AlmoxLocal {
+  id           String   @id @default(uuid())
+  empresaId    String   @map("empresa_id")
+  codigo       String   @db.VarChar(20)
+  nome         String   @db.VarChar(120)
+  // INSUMOS | SUPORTES | ACABADOS | TRANSITO | TERCEIROS_NOSSO | NOSSO_EM_TERCEIROS
+  // (os dois últimos só cadastrados — sem regra de negócio ainda)
+  tipo         String   @default("INSUMOS") @db.VarChar(24)
+  status       Boolean  @default(true)
+  depositoId   String?  @map("deposito_id")
+  codigoLegado Int?     @map("codigo_legado")
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId, status])
+  @@map("almox_local")
+}
+
+/// Saldo por local + produto. Projeção do livro: só muda junto com um AlmoxMovimento.
+model AlmoxSaldo {
+  id                  String    @id @default(uuid())
+  empresaId           String    @map("empresa_id")
+  localId             String    @map("local_id")
+  produtoId           String    @map("produto_id")
+  quantidade          Decimal   @default(0) @db.Decimal(14, 4)
+  reservado           Decimal   @default(0) @db.Decimal(14, 4)
+  custoMedio          Decimal   @default(0) @map("custo_medio") @db.Decimal(14, 6)
+  valorTotal          Decimal   @default(0) @map("valor_total") @db.Decimal(16, 4)
+  estoqueMinimo       Decimal?  @map("estoque_minimo") @db.Decimal(14, 4)
+  ultimaMovimentacao  DateTime? @map("ultima_movimentacao")
+  atualizadoEm        DateTime  @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, localId, produtoId])
+  @@index([empresaId, produtoId])
+  @@map("almox_saldo")
+}
+
+/// Camada de custo PEPS/FIFO: cada entrada cria uma camada que as saídas consomem
+/// da mais antiga para a mais nova.
+model AlmoxCamada {
+  id                String    @id @default(uuid())
+  empresaId         String    @map("empresa_id")
+  localId           String    @map("local_id")
+  produtoId         String    @map("produto_id")
+  movimentoId       String    @map("movimento_id")
+  quantidadeInicial Decimal   @map("quantidade_inicial") @db.Decimal(14, 4)
+  quantidadeRestante Decimal  @map("quantidade_restante") @db.Decimal(14, 4)
+  custoUnitario     Decimal   @map("custo_unitario") @db.Decimal(14, 6)
+  lote              String?   @db.VarChar(60)
+  validade          DateTime?
+  entradaEm         DateTime  @default(now()) @map("entrada_em")
+
+  @@index([empresaId, localId, produtoId, entradaEm])
+  @@index([movimentoId])
+  @@map("almox_camada")
+}
+
+/// Livro de movimentos — IMUTÁVEL. Correção = novo movimento de estorno.
+/// `quantidade` tem sinal (+ entrada, − saída).
+model AlmoxMovimento {
+  id               String   @id @default(uuid())
+  empresaId        String   @map("empresa_id")
+  numero           Int
+  localId          String   @map("local_id")
+  produtoId        String   @map("produto_id")
+  // ENTRADA_COMPRA | ENTRADA_DEVOLUCAO | ENTRADA_AJUSTE | SALDO_INICIAL |
+  // SAIDA_OP | SAIDA_REQUISICAO | SAIDA_SETOR | SAIDA_AJUSTE | SAIDA_PERDA |
+  // TRANSF_SAIDA | TRANSF_ENTRADA | ESTORNO
+  tipo             String   @db.VarChar(24)
+  quantidade       Decimal  @db.Decimal(14, 4)
+  custoMedio       Decimal  @default(0) @map("custo_medio") @db.Decimal(14, 6)
+  custoPeps        Decimal  @default(0) @map("custo_peps") @db.Decimal(14, 6)
+  valorMedio       Decimal  @default(0) @map("valor_medio") @db.Decimal(16, 4)
+  valorPeps        Decimal  @default(0) @map("valor_peps") @db.Decimal(16, 4)
+  saldoApos        Decimal  @map("saldo_apos") @db.Decimal(14, 4)
+  custoMedioApos   Decimal  @default(0) @map("custo_medio_apos") @db.Decimal(14, 6)
+  lote             String?  @db.VarChar(60)
+  validade         DateTime?
+  documento        String?  @db.VarChar(60)
+  fornecedorNome   String?  @map("fornecedor_nome") @db.VarChar(200)
+  ordemProducaoId  String?  @map("ordem_producao_id")
+  opNumero         Int?     @map("op_numero")
+  opReferencia     String?  @map("op_referencia") @db.VarChar(40)
+  requisicaoId     String?  @map("requisicao_id")
+  transferenciaId  String?  @map("transferencia_id")
+  setor            String?  @db.VarChar(80)
+  solicitanteNome  String?  @map("solicitante_nome") @db.VarChar(150)
+  usuarioId        String   @map("usuario_id")
+  usuarioNome      String   @map("usuario_nome") @db.VarChar(150)
+  observacao       String?  @db.Text
+  estornoDeId      String?  @map("estorno_de_id")
+  estornado        Boolean  @default(false)
+  criadoEm         DateTime @default(now()) @map("criado_em")
+
+  @@unique([empresaId, numero])
+  @@index([empresaId, produtoId, criadoEm])
+  @@index([empresaId, localId, criadoEm])
+  @@index([empresaId, ordemProducaoId])
+  @@index([empresaId, requisicaoId])
+  @@index([empresaId, criadoEm])
+  @@map("almox_movimento")
+}
+
+/// Requisição de material ao almoxarifado ("quem pediu, para qual OP").
+model AlmoxRequisicao {
+  id                String    @id @default(uuid())
+  empresaId         String    @map("empresa_id")
+  numero            Int
+  // PENDENTE | AGUARDANDO_APROVACAO | APROVADA | ATENDIDA | PARCIAL | REJEITADA | CANCELADA
+  status            String    @default("PENDENTE") @db.VarChar(24)
+  prioridade        String    @default("NORMAL") @db.VarChar(10)
+  setor             String?   @db.VarChar(80)
+  solicitanteId     String    @map("solicitante_id")
+  solicitanteNome   String    @map("solicitante_nome") @db.VarChar(150)
+  ordemProducaoId   String?   @map("ordem_producao_id")
+  opNumero          Int?      @map("op_numero")
+  opReferencia      String?   @map("op_referencia") @db.VarChar(40)
+  centroProducaoId  String?   @map("centro_producao_id")
+  centroNome        String?   @map("centro_nome") @db.VarChar(200)
+  necessarioEm      DateTime? @map("necessario_em")
+  justificativa     String?   @db.Text
+  exigeAprovacao    Boolean   @default(false) @map("exige_aprovacao")
+  motivoExigencia   String?   @map("motivo_exigencia") @db.VarChar(200)
+  valorEstimado     Decimal   @default(0) @map("valor_estimado") @db.Decimal(16, 4)
+  decididoPorId     String?   @map("decidido_por_id")
+  decididoPorNome   String?   @map("decidido_por_nome") @db.VarChar(150)
+  decididoEm        DateTime? @map("decidido_em")
+  motivoDecisao     String?   @map("motivo_decisao") @db.Text
+  atendidoPorId     String?   @map("atendido_por_id")
+  atendidoPorNome   String?   @map("atendido_por_nome") @db.VarChar(150)
+  atendidoEm        DateTime? @map("atendido_em")
+  criadoEm          DateTime  @default(now()) @map("criado_em")
+  atualizadoEm      DateTime  @updatedAt @map("atualizado_em")
+
+  itens AlmoxRequisicaoItem[]
+
+  @@unique([empresaId, numero])
+  @@index([empresaId, status])
+  @@index([empresaId, ordemProducaoId])
+  @@map("almox_requisicao")
+}
+
+model AlmoxRequisicaoItem {
+  id                  String          @id @default(uuid())
+  requisicaoId        String          @map("requisicao_id")
+  requisicao          AlmoxRequisicao @relation(fields: [requisicaoId], references: [id], onDelete: Cascade)
+  produtoId           String          @map("produto_id")
+  localId             String          @map("local_id")
+  quantidadeSolicitada Decimal        @map("quantidade_solicitada") @db.Decimal(14, 4)
+  quantidadeAprovada  Decimal?        @map("quantidade_aprovada") @db.Decimal(14, 4)
+  quantidadeAtendida  Decimal         @default(0) @map("quantidade_atendida") @db.Decimal(14, 4)
+  valorEstimado       Decimal         @default(0) @map("valor_estimado") @db.Decimal(16, 4)
+  observacao          String?         @db.VarChar(300)
+
+  @@index([requisicaoId])
+  @@index([produtoId])
+  @@map("almox_requisicao_item")
+}
