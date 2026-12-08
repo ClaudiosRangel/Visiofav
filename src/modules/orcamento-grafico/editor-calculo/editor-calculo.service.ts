@@ -435,6 +435,40 @@ function acabamentosDaFolha(
   })
 }
 
+/**
+ * Valores digitados na janela da impressão do plano (o resto segue a máquina): produção/hora troca a
+ * velocidade da faixa; entradas multiplicam as passagens; o tempo de acerto (min) troca o acerto total.
+ */
+export function aplicarImpressaoDigitada(params: ParamsOrcamento, imp: ImpressaoEntrada | undefined): void {
+  if (!imp) return
+  const m = params.maquinaImpressao as unknown as Record<string, unknown>
+  const ph = num(imp.producaoHora)
+  if (ph != null && ph > 0) m.velocidade = ph
+  const ent = num(imp.entradas)
+  if (ent != null && ent > 1) m.fatorOperacao = (Number(m.fatorOperacao) > 0 ? Number(m.fatorOperacao) : 1) * ent
+  const acerto = num(imp.tempoAcertoMin)
+  if (acerto != null && acerto >= 0) {
+    // Mesmo nº de cores que o motor usa no acerto (numCoresImpressao, senão as cores do plano).
+    const cores = Number(m.numCoresImpressao) > 0 ? Number(m.numCoresImpressao) : params.cores.length || 1
+    m.acertoPorCorMin = acerto > 0 ? acerto / cores : 0.0001
+    m.setupMinutos = 0
+  }
+}
+
+/** O que o cálculo usou na impressão do plano (mostrado na janela da impressão). */
+function impressaoCalculada(params: ParamsOrcamento, resultado: ResultadoOrcamento) {
+  const etapa = resultado.maquinas?.detalhePorEtapa?.[0]
+  const m = params.maquinaImpressao as unknown as Record<string, unknown>
+  return {
+    tiragem: params.quantidade,
+    folhas: num(resultado.encaixe?.folhasNecessarias),
+    producaoHora: num(m.velocidade),
+    entradas: 1,
+    tempoAcertoMin: etapa ? Math.round(Number(etapa.setupMin) * 100) / 100 : null,
+    tempoProducaoMin: etapa ? Math.round(Number(etapa.operacaoMin) * 100) / 100 : null,
+  }
+}
+
 /** "2x2" → 4; inválido → null. */
 export function pecasDaRepeticao(v: unknown): number | null {
   const m = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(String(v ?? ''))
@@ -651,7 +685,9 @@ export async function calcularFolhas(
       }),
     }
     const params = await montarParamsDoPlano(empresaId, input, plano)
+    aplicarImpressaoDigitada(params, imp)
     let resultado = rotularImpressaoComMaquina(calcularPlano(params), params)
+    ;(resultado as unknown as Record<string, unknown>).impressaoCalculada = imprime ? impressaoCalculada(params, resultado) : null
     ;(resultado as unknown as Record<string, unknown>).atividadesCalculadas = atividadesCalculadas(params, resultado)
     if (!imprime) resultado = semImpressao(resultado)
     resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
@@ -787,6 +823,8 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
         f.formatoFolhaAlturaMm,
       ),
       custoTotal: num(f.custoTotal),
+      // O que a impressão do plano usou (tiragem, produção/hora da faixa, acerto e produção em minutos).
+      impressaoCalculada: (f.resultadoCalculo as { impressaoCalculada?: unknown } | null)?.impressaoCalculada ?? null,
     })),
     atividades: atividades.map((a) => ({
       ...a,

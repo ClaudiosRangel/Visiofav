@@ -40,6 +40,10 @@ export interface ImpressaoEntrada {
   chapasQuantidade?: number | null
   chapasJogos?: number | null
   lavagens?: number | null
+  /** Digitados na janela da impressão (vazio = calculado pela máquina). */
+  producaoHora?: number | null
+  entradas?: number | null
+  tempoAcertoMin?: number | null
 }
 
 export interface TipoPlanoEntrada {
@@ -124,7 +128,7 @@ function folhaBase(t: TipoPlanoEntrada, papel: PapelFolha, s: SuporteEntrada, im
 }
 
 /** Campos da impressão que só existem no Editor (o item não tem): ficam como digitados. */
-const IMPRESSAO_DO_EDITOR = ['chapasQuantidade', 'chapasJogos', 'lavagens'] as const
+const IMPRESSAO_DO_EDITOR = ['chapasQuantidade', 'chapasJogos', 'lavagens', 'producaoHora', 'entradas', 'tempoAcertoMin'] as const
 
 /**
  * Plano único: a impressão do plano é a do item (cores, processo, máquina, tintas); do Editor ficam só

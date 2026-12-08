@@ -47,6 +47,10 @@ const impressaoSchema = z.object({
   chapasQuantidade: z.number().int().min(0).max(999).nullable().optional(),
   chapasJogos: z.number().int().min(0).max(99).nullable().optional(),
   lavagens: z.number().int().min(0).max(99).nullable().optional(),
+  // Janela da impressão no mesmo formato das demais máquinas (vazio = calculado).
+  producaoHora: z.number().positive().max(10_000_000).nullable().optional(),
+  entradas: z.number().int().min(1).max(99).nullable().optional(),
+  tempoAcertoMin: z.number().min(0).max(100_000).nullable().optional(),
 })
 const folhaSchema = z
   .object({

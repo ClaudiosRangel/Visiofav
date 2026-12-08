@@ -3,7 +3,22 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('../../../lib/prisma', () => ({ prisma: {} }))
 
 import { gerarFolhas, juntarImpressaoDoItem, type TipoPlanoEntrada } from './gerar-folhas'
-import { fatorOperacaoDigitado, pecasDaRepeticao } from './editor-calculo.service'
+import { aplicarImpressaoDigitada, fatorOperacaoDigitado, pecasDaRepeticao } from './editor-calculo.service'
+
+describe('janela da impressão: valores digitados', () => {
+  const params = () =>
+    ({ cores: [{}], maquinaImpressao: { velocidade: 8400, acertoPorCorMin: 25, setupMinutos: 0, numCoresImpressao: 4 } }) as never
+  it('nada digitado: máquina como está', () => {
+    const p = params()
+    aplicarImpressaoDigitada(p, { cores: '4x0', processoImpressao: null, coberturaTinta: null })
+    expect((p as { maquinaImpressao: unknown }).maquinaImpressao).toMatchObject({ velocidade: 8400, acertoPorCorMin: 25 })
+  })
+  it('produção/hora, entradas e acerto total (164 min com 4 cores = 41 por cor)', () => {
+    const p = params()
+    aplicarImpressaoDigitada(p, { cores: '4x0', processoImpressao: null, coberturaTinta: null, producaoHora: 7000, entradas: 2, tempoAcertoMin: 164 })
+    expect((p as { maquinaImpressao: unknown }).maquinaImpressao).toMatchObject({ velocidade: 7000, fatorOperacao: 2, acertoPorCorMin: 41, setupMinutos: 0 })
+  })
+})
 
 const tipoUnico = (p: Partial<TipoPlanoEntrada> = {}): TipoPlanoEntrada => ({
   planoId: null,
