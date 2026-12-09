@@ -108,6 +108,7 @@ import {
 import { converterOrcamentoEmPedido, ConversaoError } from './handoff-comercial/converter-orcamento.service'
 import { recalcularSelecoesDoItem } from './cadastros-graficos/recalculo-selecoes.service'
 import { obterConfigTemplate, TemplatePropostaError } from './template-proposta.service'
+import { camposPdfDosItens, montarItensProposta, resolverEnvioProposta } from './proposta-dados.service'
 import { enriquecerCnpj } from '../prospeccao/provider'
 import { verificarPermissaoComercial } from './permissoes-comercial.routes'
 import { copiarCalculo, CopiaCalculoError } from './calculo-grafico/calculo-copia.service'
@@ -5599,18 +5600,20 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     })
 
     // Buscar dados do cliente se houver clienteId
-    let clienteData: { nome: string; cnpj?: string | null; observacao?: string | null } = {
+    let clienteData: { nome: string; cnpj?: string | null; observacao?: string | null; email?: string | null } = {
       nome: orcamento.clienteNome || 'Cliente não informado',
     }
     if (orcamento.clienteId) {
       const cliente = await prisma.cliente.findFirst({
         where: { id: orcamento.clienteId, empresaId: user.empresaId },
-        select: { razaoSocial: true, cpfCnpj: true, observacao: true },
+        select: { razaoSocial: true, cpfCnpj: true, observacao: true, email: true },
       })
       if (cliente) {
-        clienteData = { nome: cliente.razaoSocial, cnpj: cliente.cpfCnpj, observacao: cliente.observacao ?? null }
+        clienteData = { nome: cliente.razaoSocial, cnpj: cliente.cpfCnpj, observacao: cliente.observacao ?? null, email: cliente.email ?? null }
       }
     }
+    // Itens reais do orçamento (descrição, tiragens e preços): o cabeçalho antigo fica vazio em orçamento com itens.
+    const propostaItens = await montarItensProposta(user.empresaId, id)
 
     const { gerarPropostaPdf } = await import('./orcamento-grafico-proposta-pdf.service')
 
@@ -5637,6 +5640,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         observacoes: orcamento.observacoes,
         criadoEm: orcamento.criadoEm,
         vendedorNome: vendedorNomeProposta,
+        ...(camposPdfDosItens(propostaItens, { prazoPagamento: (orcamento as any).prazoPagamento }) as object),
       },
       cliente: clienteData,
       empresa: {
@@ -5655,6 +5659,22 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     return reply.send(pdfBuffer)
   })
 
+  /**
+   * GET /api/orcamento-grafico/:id/proposta-envio
+   * Quem envia a proposta ao cliente (definido na solicitação do representante / Pedido-Proposta)
+   * e os e-mails do representante e do cliente, para a tela perguntar antes de enviar.
+   */
+  app.get('/:id/proposta-envio', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      return await resolverEnvioProposta(user.empresaId, id)
+    } catch (e: any) {
+      if (e?.statusCode === 404) return reply.status(404).send({ message: e.message })
+      throw e
+    }
+  })
+
   // ═══════════════════════════════════════════════════════════════════════════
   // ENVIAR PROPOSTA POR E-MAIL (POST /:id/enviar-email) — Task 10.3
   // ═══════════════════════════════════════════════════════════════════════════
@@ -5671,6 +5691,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       destinatario: z.string().email('E-mail de destino inválido'),
       mensagem: z.string().optional(),
       templateId: z.string().uuid().optional(),
+      /** Quem envia ao cliente: REPRESENTANTE (vai ao representante encaminhar) ou EMPRESA (direto ao cliente). */
+      envioPor: z.enum(['REPRESENTANTE', 'EMPRESA']).optional(),
     }).parse(request.body)
 
     const orcamento = await prisma.orcamentoGrafico.findFirst({
@@ -5707,16 +5729,17 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     })
 
     // Buscar dados do cliente
-    let clienteData: { nome: string; cnpj?: string | null; observacao?: string | null } = {
+    let clienteData: { nome: string; cnpj?: string | null; observacao?: string | null; email?: string | null } = {
       nome: orcamento.clienteNome || 'Cliente',
     }
     if (orcamento.clienteId) {
       const cliente = await prisma.cliente.findFirst({
         where: { id: orcamento.clienteId, empresaId: user.empresaId },
-        select: { razaoSocial: true, cpfCnpj: true, observacao: true },
+        select: { razaoSocial: true, cpfCnpj: true, observacao: true, email: true },
       })
-      if (cliente) clienteData = { nome: cliente.razaoSocial, cnpj: cliente.cpfCnpj, observacao: cliente.observacao ?? null }
+      if (cliente) clienteData = { nome: cliente.razaoSocial, cnpj: cliente.cpfCnpj, observacao: cliente.observacao ?? null, email: cliente.email ?? null }
     }
+    const propostaItens = await montarItensProposta(user.empresaId, id)
 
     // Gerar PDF
     const { gerarPropostaPdf } = await import('./orcamento-grafico-proposta-pdf.service')
@@ -5743,6 +5766,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         observacoes: orcamento.observacoes,
         criadoEm: orcamento.criadoEm,
         vendedorNome: vendedorNomeEmail,
+        ...(camposPdfDosItens(propostaItens, { prazoPagamento: (orcamento as any).prazoPagamento }) as object),
       },
       cliente: clienteData,
       empresa: {
@@ -5792,6 +5816,27 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
           contentType: 'application/pdf',
         }],
       })
+
+      // Registra a escolha e, quando o representante encaminha, avisa pela conversa do orçamento.
+      if (body.envioPor) {
+        try {
+          const envio = await resolverEnvioProposta(user.empresaId, id)
+          if (envio.pedidoPropostaId) {
+            await prisma.pedidoProposta.updateMany({ where: { id: envio.pedidoPropostaId, empresaId: user.empresaId }, data: { quemEnviaProposta: body.envioPor } })
+          }
+          if (envio.solicitacaoId) {
+            await prisma.solicitacaoOrcamentoRep.updateMany({ where: { id: envio.solicitacaoId, empresaId: user.empresaId }, data: { quemEnviaProposta: body.envioPor } })
+            if (body.envioPor === 'REPRESENTANTE') {
+              const { enviarDoComercial } = await import('../portal-rep/acompanhamento/mensagens.service')
+              const u = request.user as { id: string; nome?: string }
+              await enviarDoComercial(user.empresaId, envio.solicitacaoId, { tipo: 'COMERCIAL', autorId: u.id, nome: u.nome ?? 'Comercial' },
+                `A proposta nº ${orcamento.numero} foi enviada para o seu e-mail (${body.destinatario}). Por favor, encaminhe ao cliente.`)
+            }
+          }
+        } catch (e: any) {
+          console.error('[proposta] registro de quem envia falhou (ignorado):', e?.message)
+        }
+      }
 
       return { sucesso: true, message: `Proposta enviada para ${body.destinatario}` }
     } catch (err: any) {

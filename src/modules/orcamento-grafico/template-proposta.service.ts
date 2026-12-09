@@ -10,7 +10,16 @@
  * - CRUD: listar/criar/atualizar/excluir/definirDefault (default único em
  *   transação; não exclui o default).
  */
+import { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma'
+
+/**
+ * Templates LEGADOS de blocos (os desta tela): proposta, sem layout visual.
+ * Os templates do editor visual (layout_json preenchido, tipo ORCAMENTO/PROPOSTA)
+ * vivem na mesma tabela e têm o próprio "padrão"; sem este filtro, o padrão visual
+ * (config vazia) era escolhido e a proposta saía no layout genérico.
+ */
+const FILTRO_LEGADO = { tipo: 'PROPOSTA', layoutJson: { equals: Prisma.DbNull } } as never
 
 export interface TemplatePropostaConfig {
   // Estilo de renderização. PADRAO = layout genérico atual; WEGA = layout da
@@ -137,7 +146,7 @@ export async function obterConfigTemplate(
     return normalizarConfig(t.config)
   }
   const def = await prisma.templateProposta.findFirst({
-    where: { empresaId, isDefault: true },
+    where: { empresaId, isDefault: true, ...(FILTRO_LEGADO as object) },
     select: { config: true },
   })
   if (def) return normalizarConfig(def.config)
@@ -148,7 +157,7 @@ export async function obterConfigTemplate(
 
 export async function listarTemplates(empresaId: string) {
   return prisma.templateProposta.findMany({
-    where: { empresaId },
+    where: { empresaId, ...(FILTRO_LEGADO as object) },
     orderBy: [{ isDefault: 'desc' }, { nome: 'asc' }],
     select: { id: true, nome: true, isDefault: true, config: true, atualizadoEm: true },
   })
@@ -162,10 +171,10 @@ export async function criarTemplate(
   const tornarDefault = dados.isDefault === true
   return prisma.$transaction(async (tx) => {
     // Se não existe nenhum template ainda, o primeiro vira default por padrão.
-    const total = await tx.templateProposta.count({ where: { empresaId } })
+    const total = await tx.templateProposta.count({ where: { empresaId, ...(FILTRO_LEGADO as object) } })
     const isDefault = tornarDefault || total === 0
     if (isDefault) {
-      await tx.templateProposta.updateMany({ where: { empresaId, isDefault: true }, data: { isDefault: false } })
+      await tx.templateProposta.updateMany({ where: { empresaId, isDefault: true, ...(FILTRO_LEGADO as object) }, data: { isDefault: false } })
     }
     return tx.templateProposta.create({
       data: { empresaId, nome: dados.nome, isDefault, config: config as object },
@@ -195,7 +204,7 @@ export async function definirTemplateDefault(empresaId: string, id: string) {
   const atual = await prisma.templateProposta.findFirst({ where: { id, empresaId }, select: { id: true } })
   if (!atual) throw new TemplatePropostaError(404, 'Template de proposta não encontrado', 'TEMPLATE_NAO_ENCONTRADO')
   await prisma.$transaction([
-    prisma.templateProposta.updateMany({ where: { empresaId, isDefault: true }, data: { isDefault: false } }),
+    prisma.templateProposta.updateMany({ where: { empresaId, isDefault: true, ...(FILTRO_LEGADO as object) }, data: { isDefault: false } }),
     prisma.templateProposta.update({ where: { id }, data: { isDefault: true } }),
   ])
   return { id, isDefault: true }

@@ -501,7 +501,9 @@ function renderWega(doc: PDFKit.PDFDocument, ctx: RenderWegaCtx): void {
   doc.text('Assinatura do Cliente', left)
   doc.moveDown(1)
   doc.text('Atenciosamente,', left)
-  doc.text(config.textos.rodape || `${empresa.razaoSocial} Indústria de Embalagens`, left)
+  doc.text(config.textos.rodape || empresa.razaoSocial, left)
+  doc.moveDown(2.5)
+  doc.fontSize(9).font('Helvetica').text((empresa.razaoSocial || '').toUpperCase(), left)
 }
 
 /**
