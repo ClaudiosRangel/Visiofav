@@ -10,6 +10,7 @@ import {
   derivarInicial,
   calcularQuantidade,
   dataCivilBrasilia,
+  ContadorError,
   type DerivarInicialResultado,
 } from './contador-maquina.service'
 import { resolverPlanejadoDaEtapa, tiragemDaEtapa, type ContagemResolvida } from '../pcp/base-contagem.service'
@@ -456,7 +457,7 @@ export async function listarPainelCheckout(
           tiragem: tiragemDaEtapa(
             etapa.ordemProducao.observacoes,
             Number(etapa.quantidadePrevista) > 0 ? Number(etapa.quantidadePrevista) : Number(etapa.ordemProducao.quantidade) || 0,
-            etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+            (etapa as any).tiragemPrevista != null ? Number((etapa as any).tiragemPrevista) : etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
           ),
         },
         { quantidade: Number(etapa.ordemProducao.quantidade) || 0 },
@@ -1962,6 +1963,23 @@ export async function registrarApontamentoContador(
   // calcularQuantidade lança ContadorError(400) se final < inicial.
   const quantidade = calcularQuantidade(leituraInicial, dados.leituraFinal)
 
+  // Envio repetido (duplo toque, rede lenta, reenvio após erro): mesma etapa, mesmas leituras
+  // inicial e final em até 5 minutos = o MESMO apontamento. Devolve o já gravado, sem contar de novo.
+  const repetida = await prisma.leituraContador.findFirst({
+    where: {
+      empresaId, etapaOrdemProducaoId: etapaId, leituraInicial, leituraFinal: dados.leituraFinal,
+      dataHora: { gte: new Date(Date.now() - 5 * 60 * 1000) },
+    },
+    orderBy: { dataHora: 'desc' },
+  })
+  if (repetida) {
+    return {
+      apontamento: repetida.apontamentoEtapaId ? { id: repetida.apontamentoEtapaId } : null,
+      leituraInicial, leituraFinal: dados.leituraFinal, quantidade, resetDoDia: repetida.resetDoDia,
+      inicialAjustadaManualmente: usouManual, jaRegistrado: true,
+    }
+  }
+
   // Cria o apontamento de produção (reusa o caminho operacional existente,
   // que incrementa quantidadeProduzida da etapa).
   const apontamento = await apontarProducaoEtapa(etapaId, empresaId, {
@@ -1991,16 +2009,22 @@ export async function registrarApontamentoContador(
   // derivado (anterior) → o valor informado (novo) em LogLeituraContador, a
   // mesma tabela usada pela correção no ERP (seção 11 do steering).
   if (usouManual && leituraInicial !== inicialDerivada.leituraInicial) {
-    await prisma.logLeituraContador.create({
-      data: {
-        empresaId,
-        leituraContadorId: leitura.id,
-        campo: 'leituraInicial',
-        valorAnterior: inicialDerivada.leituraInicial,
-        valorNovo: leituraInicial,
-        usuarioId: dados.funcionarioId ?? null,
-      },
-    })
+    // Auditoria é complementar: o apontamento JÁ foi gravado. Uma falha aqui não pode
+    // virar "erro interno" na tela (o operador repetiria e o valor seria contado de novo).
+    try {
+      await prisma.logLeituraContador.create({
+        data: {
+          empresaId,
+          leituraContadorId: leitura.id,
+          campo: 'leituraInicial',
+          valorAnterior: inicialDerivada.leituraInicial,
+          valorNovo: leituraInicial,
+          usuarioId: dados.funcionarioId ?? null,
+        },
+      })
+    } catch (err) {
+      console.error('[Checkout] Falha ao registrar auditoria da leitura inicial (apontamento mantido):', err)
+    }
   }
 
   return { apontamento, leituraInicial, leituraFinal: dados.leituraFinal, quantidade, resetDoDia, inicialAjustadaManualmente: usouManual }

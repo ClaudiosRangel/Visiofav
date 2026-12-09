@@ -150,19 +150,12 @@ function pantonesDaOp(itens: Array<{ descricaoProduto: string; tipoMaterial: str
   return out.join(' · ')
 }
 
-export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
-  app.addHook('onRequest', authenticate)
-  app.addHook('preHandler', moduloGuard('PCP'))
-  // Acesso por menu (PCP > Permissões > Acesso a menus). Sem configuração = liberado, como os demais.
-  app.addHook('preHandler', async (request, reply) => {
-    const user = request.user as { id: string; empresaId: string; perfil?: string }
-    if (!(await verificarAcessoMenu(user.empresaId, user.id, user.perfil, MENU, 'visualizar'))) {
-      return reply.status(403).send({ message: 'Sem permissão para a Visão Geral da Programação.', code: 'PERMISSAO_NEGADA' })
-    }
-  })
-
-  /** Carrega tudo o que as 4 telas precisam (uma chamada, atualizada pelo front a cada minuto). */
-  async function carregar(empresaId: string, desde: Date, sim?: Simulacao) {
+/**
+ * Carrega a programação da empresa e calcula a agenda (o mesmo motor do Gantt). Fonte ÚNICA
+ * da previsão: usada pela Visão Geral e pelo painel de Programação, para as duas telas
+ * mostrarem exatamente as mesmas datas. `desde` só filtra OPs concluídas (consulta).
+ */
+export async function carregarProgramacao(empresaId: string, desde: Date, sim?: Simulacao) {
     const agora = new Date()
 
     const centrosDb = await prisma.centroProducao.findMany({
@@ -219,7 +212,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
             id: true, sequencia: true, descricao: true, status: true, posicaoFila: true, centroProducaoId: true,
             tempoSetupMinutos: true, tempoOperacaoCalculado: true, tempoEsperaMinutos: true,
             dataInicioReal: true, dataFimReal: true, quantidadePrevista: true, quantidadeProduzida: true, quantidadePerda: true,
-            agendaTravada: true, inicioAgendadoManual: true, velocidadeProgramada: true,
+            agendaTravada: true, inicioAgendadoManual: true, velocidadeProgramada: true, tiragemPrevista: true,
             plano: { select: { tiragem: true } },
           },
         },
@@ -240,7 +233,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
             quantidadeProduzida: Number(e.quantidadeProduzida) || 0,
             tempoOperacaoCalculado: Number(e.tempoOperacaoCalculado) || 0,
             velocidadeProgramada: velocidadeOs,
-            tiragemPlano: e.plano?.tiragem != null ? Number(e.plano.tiragem) : null,
+            tiragemPlano: e.tiragemPrevista != null ? Number(e.tiragemPrevista) : e.plano?.tiragem != null ? Number(e.plano.tiragem) : null,
             tiragemInformada: s?.tiragem ?? null,
           },
           c ? { velocidade: c.velocidadeNum, tempoPorVelocidade: !!c.tempoPorVelocidade } : null,
@@ -281,7 +274,20 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     const agenda = calcularAgenda(etapasAgenda, agora)
 
     return { agora, centros, centroMap, excecoesPorCentro, ops, clienteMap, produtoMap, agenda, prog }
-  }
+}
+
+export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
+  app.addHook('onRequest', authenticate)
+  app.addHook('preHandler', moduloGuard('PCP'))
+  // Acesso por menu (PCP > Permissões > Acesso a menus). Sem configuração = liberado, como os demais.
+  app.addHook('preHandler', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await verificarAcessoMenu(user.empresaId, user.id, user.perfil, MENU, 'visualizar'))) {
+      return reply.status(403).send({ message: 'Sem permissão para a Visão Geral da Programação.', code: 'PERMISSAO_NEGADA' })
+    }
+  })
+
+  const carregar = carregarProgramacao
 
   const desdeDe = (v?: string) => {
     const [ano, mes] = (v ?? `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`).split('-').map(Number)

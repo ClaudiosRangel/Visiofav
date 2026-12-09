@@ -268,6 +268,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
             sequenciaTravadaPorId: true,
             centroProducaoId: true,
             velocidadeProgramada: true,
+            tiragemPrevista: true,
             plano: { select: { tiragem: true } },
             centroProducao: {
               select: {
@@ -363,7 +364,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
             quantidadeProduzida: Number(etapa.quantidadeProduzida) || 0,
             tempoOperacaoCalculado: Number(etapa.tempoOperacaoCalculado) || 0,
             velocidadeProgramada: etapa.velocidadeProgramada != null ? Number(etapa.velocidadeProgramada) : null,
-            tiragemPlano: etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+            tiragemPlano: etapa.tiragemPrevista != null ? Number(etapa.tiragemPrevista) : etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
           },
           etapa.centroProducao
             ? { velocidade: etapa.centroProducao.velocidade != null ? Number(etapa.centroProducao.velocidade) : null, tempoPorVelocidade: etapa.centroProducao.tempoPorVelocidade }

@@ -1208,6 +1208,16 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
           observacao: logDataEntrega,
         },
       })
+      // Uma única programação de entrega pendente: ela acompanha a nova data (as duas formas de
+      // alterar a entrega ficam iguais). Com várias entregas parciais, cada uma é editada na aba Entregas.
+      const pendentes = await prisma.programacaoEntrega.findMany({
+        where: { ordemProducaoId: id, status: { not: 'EXPEDIDO' } },
+        select: { id: true },
+        take: 2,
+      })
+      if (pendentes.length === 1) {
+        await prisma.programacaoEntrega.update({ where: { id: pendentes[0].id }, data: { dataEntrega: data.dataEntregaPrevista } })
+      }
     }
     const camposAlterados = Object.keys(data)
       .filter(k => !['observacoes', 'dataEntregaPrevista', 'dataEntregaOriginal', 'vezesPostergada'].includes(k))

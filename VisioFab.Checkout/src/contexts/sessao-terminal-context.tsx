@@ -118,6 +118,9 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
   const router = useRouter()
   const [estado, setEstado] = useState<SessaoTerminalState>(ESTADO_VAZIO)
   const [tempoRestanteMs, setTempoRestanteMs] = useState(0)
+  // As telas só aparecem depois de restaurar a sessão salva no aparelho. Sem isso, ao
+  // atualizar a página a 1ª renderização via "sem sessão" e mandava o operador para o login.
+  const [restaurada, setRestaurada] = useState(false)
 
   const encerrarSessao = useCallback(() => {
     limparToken()
@@ -142,15 +145,20 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
   // sessão restaurada já expirou, encerra automaticamente.
   useEffect(() => {
     const restaurado = restaurarEstadoDoStorage()
-    if (!restaurado.expiraEm) return
+    if (!restaurado.expiraEm) {
+      setRestaurada(true)
+      return
+    }
 
     if (calcularTempoRestanteMs(restaurado.expiraEm) <= 0) {
+      setRestaurada(true)
       encerrarSessao()
       return
     }
 
     setEstado(restaurado)
     setTempoRestanteMs(calcularTempoRestanteMs(restaurado.expiraEm))
+    setRestaurada(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -188,7 +196,7 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
     [estado, tempoRestanteMs, estaAutenticado, iniciarSessao, encerrarSessao],
   )
 
-  return <SessaoTerminalContext.Provider value={value}>{children}</SessaoTerminalContext.Provider>
+  return <SessaoTerminalContext.Provider value={value}>{restaurada ? children : null}</SessaoTerminalContext.Provider>
 }
 
 /** Hook de acesso ao contexto da Sessão_Terminal. Deve ser usado dentro de `SessaoTerminalProvider`. */

@@ -23,6 +23,7 @@ import { getPermissoes, verificarPermissaoAcao, PermissoesPorProcesso } from './
 import { codigoDeposito } from '../deposito/deposito.routes'
 import { resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
 import { programacaoDaEtapa } from './tempo-programacao.service'
+import { carregarProgramacao } from './visao-geral-programacao.routes'
 import { montarResumoProducao } from './resumo-producao-op.service'
 
 const idSchema = z.object({ id: z.string().uuid() })
@@ -525,7 +526,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     const totalTiragem = tiragemDaEtapa(
       etapa.ordemProducao.observacoes,
       Number(etapa.quantidadePrevista) > 0 ? Number(etapa.quantidadePrevista) : qtdOp,
-      etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+      etapa.tiragemPrevista != null ? Number(etapa.tiragemPrevista) : etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
     )
 
     // Modo QTD_TIRAGEM: valida as DUAS somas (qtd e tiragem) — spec
@@ -562,6 +563,20 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       }
     }
 
+    // Base TIRAGEM: o usuário informou FOLHAS. Elas vão para a tiragem da parte; a quantidade
+    // (unidades) é a proporção correspondente da OP — antes as folhas iam para a quantidade.
+    // A última parte fecha a soma exata (sem perder unidade no arredondamento).
+    const qtdPorParte: number[] = body.partes.map((p) => p.quantidade)
+    if (body.base === 'TIRAGEM') {
+      let acumulado = 0
+      body.partes.forEach((p, i) => {
+        if (i === body.partes.length - 1) { qtdPorParte[i] = Math.max(0, Math.round((qtdOp - acumulado) * 10000) / 10000); return }
+        const q = totalTiragem > 0 ? Math.round(qtdOp * (p.quantidade / totalTiragem)) : 0
+        qtdPorParte[i] = q
+        acumulado += q
+      })
+    }
+
     // Remove a etapa original
     await prisma.etapaOrdemProducao.delete({ where: { id } })
 
@@ -589,7 +604,9 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       const rotuloParte =
         body.base === 'QTD_TIRAGEM'
           ? `${parte.quantidade} un / ${parte.tiragem} folhas`
-          : `${parte.quantidade} ${unidadeLabel}`
+          : body.base === 'TIRAGEM'
+            ? `${qtdPorParte[i]} un / ${parte.quantidade} folhas`
+            : `${parte.quantidade} ${unidadeLabel}`
 
       const nova = await prisma.etapaOrdemProducao.create({
         data: {
@@ -600,10 +617,10 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
           tempoSetupMinutos: Number(etapa.tempoSetupMinutos),
           tempoOperacaoCalculado: Math.round(Number(etapa.tempoOperacaoCalculado) * fracao * 100) / 100,
           tempoEsperaMinutos: Number(etapa.tempoEsperaMinutos),
-          quantidadePrevista: parte.quantidade,
-          // Tiragem prevista: só no modo QTD_TIRAGEM (spec pcp-desmembrar-qtd-e-
-          // tiragem); nas bases únicas permanece null (legado).
-          tiragemPrevista: body.base === 'QTD_TIRAGEM' ? parte.tiragem : null,
+          quantidadePrevista: qtdPorParte[i],
+          // Tiragem prevista (folhas): no QTD_TIRAGEM é a informada; na base TIRAGEM é o próprio
+          // valor da parte (folhas). Na base QUANTIDADE fica null (legado: deriva da quantidade).
+          tiragemPrevista: body.base === 'QTD_TIRAGEM' ? parte.tiragem : body.base === 'TIRAGEM' ? parte.quantidade : null,
           status: 'PENDENTE',
           observacaoOperador: parte.observacao || null,
         },
@@ -715,7 +732,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             tiragem: tiragemDaEtapa(
               etapa.ordemProducao?.observacoes,
               Number(etapa.quantidadePrevista) > 0 ? Number(etapa.quantidadePrevista) : Number(etapa.ordemProducao?.quantidade) || 0,
-              etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+              (etapa as any).tiragemPrevista != null ? Number((etapa as any).tiragemPrevista) : etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
             ),
           },
           { quantidade: Number(etapa.ordemProducao?.quantidade) || 0 },
@@ -2536,7 +2553,8 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
               tiragem: tiragemDaEtapa(
                 op.observacoes,
                 Number(etapaAtual.quantidadePrevista) > 0 ? Number(etapaAtual.quantidadePrevista) : quantidade,
-                (etapaAtual as any).plano?.tiragem != null ? Number((etapaAtual as any).plano.tiragem) : null,
+                (etapaAtual as any).tiragemPrevista != null ? Number((etapaAtual as any).tiragemPrevista)
+                  : (etapaAtual as any).plano?.tiragem != null ? Number((etapaAtual as any).plano.tiragem) : null,
               ),
             },
             { quantidade },
@@ -3213,7 +3231,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
                 tiragem: tiragemDaEtapa(
                   e.ordemProducao.observacoes,
                   Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(e.ordemProducao.quantidade),
-                  e.plano?.tiragem != null ? Number(e.plano.tiragem) : null,
+                  e.tiragemPrevista != null ? Number(e.tiragemPrevista) : e.plano?.tiragem != null ? Number(e.plano.tiragem) : null,
                 ),
               },
               { quantidade: Number(e.ordemProducao.quantidade) || 0 },
@@ -3245,9 +3263,13 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             // Tiragem: prioriza valor explícito do PDF, senão calcula Quantidade/Montagem
             tiragem: (() => {
               const obs = e.ordemProducao.observacoes || ''
-              const qtd = Number(e.quantidadePrevista) > 0 ? Number(e.quantidadePrevista) : Number(e.ordemProducao.quantidade)
-              // Prioridade 1: tiragem explícita do PDF (tag [Tiragem]) — ignorar se < 10 (erro de parse)
-              const matchTiragem = obs.match(/\[Tiragem\]\s*([\d.,]+)/)
+              // Parte desmembrada com tiragem própria (folhas): é a tiragem DESTA parte.
+              if (e.tiragemPrevista != null && Number(e.tiragemPrevista) > 0) return Number(e.tiragemPrevista)
+              const desmembrada = Number(e.quantidadePrevista) > 0
+              const qtd = desmembrada ? Number(e.quantidadePrevista) : Number(e.ordemProducao.quantidade)
+              // Prioridade 1: tiragem explícita do PDF (tag [Tiragem]) — ignorar se < 10 (erro de parse).
+              // Não vale para parte desmembrada (a tag é da OP inteira).
+              const matchTiragem = desmembrada ? null : obs.match(/\[Tiragem\]\s*([\d.,]+)/)
               if (matchTiragem) {
                 const val = parseFloat(matchTiragem[1].replace(/\./g, '').replace(',', '.'))
                 if (val >= 10) return val
@@ -3406,6 +3428,13 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     }
 
     const agora = new Date()
+    // Fonte única da previsão (mesma da Visão Geral da Programação). Só OPs em aberto.
+    let agendaUnica: Awaited<ReturnType<typeof carregarProgramacao>> | null = null
+    try {
+      agendaUnica = await carregarProgramacao(user.empresaId, new Date(Date.UTC(9999, 0, 1)))
+    } catch (err) {
+      console.error('[PCP] Painel: falha ao calcular a agenda única (usa cálculo local):', err)
+    }
     // Mapa de centroId → turno (do include que já fizemos)
     const turnoMap = new Map(centros.map(c => [c.id, c.turnoProducao || null]))
     const centroCadMap = new Map(centros.map(c => [c.id, c]))
@@ -3436,7 +3465,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             quantidadeProduzida: Number(original.quantidadeProduzida) || 0,
             tempoOperacaoCalculado: Number(original.tempoOperacaoCalculado) || 0,
             velocidadeProgramada: (original as any).velocidadeProgramada != null ? Number((original as any).velocidadeProgramada) : null,
-            tiragemPlano: original.plano?.tiragem != null ? Number(original.plano.tiragem) : null,
+            tiragemPlano: original.tiragemPrevista != null ? Number(original.tiragemPrevista) : original.plano?.tiragem != null ? Number(original.plano.tiragem) : null,
           },
           centroCad ? { velocidade: centroCad.velocidade != null ? Number(centroCad.velocidade) : null, tempoPorVelocidade: !!(centroCad as any).tempoPorVelocidade } : null,
           { quantidade: Number(original.ordemProducao.quantidade) || 0, observacoes: original.ordemProducao.observacoes },
@@ -3446,7 +3475,10 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
         ;(etapa as any).tempoTotalMinutos = tempoTotal
 
         if (tempoTotal <= 0) {
-          ;(etapa as any).dataPrevisaoConclusao = null
+          // Sem tempo cadastrado: a previsão é quando ela chega na vez (mesma data da Visão Geral).
+          const agendaZero = agendaUnica?.agenda.get(etapa.id)
+          ;(etapa as any).dataPrevisaoConclusao = agendaZero ? agendaZero.fimPrevisto : null
+          ;(etapa as any).inicioPrevisto = agendaZero?.inicioPrevisto ?? null
           ;(etapa as any).statusPrazo = null
           ;(etapa as any).tempoRestanteMin = null
           continue
@@ -3461,8 +3493,12 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
 
         ;(etapa as any).tempoRestanteMin = Math.round(minutosRestantes)
 
-        const dataPrevisao = calcularDataConclusao(relogio, minutosRestantes, turno)
+        // Previsão: a MESMA da Visão Geral / Gantt (motor de agenda com fila, processo e turno).
+        // O cálculo local (fila da máquina sem olhar o processo) fica só como reserva.
+        const agendaEtapa = agendaUnica?.agenda.get(etapa.id)
+        const dataPrevisao = agendaEtapa ? agendaEtapa.fimPrevisto : calcularDataConclusao(relogio, minutosRestantes, turno)
         ;(etapa as any).dataPrevisaoConclusao = dataPrevisao
+        ;(etapa as any).inicioPrevisto = agendaEtapa?.inicioPrevisto ?? null
 
         // Calcular statusPrazo comparando com dataEntregaPrevista
         if (etapa.dataEntrega) {

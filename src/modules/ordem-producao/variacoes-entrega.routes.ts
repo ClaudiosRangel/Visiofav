@@ -23,6 +23,42 @@ const programacaoSchema = z.object({
   observacao: z.string().optional().nullable(),
 })
 
+/**
+ * Data de entrega da OP = a da próxima programação de entrega ainda não expedida. Aplica o
+ * mesmo registro da alteração pelo cabeçalho: guarda a data original na 1ª mudança, conta as
+ * remarcações e grava log. Sem entregas pendentes, não mexe na OP.
+ */
+export async function sincronizarEntregaDaOp(opId: string, usuarioId: string) {
+  const op = await prisma.ordemProducao.findUnique({
+    where: { id: opId },
+    select: { id: true, status: true, dataEntregaPrevista: true, dataEntregaOriginal: true, vezesPostergada: true },
+  })
+  if (!op || ['CONCLUIDA', 'CANCELADA'].includes(op.status)) return
+  const proxima = await prisma.programacaoEntrega.findFirst({
+    where: { ordemProducaoId: opId, status: { not: 'EXPEDIDO' } },
+    orderBy: { dataEntrega: 'asc' },
+    select: { dataEntrega: true },
+  })
+  if (!proxima?.dataEntrega) return
+  const nova = new Date(proxima.dataEntrega)
+  const antiga = op.dataEntregaPrevista
+  if (antiga && new Date(antiga).toISOString().slice(0, 10) === nova.toISOString().slice(0, 10)) return
+  await prisma.ordemProducao.update({
+    where: { id: opId },
+    data: {
+      dataEntregaPrevista: nova,
+      dataEntregaOriginal: op.dataEntregaOriginal || antiga || nova,
+      vezesPostergada: (op.vezesPostergada || 0) + 1,
+    },
+  })
+  await prisma.logOrdemProducao.create({
+    data: {
+      ordemProducaoId: opId, statusAnterior: op.status, statusNovo: op.status, usuarioId,
+      observacao: `Data de entrega alterada pela programação de entrega: ${antiga ? new Date(antiga).toLocaleDateString('pt-BR') : '—'} → ${nova.toLocaleDateString('pt-BR')} (${(op.vezesPostergada || 0) + 1}ª alteração)`,
+    },
+  })
+}
+
 export async function variacoesEntregaRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('PCP'))
@@ -225,6 +261,12 @@ export async function variacoesEntregaRoutes(app: FastifyInstance) {
         ...(body.observacao !== undefined ? { observacao: body.observacao ?? null } : {}),
       },
     })
+
+    // Mudou a data: a entrega da OP (usada na Programação, Gantt e Visão Geral) passa a ser a
+    // da próxima entrega ainda não expedida — mesmo efeito de alterar a data no cabeçalho.
+    if (body.dataEntrega !== undefined) {
+      await sincronizarEntregaDaOp(id, user.id)
+    }
 
     return atualizada
   })

@@ -212,6 +212,26 @@ export default function PainelPage() {
     buscarPainel()
   }, [estaAutenticado, buscarPainel])
 
+  // Atualização automática: a Programação muda ao longo do dia (ordem da fila, OS novas,
+  // desmembramentos). O terminal ao lado da máquina relê a fila a cada 30 s e sempre que a
+  // tela volta a ficar visível — em silêncio (sem "carregando" e sem apagar a lista em erro).
+  useEffect(() => {
+    if (!estaAutenticado) return
+    const atualizarEmSilencio = () => {
+      if (document.visibilityState !== 'visible') return
+      checkoutApiClient.get<EtapaPainelCheckout[]>('/painel').then((r) => setEtapas(r.data)).catch(() => undefined)
+      checkoutApiClient.get<RcCheckout[]>('/rcs').then((r) => setRcs(r.data)).catch(() => undefined)
+    }
+    const id = setInterval(atualizarEmSilencio, 30000)
+    document.addEventListener('visibilitychange', atualizarEmSilencio)
+    window.addEventListener('focus', atualizarEmSilencio)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', atualizarEmSilencio)
+      window.removeEventListener('focus', atualizarEmSilencio)
+    }
+  }, [estaAutenticado])
+
   // Busca os dados da máquina (centro) da sessão — não-bloqueante.
   useEffect(() => {
     if (!estaAutenticado) return
