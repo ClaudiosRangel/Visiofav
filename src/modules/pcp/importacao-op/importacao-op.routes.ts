@@ -8,6 +8,7 @@ import { isGprintPdf, parseGprintPdf, DadosOpGprint } from './parsers/gprint-par
 import { getOpPdfPath, getOpsPdfDir, salvarOpPdf } from '../../../lib/storage'
 import { reordenarFilaAutomaticamente } from '../fila-ordenacao.service'
 import { capturarTravasDaOp, restaurarTravasDaOp, type TravaCapturada } from '../restaurar-travas.service'
+import { parseFormato, verificarFolhaNasMaquinas } from '../formato-maquina.service'
 import * as fs from 'fs'
 import * as path from 'path'
 
@@ -211,6 +212,23 @@ export async function importacaoOpRoutes(app: FastifyInstance) {
       ...(dados.observacoes.producao || []),
       ...(dados.observacoes.bobinas.map(b => `[Bobina] ${b}`) || []),
     ].join('\n')
+
+    // Formato da folha × máquina de cada etapa: bloqueia a abertura da OP (sem liberação) e
+    // orienta a trocar a máquina ou o formato. Folha = formato do plano da etapa; senão o da OP.
+    {
+      const bloqueios: string[] = []
+      for (const v of body.centrosVinculados ?? []) {
+        if (v.desmarcada || !v.centroProducaoId) continue
+        const et: any = (dados.etapas as any[])[v.indice]
+        const plano: any = et?.planoNome ? ((dados as any).planos ?? []).find((p: any) => p.nome === et.planoNome) : null
+        const folha = parseFormato(plano?.formato) ?? parseFormato(dados.observacoes.formatoPlano)
+        const erros = await verificarFolhaNasMaquinas(user.empresaId, folha, [v.centroProducaoId])
+        for (const e of erros) bloqueios.push(`Etapa "${et?.maquina ?? et?.nome ?? v.indice + 1}": ${e}`)
+      }
+      if (bloqueios.length) {
+        return reply.status(422).send({ message: [...new Set(bloqueios)].join(' '), code: 'FORMATO_FORA_DA_MAQUINA' })
+      }
+    }
 
     // Verificar se já existe OP com mesmo número — se sim, ATUALIZAR em vez de criar nova
     let op: any

@@ -5825,6 +5825,12 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "tempo_por_velocidade" BOOLEAN NOT NULL DEFAULT false`)
   console.log('✅ PCP Programação: velocidade_programada + tempo_por_velocidade')
 
+  // Formato mínimo/máximo da folha por máquina (bloqueio no orçamento e na OP). Aditivo.
+  for (const col of ['formato_min_largura_mm', 'formato_min_altura_mm', 'formato_max_largura_mm', 'formato_max_altura_mm']) {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "${col}" INTEGER`)
+  }
+  console.log('✅ PCP Centros: formato mínimo/máximo da folha')
+
   // Cenários salvos de simulação da programação (Visão Geral → Simular → Salvar).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "cenario_programacao" (
     "id" TEXT PRIMARY KEY,

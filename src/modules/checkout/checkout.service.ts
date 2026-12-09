@@ -452,6 +452,7 @@ export async function listarPainelCheckout(
           tipoProcessoCodigo: etapa.centroProducao?.tipoProcesso?.codigo ?? null,
           quantidadePrevista: Number(etapa.quantidadePrevista) || 0,
           quantidadeProduzida: Number(etapa.quantidadeProduzida) || 0,
+          tiragemPrevista: (etapa as any).tiragemPrevista != null ? Number((etapa as any).tiragemPrevista) : null,
         },
         {
           tiragem: tiragemDaEtapa(

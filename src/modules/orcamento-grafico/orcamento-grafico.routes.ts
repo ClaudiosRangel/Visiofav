@@ -5,6 +5,28 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { guardaSetorOrcamento } from './fluxo-operacao/fluxo-guard'
+import { verificarFolhaNasMaquinas } from '../pcp/formato-maquina.service'
+
+/**
+ * Formato da folha × máquinas do item/plano (impressão + máquinas dos acabamentos).
+ * Retorna a mensagem de bloqueio ou null. Sem folha ou sem limites cadastrados ⇒ null.
+ */
+async function bloqueioFormatoDoOrcamento(
+  empresaId: string,
+  largura: number | null | undefined,
+  altura: number | null | undefined,
+  maquinaId: string | null | undefined,
+  acabamentos: Array<{ acabamentoId?: string | null }> | null | undefined,
+): Promise<string | null> {
+  const l = Number(largura), a = Number(altura)
+  if (!(l > 0) || !(a > 0)) return null
+  const idsAcab = [...new Set((acabamentos ?? []).map((x) => x?.acabamentoId).filter((x): x is string => !!x))]
+  const centrosAcab = idsAcab.length
+    ? (await prisma.acabamentoGrafico.findMany({ where: { empresaId, id: { in: idsAcab } }, select: { centroProducaoId: true } })).map((x) => x.centroProducaoId)
+    : []
+  const erros = await verificarFolhaNasMaquinas(empresaId, { largura: l, altura: a }, [maquinaId, ...centrosAcab])
+  return erros.length ? erros.join(' ') : null
+}
 import { atualizarReformaDoOrcamento } from './reforma-tributaria-orcamento.service'
 import { exigirEtapasConcluidasParaLiberarPedidoVenda } from './fluxo-operacao/fluxo-pedido.service'
 import { FluxoOperacaoError } from './fluxo-operacao/fluxo-operacao.motor'
@@ -6211,6 +6233,11 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     const erroProduto = await validarProdutoGraficoDaEmpresa(user.empresaId, body.produtoGraficoId)
     if (erroProduto) return reply.status(422).send({ message: erroProduto })
+    // Folha (formato de corte) precisa caber na máquina de impressão e nas dos acabamentos.
+    const erroFormatoItemNovo = await bloqueioFormatoDoOrcamento(
+      user.empresaId, body.formatoCorteLarguraMm, body.formatoCorteAlturaMm, body.maquinaId, body.acabamentosRicos as any,
+    )
+    if (erroFormatoItemNovo) return reply.status(422).send({ message: erroFormatoItemNovo, code: 'FORMATO_FORA_DA_MAQUINA' })
     // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
     await completarPapelPeloSuporte(user.empresaId, body)
 
@@ -6730,6 +6757,11 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     // Preserva formato de corte/aproveitamento persistidos quando o body não traz.
     await preservarEngenhariaDoItem(body, itemId)
+    // Folha (formato de corte) precisa caber na máquina de impressão e nas dos acabamentos.
+    const erroFormatoItem = await bloqueioFormatoDoOrcamento(
+      user.empresaId, body.formatoCorteLarguraMm, body.formatoCorteAlturaMm, body.maquinaId, body.acabamentosRicos as any,
+    )
+    if (erroFormatoItem) return reply.status(422).send({ message: erroFormatoItem, code: 'FORMATO_FORA_DA_MAQUINA' })
     // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
     await completarPapelPeloSuporte(user.empresaId, body)
 
@@ -7687,6 +7719,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const erroTipoPlano = await validarTipoPlanoDaEmpresa(empresaId, body.tipoPlanoId)
     if (erroTipoPlano) return reply.status(422).send({ message: erroTipoPlano })
 
+    // Folha do plano (formato de corte) precisa caber nas máquinas do plano.
+    const erroFormatoPlanoNovo = await bloqueioFormatoDoOrcamento(
+      empresaId, body.formatoLarguraMm, body.formatoAlturaMm, body.maquinaId ?? (item as any).maquinaId, body.acabamentosRicos as any,
+    )
+    if (erroFormatoPlanoNovo) return reply.status(422).send({ message: erroFormatoPlanoNovo, code: 'FORMATO_FORA_DA_MAQUINA' })
+
     const precoItem = await precoKgPapelDoItem(item.papelId, empresaId)
     const inputBase = reconstruirInputBaseDoItem(item, precoItem)
 
@@ -7747,6 +7785,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     const erroTipoPlano = await validarTipoPlanoDaEmpresa(user.empresaId, body.tipoPlanoId)
     if (erroTipoPlano) return reply.status(422).send({ message: erroTipoPlano })
+
+    // Folha do plano (formato de corte) precisa caber nas máquinas do plano.
+    const erroFormatoPlano = await bloqueioFormatoDoOrcamento(
+      user.empresaId, body.formatoLarguraMm, body.formatoAlturaMm, body.maquinaId ?? (item as any).maquinaId, body.acabamentosRicos as any,
+    )
+    if (erroFormatoPlano) return reply.status(422).send({ message: erroFormatoPlano, code: 'FORMATO_FORA_DA_MAQUINA' })
 
     const precoItem = await precoKgPapelDoItem(item.papelId, user.empresaId)
     const inputBase = reconstruirInputBaseDoItem(item, precoItem)

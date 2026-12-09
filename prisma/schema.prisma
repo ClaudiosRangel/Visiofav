@@ -3129,6 +3129,12 @@ model CentroProducao {
   formatoFolhaLargura Int?     @map("formato_folha_largura") // mm
   formatoFolhaAltura  Int?     @map("formato_folha_altura") // mm
   pincaMm             Decimal? @map("pinca_mm") @db.Decimal(6, 2) // mm
+  // Formato mínimo e máximo da FOLHA aceita pela máquina (mm). Orçamento e OP bloqueiam folha
+  // fora desses limites (sem liberação). null = sem limite naquele lado.
+  formatoMinLarguraMm Int?     @map("formato_min_largura_mm")
+  formatoMinAlturaMm  Int?     @map("formato_min_altura_mm")
+  formatoMaxLarguraMm Int?     @map("formato_max_largura_mm")
+  formatoMaxAlturaMm  Int?     @map("formato_max_altura_mm")
   // OrÃ§amento GrÃ¡fico â€” Custo de TransformaÃ§Ã£o (paridade Calcgraf):
   // impressÃ£o offset = cores Ã— acertoPorCorMin + tempoSetupMin (ver
   // docs/calcgraf-custo-transformacao.md). Opcionais: ausentes â†’ setup legado.

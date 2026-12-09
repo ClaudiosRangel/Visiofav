@@ -57,6 +57,7 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 import { prisma } from '../../lib/prisma'
 import { proximoNumeroOp } from '../ordem-producao/ordem-producao.service'
 import { consumoMaterialOp } from './consumo-op.service'
+import { verificarFolhaNasMaquinas } from '../pcp/formato-maquina.service'
 
 // ============================================================================
 // TIPOS PÚBLICOS (design §4.4)
@@ -129,6 +130,33 @@ interface ResultadoCalculoLike {
   acabamentosCentros?: { detalhePorEtapa?: Array<{ etapa?: string; setupMin?: number; operacaoMin?: number; custo?: number }> }
 }
 
+/** Folhas do item (plano único) e dos planos × máquinas de impressão e de acabamento. */
+async function bloqueiosDeFormatoDoItem(
+  empresaId: string,
+  item: {
+    maquinaId?: string | null; formatoCorteLarguraMm?: unknown; formatoCorteAlturaMm?: unknown; acabamentosRicos?: unknown
+    planos?: Array<{ nome?: string; maquinaId?: string | null; formatoLarguraMm?: unknown; formatoAlturaMm?: unknown; acabamentosRicos?: unknown }>
+  },
+): Promise<string[]> {
+  const conjuntos: Array<{ largura: number; altura: number; maquinaId: string | null | undefined; acab: unknown }> = []
+  const planos = item.planos ?? []
+  if (planos.length) {
+    for (const p of planos) conjuntos.push({ largura: toNum(p.formatoLarguraMm), altura: toNum(p.formatoAlturaMm), maquinaId: p.maquinaId ?? item.maquinaId, acab: p.acabamentosRicos })
+  } else {
+    conjuntos.push({ largura: toNum(item.formatoCorteLarguraMm), altura: toNum(item.formatoCorteAlturaMm), maquinaId: item.maquinaId, acab: item.acabamentosRicos })
+  }
+  const erros: string[] = []
+  for (const c of conjuntos) {
+    if (!(c.largura > 0) || !(c.altura > 0)) continue
+    const idsAcab = Array.isArray(c.acab) ? [...new Set(c.acab.map((x: any) => x?.acabamentoId).filter((x: unknown): x is string => typeof x === 'string'))] : []
+    const centrosAcab = idsAcab.length
+      ? (await prisma.acabamentoGrafico.findMany({ where: { empresaId, id: { in: idsAcab } }, select: { centroProducaoId: true } })).map((x) => x.centroProducaoId)
+      : []
+    erros.push(...(await verificarFolhaNasMaquinas(empresaId, { largura: c.largura, altura: c.altura }, [c.maquinaId, ...centrosAcab])))
+  }
+  return [...new Set(erros)]
+}
+
 function lerResultado(json: unknown): ResultadoCalculoLike | null {
   if (!json || typeof json !== 'object') return null
   return json as ResultadoCalculoLike
@@ -181,6 +209,13 @@ export async function emitirOpDoCalculo(
   // Defesa extra de isolamento: o orçamento pai tem de ser da MESMA empresa.
   if (item.orcamento.empresaId !== empresaId) {
     throw new EmissaoOpError('Item de orçamento não encontrado para esta empresa.', 404)
+  }
+
+  // Formato da folha × máquinas: bloqueia a emissão (sem liberação) quando alguma folha do item
+  // ou dos planos não cabe na máquina de impressão ou nas dos acabamentos.
+  const bloqueiosFormato = await bloqueiosDeFormatoDoItem(empresaId, item as any)
+  if (bloqueiosFormato.length) {
+    throw new EmissaoOpError(`Não é possível emitir a OP. ${bloqueiosFormato.join(' ')}`, 422)
   }
 
   const avisos: string[] = []

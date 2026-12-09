@@ -29,6 +29,11 @@ const centroProducaoBodySchema = z.object({
   formatoFolhaLargura: z.number().int().min(0).optional().nullable(),
   formatoFolhaAltura: z.number().int().min(0).optional().nullable(),
   pincaMm: z.number().min(0).optional().nullable(),
+  // Formato mínimo e máximo da folha aceita (mm). Bloqueia orçamento e OP fora da faixa.
+  formatoMinLarguraMm: z.number().int().min(0).optional().nullable(),
+  formatoMinAlturaMm: z.number().int().min(0).optional().nullable(),
+  formatoMaxLarguraMm: z.number().int().min(0).optional().nullable(),
+  formatoMaxAlturaMm: z.number().int().min(0).optional().nullable(),
   // Orçamento Gráfico — Custo de Transformação (paridade Calcgraf):
   // impressão offset = cores × acertoPorCorMin + tempoSetupMin. Opcionais.
   acertoPorCorMin: z.number().min(0).optional().nullable(),
@@ -45,6 +50,12 @@ const centroProducaoBodySchema = z.object({
   modoContagem: z.enum(['QUANTIDADE', 'CONTADOR']).optional(),
   // Só relevante em CONTADOR: display reseta no início do 1º turno do dia.
   contadorZeraDiariamente: z.boolean().optional(),
+}).superRefine((b, ctx) => {
+  const par = (min?: number | null, max?: number | null, lado = '') => {
+    if (min && max && min > max) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Formato mínimo (${lado}) maior que o máximo` })
+  }
+  par(b.formatoMinLarguraMm, b.formatoMaxLarguraMm, 'largura')
+  par(b.formatoMinAlturaMm, b.formatoMaxAlturaMm, 'altura')
 })
 
 const listQuerySchema = z.object({
@@ -211,6 +222,10 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         formatoFolhaLargura: body.formatoFolhaLargura ?? undefined,
         formatoFolhaAltura: body.formatoFolhaAltura ?? undefined,
         pincaMm: body.pincaMm ?? undefined,
+        formatoMinLarguraMm: body.formatoMinLarguraMm || null,
+        formatoMinAlturaMm: body.formatoMinAlturaMm || null,
+        formatoMaxLarguraMm: body.formatoMaxLarguraMm || null,
+        formatoMaxAlturaMm: body.formatoMaxAlturaMm || null,
         acertoPorCorMin: body.acertoPorCorMin ?? undefined,
         tempoSetupMin: body.tempoSetupMin ?? undefined,
         disponivelProgramacao: body.disponivelProgramacao ?? true,
@@ -280,6 +295,11 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         formatoFolhaLargura: body.formatoFolhaLargura ?? null,
         formatoFolhaAltura: body.formatoFolhaAltura ?? null,
         pincaMm: body.pincaMm ?? null,
+        // Ausente no corpo = mantém (tela antiga não apaga os limites); 0/null = sem limite.
+        formatoMinLarguraMm: body.formatoMinLarguraMm === undefined ? centro.formatoMinLarguraMm : body.formatoMinLarguraMm || null,
+        formatoMinAlturaMm: body.formatoMinAlturaMm === undefined ? centro.formatoMinAlturaMm : body.formatoMinAlturaMm || null,
+        formatoMaxLarguraMm: body.formatoMaxLarguraMm === undefined ? centro.formatoMaxLarguraMm : body.formatoMaxLarguraMm || null,
+        formatoMaxAlturaMm: body.formatoMaxAlturaMm === undefined ? centro.formatoMaxAlturaMm : body.formatoMaxAlturaMm || null,
         acertoPorCorMin: body.acertoPorCorMin ?? null,
         tempoSetupMin: body.tempoSetupMin ?? null,
         disponivelProgramacao: body.disponivelProgramacao ?? centro.disponivelProgramacao,

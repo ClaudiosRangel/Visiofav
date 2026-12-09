@@ -10,7 +10,6 @@ import { isGprintPdf, parseGprintPdf } from './importacao-op/parsers/gprint-pars
 import { getOpPdfPath, carregarOpPdf } from '../../lib/storage'
 import { proximoNumeroOp } from '../ordem-producao/ordem-producao.service'
 import { reordenarFilaAutomaticamente } from './fila-ordenacao.service'
-import { tiragemDaEtapa } from './base-contagem.service'
 import { minutosDentroDoTurno } from './tempo-trabalhavel.service'
 import {
   iniciarEtapa,
@@ -21,9 +20,10 @@ import {
 } from './etapa-operacional.service'
 import { getPermissoes, verificarPermissaoAcao, PermissoesPorProcesso } from './permissoes-pcp.routes'
 import { codigoDeposito } from '../deposito/deposito.routes'
-import { resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
+import { baseContagem, resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
 import { programacaoDaEtapa } from './tempo-programacao.service'
 import { carregarProgramacao } from './visao-geral-programacao.routes'
+import { exigirEtapaNaMaquina, exigirEtapaNaMaquinaVarias, exigirFolhaNasMaquinas, folhaDaEtapa, FormatoMaquinaError } from './formato-maquina.service'
 import { montarResumoProducao } from './resumo-producao-op.service'
 
 const idSchema = z.object({ id: z.string().uuid() })
@@ -563,6 +563,14 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       }
     }
 
+    // Folha da OP precisa caber no formato de cada máquina das partes (bloqueio, sem liberação).
+    try {
+      await exigirEtapaNaMaquinaVarias(user.empresaId, id, body.partes.map((p) => p.centroProducaoId))
+    } catch (err) {
+      if (err instanceof FormatoMaquinaError) return reply.status(422).send({ message: err.message, code: err.code })
+      throw err
+    }
+
     // Base TIRAGEM: o usuário informou FOLHAS. Elas vão para a tiragem da parte; a quantidade
     // (unidades) é a proporção correspondente da OP — antes as folhas iam para a quantidade.
     // A última parte fecha a soma exata (sem perder unidade no arredondamento).
@@ -651,6 +659,157 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
   })
 
   // =========================================================================
+  // POST /api/pcp/etapas/:id/quebrar-em-producao — Quebra de etapa JÁ INICIADA.
+  // Lança a produção até o momento, encerra a etapa no que ela fez (nada se perde:
+  // apontamentos e leituras continuam nela) e o SALDO vira um novo split PENDENTE
+  // no FINAL da fila da máquina (a mesma, por padrão, ou outra escolhida).
+  // =========================================================================
+  app.post('/etapas/:id/quebrar-em-producao', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = idSchema.parse(request.params)
+
+    const { permitido } = await verificarPermissaoEtapa(user, id, 'podeDesmembrar')
+    if (!permitido) {
+      return reply.status(403).send({ message: 'Sem permissão para desmembrar etapas neste tipo de processo' })
+    }
+
+    const body = z.object({
+      quantidadeProduzida: z.number().min(0).default(0),
+      quantidadePerda: z.number().min(0).default(0),
+      centroProducaoId: z.string().uuid().optional(),
+      observacao: z.string().max(500).optional(),
+    }).parse(request.body ?? {})
+
+    const etapa = await prisma.etapaOrdemProducao.findFirst({
+      where: { id, ordemProducao: { empresaId: user.empresaId } },
+      include: {
+        ordemProducao: { select: { quantidade: true, observacoes: true, status: true } },
+        plano: { select: { tiragem: true } },
+        centroProducao: { select: { codigo: true, descricao: true, tipoProcesso: { select: { codigo: true } } } },
+      },
+    })
+    if (!etapa) return reply.status(404).send({ message: 'Etapa não encontrada' })
+    if (!['EM_ANDAMENTO', 'PAUSADA'].includes(etapa.status)) {
+      return reply.status(400).send({ message: 'A quebra em produção vale só para etapa iniciada (em andamento ou pausada)' })
+    }
+    if (await recusarSeTravadaSemPermissao(user, etapa, reply, 'quebrar a etapa')) return
+
+    const destinoId = body.centroProducaoId || etapa.centroProducaoId
+    if (!destinoId) return reply.status(400).send({ message: 'Informe a máquina do saldo' })
+    const destino = await prisma.centroProducao.findFirst({
+      where: { id: destinoId, empresaId: user.empresaId },
+      select: { id: true, codigo: true, descricao: true },
+    })
+    if (!destino) return reply.status(404).send({ message: 'Máquina do saldo não encontrada' })
+    if (destinoId !== etapa.centroProducaoId) {
+      try {
+        await exigirEtapaNaMaquina(user.empresaId, id, destinoId)
+      } catch (err) {
+        if (err instanceof FormatoMaquinaError) return reply.status(422).send({ message: err.message, code: err.code })
+        throw err
+      }
+    }
+
+    // Totais da etapa (unidades e folhas) e base de contagem do processo.
+    const base = baseContagem(etapa.centroProducao?.tipoProcesso?.codigo ?? null)
+    const qtdTotal = Number(etapa.quantidadePrevista) > 0 ? Number(etapa.quantidadePrevista) : Number(etapa.ordemProducao.quantidade)
+    const tirTotal = tiragemDaEtapa(
+      etapa.ordemProducao.observacoes,
+      qtdTotal,
+      etapa.tiragemPrevista != null ? Number(etapa.tiragemPrevista) : etapa.plano?.tiragem != null ? Number(etapa.plano.tiragem) : null,
+    )
+    const planejadoBase = base === 'TIRAGEM' ? tirTotal : qtdTotal
+    const produzidoBase = Number(etapa.quantidadeProduzida) + body.quantidadeProduzida
+    const saldoBase = Math.round((planejadoBase - produzidoBase) * 10000) / 10000
+    const unidade = base === 'TIRAGEM' ? 'folhas' : 'un'
+    if (!(planejadoBase > 0) || saldoBase <= 0) {
+      return reply.status(400).send({
+        message: `Não há saldo para quebrar: produzido ${produzidoBase} de ${planejadoBase} ${unidade}. Conclua a etapa.`,
+      })
+    }
+
+    // 1) Lança a produção até o momento (fica na etapa original).
+    if (body.quantidadeProduzida > 0 || body.quantidadePerda > 0) {
+      await apontarProducao(id, user.empresaId, {
+        quantidadeProduzida: body.quantidadeProduzida,
+        quantidadePerda: body.quantidadePerda,
+        observacao: 'Produção até a quebra',
+      })
+    }
+
+    // 2) Divide unidades/folhas/tempo entre o feito e o saldo.
+    const fracaoSaldo = saldoBase / planejadoBase
+    const saldoQtd = base === 'TIRAGEM' ? Math.round(qtdTotal * fracaoSaldo) : saldoBase
+    const saldoTir = base === 'TIRAGEM' ? saldoBase : Math.round(tirTotal * fracaoSaldo)
+    const tempoOp = Number(etapa.tempoOperacaoCalculado)
+
+    const ultima = await prisma.etapaOrdemProducao.aggregate({
+      where: { centroProducaoId: destinoId, status: { in: ['PENDENTE', 'EM_ANDAMENTO', 'PAUSADA'] }, ordemProducao: { empresaId: user.empresaId } },
+      _max: { posicaoFila: true },
+    })
+    const descricaoBase = etapa.descricao.replace(/\s*\[saldo[^\]]*\]$/i, '')
+    const rotulo = base === 'TIRAGEM' ? `${saldoTir} folhas / ${saldoQtd} un` : `${saldoQtd} un / ${saldoTir} folhas`
+
+    // 3) Cria o saldo no final da fila (mesma sequência do roteiro: o próximo processo continua esperando por ele).
+    const saldo = await prisma.etapaOrdemProducao.create({
+      data: {
+        ordemProducaoId: etapa.ordemProducaoId,
+        sequencia: etapa.sequencia,
+        descricao: `${descricaoBase} [saldo ${rotulo}]`.slice(0, 200),
+        centroProducaoId: destinoId,
+        recursoId: etapa.recursoId,
+        planoId: etapa.planoId,
+        planosNomes: etapa.planosNomes,
+        tipoColagem: etapa.tipoColagem,
+        tempoSetupMinutos: Number(etapa.tempoSetupMinutos),
+        tempoOperacaoCalculado: Math.round(tempoOp * fracaoSaldo * 100) / 100,
+        tempoEsperaMinutos: Number(etapa.tempoEsperaMinutos),
+        velocidadeProgramada: etapa.velocidadeProgramada,
+        quantidadePrevista: saldoQtd,
+        tiragemPrevista: saldoTir,
+        status: 'PENDENTE',
+        posicaoFila: (ultima._max.posicaoFila ?? 0) + 1,
+        observacaoOperador: body.observacao || null,
+      },
+    })
+
+    // 4) Ajusta a etapa original para o que ela fez e encerra.
+    await prisma.etapaOrdemProducao.update({
+      where: { id },
+      data: {
+        quantidadePrevista: Math.max(0, Math.round((qtdTotal - saldoQtd) * 10000) / 10000),
+        tiragemPrevista: Math.max(0, Math.round((tirTotal - saldoTir) * 10000) / 10000),
+        tempoOperacaoCalculado: Math.round(tempoOp * (1 - fracaoSaldo) * 100) / 100,
+      },
+    })
+    try {
+      await concluirEtapa(id, user.empresaId, user.id)
+    } catch (err) {
+      // Não deixa o saldo órfão se o encerramento falhar.
+      await prisma.etapaOrdemProducao.delete({ where: { id: saldo.id } }).catch(() => undefined)
+      throw err
+    }
+
+    await prisma.logOrdemProducao.create({
+      data: {
+        ordemProducaoId: etapa.ordemProducaoId,
+        statusAnterior: etapa.ordemProducao.status,
+        statusNovo: etapa.ordemProducao.status,
+        usuarioId: user.id,
+        observacao:
+          `Quebra em produção da etapa "${descricaoBase}" (${etapa.centroProducao?.codigo ?? 'sem centro'}): ` +
+          `produzido ${produzidoBase} de ${planejadoBase} ${unidade}; saldo ${rotulo} no final da fila de ${destino.codigo} - ${destino.descricao}.`,
+      },
+    })
+
+    return reply.status(201).send({
+      message: `Etapa quebrada: saldo de ${rotulo} no final da fila de ${destino.codigo}`,
+      etapaOriginalId: id,
+      saldo: { id: saldo.id, centroProducaoId: destinoId, quantidade: saldoQtd, tiragem: saldoTir, posicaoFila: saldo.posicaoFila },
+    })
+  })
+
+  // =========================================================================
   // DELETE /api/pcp/etapas/:id/reverter-parte — Remove parte desmembrada e soma qtd na irmã
   // =========================================================================
   app.delete('/etapas/:id/reverter-parte', async (request, reply) => {
@@ -716,6 +875,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       select: {
         quantidadePrevista: true,
         quantidadeProduzida: true,
+        tiragemPrevista: true,
         centroProducao: { select: { tipoProcesso: { select: { codigo: true } } } },
         plano: { select: { tiragem: true } },
         ordemProducao: { select: { quantidade: true, observacoes: true } },
@@ -727,6 +887,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             tipoProcessoCodigo: etapa.centroProducao?.tipoProcesso?.codigo ?? null,
             quantidadePrevista: Number(etapa.quantidadePrevista) || 0,
             quantidadeProduzida: Number(etapa.quantidadeProduzida) || 0,
+            tiragemPrevista: (etapa as any).tiragemPrevista != null ? Number((etapa as any).tiragemPrevista) : null,
           },
           {
             tiragem: tiragemDaEtapa(
@@ -1478,6 +1639,14 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     })
     if (!centro) return reply.status(404).send({ message: 'Centro de destino não encontrado' })
 
+    // Folha da OP precisa caber no formato da máquina destino (bloqueio, sem liberação).
+    try {
+      await exigirEtapaNaMaquina(user.empresaId, id, body.centroProducaoId)
+    } catch (err) {
+      if (err instanceof FormatoMaquinaError) return reply.status(422).send({ message: err.message, code: err.code })
+      throw err
+    }
+
     const centroOrigemId = etapa.centroProducaoId
     const centroOrigem = centroOrigemId
       ? await prisma.centroProducao.findFirst({ where: { id: centroOrigemId, empresaId: user.empresaId }, select: { codigo: true, descricao: true } })
@@ -1785,6 +1954,14 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       include: { itens: { where: { tipoMaterial: 'PAPEL' }, take: 1 } },
     })
     if (!op) return reply.status(404).send({ message: `OP #${body.opNumero} não encontrada` })
+
+    // Folha da OP precisa caber no formato da máquina escolhida (bloqueio, sem liberação).
+    try {
+      await exigirFolhaNasMaquinas(user.empresaId, folhaDaEtapa(null, op.observacoes), [body.centroProducaoId])
+    } catch (err) {
+      if (err instanceof FormatoMaquinaError) return reply.status(422).send({ message: err.message, code: err.code })
+      throw err
+    }
 
     const descricaoEtapa = body.descricao ? `[MANUAL] ${body.descricao}` : `[MANUAL] Lançamento manual - OP #${body.opNumero}`
 
@@ -2548,6 +2725,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
               tipoProcessoCodigo: (etapaAtual as any).centroProducao?.tipoProcesso?.codigo ?? null,
               quantidadePrevista: Number(etapaAtual.quantidadePrevista) || 0,
               quantidadeProduzida,
+              tiragemPrevista: (etapaAtual as any).tiragemPrevista != null ? Number((etapaAtual as any).tiragemPrevista) : null,
             },
             {
               tiragem: tiragemDaEtapa(
@@ -2783,7 +2961,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     // Validar que a etapa pertence à empresa do usuário
     const etapa = await prisma.etapaOrdemProducao.findFirst({
       where: { id, ordemProducao: { empresaId: user.empresaId } },
-      select: { id: true, status: true },
+      select: { id: true, status: true, centroProducaoId: true },
     })
 
     if (!etapa) return reply.status(404).send({ message: 'Etapa não encontrada' })
@@ -2796,6 +2974,15 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
         where: { id: body.centroProducaoId, empresaId: user.empresaId },
       })
       if (!centro) return reply.status(400).send({ message: 'Centro de produção inválido' })
+      // Trocou a máquina: a folha da OP precisa caber no formato da nova (bloqueio).
+      if (body.centroProducaoId !== etapa.centroProducaoId) {
+        try {
+          await exigirEtapaNaMaquina(user.empresaId, id, body.centroProducaoId)
+        } catch (err) {
+          if (err instanceof FormatoMaquinaError) return reply.status(422).send({ message: err.message, code: err.code })
+          throw err
+        }
+      }
       updateData.centroProducaoId = body.centroProducaoId
     }
     if (body.tempoSetupMinutos !== undefined) updateData.tempoSetupMinutos = body.tempoSetupMinutos
@@ -3224,6 +3411,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
                 tipoProcessoCodigo: centro.tipoProcesso?.codigo ?? null,
                 quantidadePrevista: Number(e.quantidadePrevista) || 0,
                 quantidadeProduzida: Number(e.quantidadeProduzida) || 0,
+                tiragemPrevista: (e as any).tiragemPrevista != null ? Number((e as any).tiragemPrevista) : null,
               },
               {
                 // Tiragem efetiva: plano → tag [Tiragem] → Qtd/Montagem → Qtd.

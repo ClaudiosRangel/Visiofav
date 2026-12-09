@@ -53,6 +53,8 @@ export interface EtapaLike {
   quantidadePrevista: number
   /** Dado bruto apontado — NUNCA convertido em função da base (R3). */
   quantidadeProduzida: number
+  /** Folhas previstas da parte (desmembramento por tiragem / saldo de quebra). Vale na base TIRAGEM. */
+  tiragemPrevista?: number | null
 }
 
 export interface ContagemResolvida {
@@ -155,7 +157,11 @@ export function resolverPlanejadoDaEtapa(
   const qtdOp = naoNegativo(op?.quantidade)
 
   let planejado: number
-  if (prevista > 0) {
+  const tiragemPrevista = naoNegativo(etapa.tiragemPrevista ?? 0)
+  if (base === 'TIRAGEM' && tiragemPrevista > 0) {
+    // Parte com folhas próprias (desmembramento por tiragem ou saldo de quebra).
+    planejado = tiragemPrevista
+  } else if (prevista > 0) {
     // Desmembramento: a parte define o planejado, independentemente da base.
     planejado = prevista
   } else if (base === 'UNIDADE') {
