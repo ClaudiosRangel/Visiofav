@@ -7362,7 +7362,33 @@ async function migrarCatalogoComercialItens() {
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_autor_tipo_lida_em_idx" ON "mensagem_pedido_rep"("empresa_id","autor_tipo","lida_em")`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
-  console.log('✅ Catálogo comercial N:N + chat representante x Comercial + quem envia a proposta')
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "dados_programacao_op" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "orcamento_item_id" TEXT NOT NULL,
+    "prioridade" VARCHAR(10) NOT NULL DEFAULT 'NORMAL',
+    "data_entrega" TIMESTAMP(3),
+    "entregas" JSONB,
+    "tipo_op" VARCHAR(12),
+    "faca_situacao" VARCHAR(14) NOT NULL DEFAULT 'NAO_INFORMADA',
+    "numero_matriz" VARCHAR(80),
+    "cartao_situacao" VARCHAR(14) NOT NULL DEFAULT 'NAO_INFORMADO',
+    "cartao_descricao" VARCHAR(200),
+    "cartao_kg_estoque" DECIMAL(14,2),
+    "cartao_kg_encomendado" DECIMAL(14,2),
+    "cartao_origem" VARCHAR(8) NOT NULL DEFAULT 'MANUAL',
+    "cartao_consultado_em" TIMESTAMP(3),
+    "excedente_perc" DECIMAL(6,2),
+    "op_reserva" BOOLEAN NOT NULL DEFAULT false,
+    "tipo_colagem" VARCHAR(100),
+    "observacoes" TEXT,
+    "atualizado_por_id" TEXT,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "dados_programacao_op_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "dados_programacao_op_empresa_id_orcamento_item_id_key" ON "dados_programacao_op"("empresa_id","orcamento_item_id")`)
+  console.log('✅ Catálogo comercial N:N + chat representante x Comercial + quem envia a proposta + dados de programação da OP')
 }
 
 /**

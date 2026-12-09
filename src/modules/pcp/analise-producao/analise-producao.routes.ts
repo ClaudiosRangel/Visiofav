@@ -11,6 +11,7 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { authenticate } from '../../../middleware/authenticate'
 import { verificarEstoqueOp } from './verificacao-estoque.service'
+import { classificarOrigemOp, filtroOrigemVizor } from '../origem-op'
 import { criarReservasOp, cancelarReservasOp } from './reserva-producao.service'
 import { calcularDataEntrega } from './calculo-data-entrega.service'
 import { gerarSugestoesCompra, listarSugestoesCompra } from './sugestao-compra.service'
@@ -314,7 +315,9 @@ export async function analiseProducaoRoutes(app: FastifyInstance) {
       const ops = await prisma.ordemProducao.findMany({
         where: {
           empresaId: user.empresaId,
-          origemImportacao: { not: 'PDF_GPRINT' },
+          // Só OPs que nasceram no Vizor (inclui avulsa, manual e sem origem). Antes era `not PDF_GPRINT`,
+          // o que listava como "nativas" as OPs sincronizadas do Calcgraf pelo agente.
+          ...filtroOrigemVizor(),
           status: { notIn: ['CANCELADA'] },
         },
         select: {
@@ -347,6 +350,7 @@ export async function analiseProducaoRoutes(app: FastifyInstance) {
           quantidade: Number(op.quantidade),
           unidadeMedida: op.unidadeMedida,
           origemImportacao: op.origemImportacao,
+          origem: classificarOrigemOp(op.origemImportacao),
           dataEntregaPrevista: op.dataEntregaPrevista?.toISOString() ?? null,
           clienteNome: clienteTag ?? null,
           produtoNome: produtoTag ?? null,

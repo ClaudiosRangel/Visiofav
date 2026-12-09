@@ -25,6 +25,7 @@ import { programacaoDaEtapa } from './tempo-programacao.service'
 import { carregarProgramacao } from './visao-geral-programacao.routes'
 import { exigirEtapaNaMaquina, exigirEtapaNaMaquinaVarias, exigirFolhaNasMaquinas, folhaDaEtapa, FormatoMaquinaError } from './formato-maquina.service'
 import { montarResumoProducao } from './resumo-producao-op.service'
+import { classificarOrigemOp } from './origem-op'
 
 const idSchema = z.object({ id: z.string().uuid() })
 
@@ -3380,6 +3381,8 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
                 : null,
             isManual: e.descricao.includes('[MANUAL]') || e.descricao.startsWith('Lançamento manual'),
             isAvulsa: e.ordemProducao.origemImportacao === 'AVULSA',
+            // Origem da OP (Vizor x Calcgraf): o front mostra um selo ao lado do nº da OP.
+            origem: classificarOrigemOp(e.ordemProducao.origemImportacao),
             // Plano/componente (TAMPA/CAIXA ou FRENTE/COSTA). null = sem plano.
             // Carrega os dados do plano (tiragem/material/gramatura/peso) que
             // o frontend usa nos subitens — cada plano mostra o SEU cartão.

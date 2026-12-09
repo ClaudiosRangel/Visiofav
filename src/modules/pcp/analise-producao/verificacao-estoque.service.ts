@@ -65,7 +65,7 @@ export interface ResultadoVerificacaoEstoque {
  * Calcula o saldo físico e reservado de um produto, combinando WMS (SaldoEndereco)
  * e ERP (Estoque). Prioriza o WMS quando há saldo endereçado; senão usa o ERP.
  */
-async function calcularSaldo(
+export async function calcularSaldo(
   empresaId: string,
   produtoId: string,
   opIdAtual?: string,

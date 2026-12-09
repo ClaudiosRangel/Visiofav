@@ -18,6 +18,7 @@ import { verificarAcessoMenu } from '../pcp/permissoes-pcp.routes'
 import { gerarOpPdf } from './op-pdf-gerado.service'
 import { cancelarReservasOp, consumirReservasOp, criarReservasOp } from '../pcp/analise-producao/reserva-producao.service'
 import { verificarEstoqueOp } from '../pcp/analise-producao/verificacao-estoque.service'
+import { classificarOrigemOp } from '../pcp/origem-op'
 
 /**
  * Extrai o nome do cliente salvo na tag [Cliente] das observações da OP.
@@ -277,6 +278,8 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
       percentualConcluido: Number(op.quantidade) > 0
         ? Math.min(100, Math.round((Number(op.quantidadeProduzida) / Number(op.quantidade)) * 100))
         : 0,
+      // Vizor x Calcgraf (ver pcp/origem-op.ts)
+      origem: classificarOrigemOp(op.origemImportacao),
     }))
 
     return { data: dataComPercentual, total, page: query.page, limit: query.limit }
@@ -418,7 +421,7 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
       ? `${produto.codigo} - ${produto.nome}`
       : (extrairProdutoObs(op.observacoes) || 'Produto não vinculado')
 
-    return { ...op, produtoNome, clienteNome, percentualConcluido, transicoesPermitidas: getTransicoesPermitidas(op.status) }
+    return { ...op, origem: classificarOrigemOp(op.origemImportacao), produtoNome, clienteNome, percentualConcluido, transicoesPermitidas: getTransicoesPermitidas(op.status) }
   })
 
   // =========================================================================
@@ -502,7 +505,7 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
     eventos.push({
       tipo: 'criacao',
       data: op.criadoEm.toISOString(),
-      titulo: `OP criada${op.origemImportacao === 'PDF_GPRINT' ? ' (importação PDF GPrint)' : op.origemImportacao === 'AVULSA' ? ' (avulsa)' : ''}`,
+      titulo: `OP criada${op.origemImportacao === 'PDF_GPRINT' ? ' (importação PDF GPrint)' : op.origemImportacao === 'AGENTE_CALCGRAF' ? ' (sincronizada do Calcgraf)' : op.origemImportacao === 'AVULSA' ? ' (avulsa)' : classificarOrigemOp(op.origemImportacao).nasceuNoVizor ? ' (no Vizor)' : ''}`,
       descricao: null,
       usuario: null,
       cor: 'blue',
@@ -590,6 +593,7 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
         numero: op.referenciaExterna || String(op.numero),
         status: op.status,
         origemImportacao: op.origemImportacao,
+        origem: classificarOrigemOp(op.origemImportacao),
       },
       eventos,
       totalEventos: eventos.length,
@@ -1102,6 +1106,7 @@ export async function ordemProducaoRoutes(app: FastifyInstance) {
         clienteId: op.clienteId,
         lote: op.lote,
         percentualConcluido: percentual,
+        origem: classificarOrigemOp(op.origemImportacao),
       }
 
       if (colunas[op.status]) {

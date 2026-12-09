@@ -7,6 +7,7 @@ import { calcularAgenda, type EtapaAgenda } from './timeline-agenda.service'
 import { programacaoDaEtapa } from './tempo-programacao.service'
 import { getPermissoes, verificarPermissaoAcao } from './permissoes-pcp.routes'
 import { extrairLinhaObs, type LinhaProduto } from './linha-produto.service'
+import { classificarOrigemOp, type OrigemOp } from './origem-op'
 
 const idSchema = z.object({ id: z.string().uuid() })
 
@@ -104,6 +105,8 @@ interface OpTimeline {
   // Linha de Produto (tag [Linha] do PDF) — o front usa para colorir as barras
   // quando a OP não tem cor personalizada. null = OP sem a informação.
   linhaProduto: LinhaProduto | null
+  // Origem da OP: nasceu no Vizor ou veio do Calcgraf (PDF/agente).
+  origem: OrigemOp
   // Etapas
   etapas: EtapaTimeline[]
 }
@@ -235,6 +238,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
         // Cor/observação de status do Gantt, por OP (spec pcp-gantt-melhorias).
         corGantt: true,
         statusGanttObs: true,
+        origemImportacao: true,
         etapas: {
           // Só etapas de centros ATIVOS e DISPONÍVEIS para programação entram
           // no Gantt — mesma regra do painel de Programação e dos demais quadros
@@ -583,6 +587,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
         corGantt: op.corGantt ?? null,
         statusObs: op.statusGanttObs ?? null,
         linhaProduto: extrairLinhaObs(op.observacoes),
+      origem: classificarOrigemOp(op.origemImportacao),
         etapas: etapasTimeline,
       }
     })

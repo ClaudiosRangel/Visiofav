@@ -8986,3 +8986,40 @@ model AlmoxRequisicaoItem {
   @@index([produtoId])
   @@map("almox_requisicao_item")
 }
+
+/// Dados de PROGRAMAÇÃO da OP por item de orçamento (o que o PDF do Calcgraf trazia e o Vizor não tem):
+/// entrega, prioridade, faca, situação do cartão etc. Preenchido pelo operador (PCP/Orçamento) ANTES ou
+/// durante a emissão da OP; a emissão nativa lê daqui e grava na OP, nas tags e na programação de entrega.
+model DadosProgramacaoOp {
+  id                  String    @id @default(uuid())
+  empresaId           String    @map("empresa_id")
+  orcamentoItemId     String    @map("orcamento_item_id")
+  /// BAIXA | NORMAL | ALTA | URGENTE
+  prioridade          String    @default("NORMAL") @db.VarChar(10)
+  dataEntrega         DateTime? @map("data_entrega")
+  /// Entregas parciais: [{ data: "2026-10-23", quantidade: 1000 }]
+  entregas            Json?
+  /// NOVO | REPETICAO | ALTERACAO | PILOTO
+  tipoOp              String?   @map("tipo_op") @db.VarChar(12)
+  /// NOVA | EXISTENTE | NAO_INFORMADA
+  facaSituacao        String    @default("NAO_INFORMADA") @map("faca_situacao") @db.VarChar(14)
+  numeroMatriz        String?   @map("numero_matriz") @db.VarChar(80)
+  /// EM_ESTOQUE | PARCIAL | ENCOMENDADO | NAO_INFORMADO
+  cartaoSituacao      String    @default("NAO_INFORMADO") @map("cartao_situacao") @db.VarChar(14)
+  cartaoDescricao     String?   @map("cartao_descricao") @db.VarChar(200)
+  cartaoKgEstoque     Decimal?  @map("cartao_kg_estoque") @db.Decimal(14, 2)
+  cartaoKgEncomendado Decimal?  @map("cartao_kg_encomendado") @db.Decimal(14, 2)
+  /// MANUAL | WMS
+  cartaoOrigem        String    @default("MANUAL") @map("cartao_origem") @db.VarChar(8)
+  cartaoConsultadoEm  DateTime? @map("cartao_consultado_em")
+  excedentePerc       Decimal?  @map("excedente_perc") @db.Decimal(6, 2)
+  opReserva           Boolean   @default(false) @map("op_reserva")
+  tipoColagem         String?   @map("tipo_colagem") @db.VarChar(100)
+  observacoes         String?   @db.Text
+  atualizadoPorId     String?   @map("atualizado_por_id")
+  criadoEm            DateTime  @default(now()) @map("criado_em")
+  atualizadoEm        DateTime  @default(now()) @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, orcamentoItemId])
+  @@map("dados_programacao_op")
+}

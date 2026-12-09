@@ -58,6 +58,11 @@ import { prisma } from '../../lib/prisma'
 import { proximoNumeroOp } from '../ordem-producao/ordem-producao.service'
 import { consumoMaterialOp } from './consumo-op.service'
 import { verificarFolhaNasMaquinas } from '../pcp/formato-maquina.service'
+import { carregarDadosParaEmissao } from '../pcp/dados-op/dados-op.service'
+import {
+  dataParaDate, entregasParaOp, montarObservacoesOp, pendenciasBloqueantes, primeiraEntrega, quantidadeExcedente,
+  type ContextoTags, type DadosOp,
+} from '../pcp/dados-op/dados-op.motor'
 
 // ============================================================================
 // TIPOS PÚBLICOS (design §4.4)
@@ -98,6 +103,8 @@ export class EmissaoOpError extends Error {
   constructor(
     message: string,
     public readonly statusCode: number = 400,
+    /** Ex.: 'DADOS_OP_INCOMPLETOS' — as telas usam para abrir o formulário de dados da OP. */
+    public readonly code?: string,
   ) {
     super(message)
     this.name = 'EmissaoOpError'
@@ -160,6 +167,61 @@ async function bloqueiosDeFormatoDoItem(
 function lerResultado(json: unknown): ResultadoCalculoLike | null {
   if (!json || typeof json !== 'object') return null
   return json as ResultadoCalculoLike
+}
+
+function descricaoDoItem(item: { descricao: string | null; sequencia: number }): string {
+  return item.descricao ?? `Item ${item.sequencia}`
+}
+
+/**
+ * Contexto das tags da OP (linha, montagem, tiragem em folhas, formato, cores) a partir do item.
+ * Em item multi-plano usa o 1º plano como referência das tags globais; cada plano guarda o seu próprio dado.
+ */
+async function montarContextoTags(
+  empresaId: string,
+  item: {
+    produtoGraficoId: string | null
+    numCores: number
+    resultadoCalculo: unknown
+    descricao: string | null
+    sequencia: number
+    orcamento: { clienteNome: string | null }
+    planos?: Array<{ resultadoCalculo: unknown; formatoLarguraMm: unknown; formatoAlturaMm: unknown; numCores: number }>
+    formatoCorteLarguraMm: Prisma.Decimal | null
+    formatoCorteAlturaMm: Prisma.Decimal | null
+    formatoSupLarguraMm: Prisma.Decimal | null
+    formatoSupAlturaMm: Prisma.Decimal | null
+  },
+  produtoDescricao: string,
+): Promise<ContextoTags> {
+  let linhaNome: string | null = null
+  if (item.produtoGraficoId) {
+    const pg = await prisma.produtoGrafico.findFirst({
+      where: { id: item.produtoGraficoId, empresaId },
+      select: { linhaProdutoId: true },
+    })
+    if (pg?.linhaProdutoId) {
+      const lp = await prisma.linhaProduto.findFirst({ where: { id: pg.linhaProdutoId, empresaId }, select: { nome: true } })
+      linhaNome = lp?.nome ?? null
+    }
+  }
+  const plano1 = item.planos?.[0]
+  const res = lerResultado(plano1 ? plano1.resultadoCalculo : item.resultadoCalculo)
+  const folhas = res?.encaixe?.folhasNecessarias != null ? toNum(res.encaixe.folhasNecessarias) : 0
+  const aprov = res?.encaixe?.aproveitamento != null ? Math.round(toNum(res.encaixe.aproveitamento)) : 0
+  const formato = plano1 && toNum(plano1.formatoLarguraMm) > 0 && toNum(plano1.formatoAlturaMm) > 0
+    ? `${toNum(plano1.formatoLarguraMm)} x ${toNum(plano1.formatoAlturaMm)}`
+    : formatoDoItem(item)
+  const cores = (plano1 ? plano1.numCores : item.numCores) > 0 ? `${plano1 ? plano1.numCores : item.numCores}x0` : null
+  return {
+    clienteNome: item.orcamento.clienteNome ?? null,
+    produtoDescricao,
+    linhaNome,
+    montagem: aprov > 0 ? aprov : null,
+    tiragemFolhas: folhas > 0 ? folhas : null,
+    formato,
+    cores,
+  }
 }
 
 // ============================================================================
@@ -258,6 +320,28 @@ export async function emitirOpDoCalculo(
     }
   }
 
+  // 2b. Dados de programação (entrega, prioridade, faca, cartão...): vêm do formulário "Dados da OP", que
+  // substitui o que o PDF do Calcgraf trazia. Na 1ª emissão a data de entrega é obrigatória; na reemissão de
+  // OP antiga (sem dados salvos) mantém o comportamento anterior.
+  const dadosOp = await carregarDadosParaEmissao(empresaId, itemId)
+  if (!opExistente) {
+    const faltam = pendenciasBloqueantes(dadosOp)
+    if (faltam.length) {
+      throw new EmissaoOpError(
+        `Informe os dados da OP antes de emitir: ${faltam.join(', ')}.`,
+        409,
+        'DADOS_OP_INCOMPLETOS',
+      )
+    }
+  }
+  if (!dadosOp) {
+    avisos.push('Dados de programação não informados: OP reemitida sem alterar entrega, prioridade e tags.')
+  }
+  const tagsCtx = await montarContextoTags(empresaId, item as never, descricaoDoItem(item))
+  const observacoesOp = dadosOp ? montarObservacoesOp(tagsCtx, dadosOp) : montarObservacoes(item, descricaoDoItem(item))
+  // O modal de emissão envia opReserva=false por padrão; "reserva" marcada em qualquer um dos dois vale.
+  const opReservaFinal = (opcoes.opReserva ?? false) || (dadosOp?.opReserva ?? false)
+
   // 3. Monta o bloco de faturamento (Req 10.6) a partir do orçamento/item.
   const faturamento = {
     faturamentoRazaoSocial: item.orcamento.clienteNome ?? null,
@@ -269,7 +353,10 @@ export async function emitirOpDoCalculo(
   }
 
   const quantidade = toNum(item.quantidade, 0)
-  const descricaoItem = item.descricao ?? `Item ${item.sequencia}`
+  const descricaoItem = descricaoDoItem(item)
+  const primeira = dadosOp ? primeiraEntrega(dadosOp) : null
+  // Sem dados (reemissão de OP antiga) cai no "agora" só na criação; na reemissão a data existente é preservada.
+  const dataEntregaDaOp = primeira ? dataParaDate(primeira) : opExistente ? undefined : new Date()
 
   // 4. Executa tudo numa transação única (atômica), filtrada por empresaId.
   const resultado = await prisma.$transaction(async (tx) => {
@@ -291,19 +378,20 @@ export async function emitirOpDoCalculo(
           orcamentoItemId: itemId,
           via,
           revisao,
-          opReserva: opReservaDesejada,
+          opReserva: opReservaFinal,
           emitidaPorId: usuarioId,
           emitidaEm: new Date(),
           status: 'PROGRAMADA', // cai no painel do PCP (Req 9.6)
-          prioridade: 'NORMAL',
+          prioridade: dadosOp?.prioridade ?? 'NORMAL',
           quantidade,
+          quantidadeExcedente: quantidadeExcedente(quantidade, dadosOp?.excedentePerc ?? null),
           unidadeMedida: 'UN',
           clienteId: item.orcamento.clienteId ?? undefined,
           referenciaExterna: `OG-${item.orcamento.numero}-${item.sequencia}`,
-          observacoes: montarObservacoes(item, descricaoItem),
+          observacoes: observacoesOp,
           dataEmissao: new Date(),
-          dataEntregaPrevista: new Date(),
-          dataEntregaOriginal: new Date(),
+          dataEntregaPrevista: dataEntregaDaOp,
+          dataEntregaOriginal: dataEntregaDaOp,
           criadoPorId: usuarioId,
           ...faturamento,
         },
@@ -331,11 +419,19 @@ export async function emitirOpDoCalculo(
         data: {
           via,
           revisao,
-          opReserva: opReservaDesejada,
+          opReserva: opReservaFinal,
           reemitidaPorId: usuarioId,
           reemitidaEm: new Date(),
           quantidade,
-          observacoes: montarObservacoes(item, descricaoItem),
+          observacoes: observacoesOp,
+          // Só sobrescreve entrega/prioridade/excedente quando há dados informados (OP antiga sem dados preserva o que tem).
+          ...(dadosOp
+            ? {
+                prioridade: dadosOp.prioridade,
+                quantidadeExcedente: quantidadeExcedente(quantidade, dadosOp.excedentePerc),
+                ...(dataEntregaDaOp ? { dataEntregaPrevista: dataEntregaDaOp } : {}),
+              }
+            : {}),
           ...faturamento,
         },
       })
@@ -350,6 +446,7 @@ export async function emitirOpDoCalculo(
       quantidade,
       descricaoItem,
       avisos,
+      dadosOp,
     })
 
     return { opId, numero, via, revisao }
@@ -413,6 +510,8 @@ interface CriarFilhasParams {
   quantidade: number
   descricaoItem: string
   avisos: string[]
+  /** Dados informados no formulário "Dados da OP" (null = não informados). */
+  dadosOp: DadosOp | null
 }
 
 /**
@@ -428,7 +527,7 @@ interface CriarFilhasParams {
  * Seções vazias acumulam avisos informativos (Req 10.7) e NÃO bloqueiam.
  */
 async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
-  const { opId, empresaId, item, planos, quantidade, descricaoItem, avisos } = p
+  const { opId, empresaId, item, planos, quantidade, descricaoItem, avisos, dadosOp } = p
 
   // ── 1. Planos de produção ──────────────────────────────────────────────
   // Mapa planoCalculoId → planoOrdemProducaoId (para vincular etapas ao plano).
@@ -449,7 +548,12 @@ async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
           tipo: 'COMPONENTE',
           formato: `${toNum(plano.formatoLarguraMm)} x ${toNum(plano.formatoAlturaMm)}`,
           cores: plano.numCores > 0 ? `${plano.numCores}x0` : null,
-          tiragem: quantidade,
+          // A Programação conta em FOLHAS (tiragem); sem o dado do cálculo cai na quantidade.
+          tiragem: res?.encaixe?.folhasNecessarias != null && toNum(res.encaixe.folhasNecessarias) > 0
+            ? toNum(res.encaixe.folhasNecessarias)
+            : quantidade,
+          montagem: aproveitamento != null && aproveitamento > 0 ? String(aproveitamento) : null,
+          matriz: dadosOp?.facaSituacao === 'EXISTENTE' ? dadosOp.numeroMatriz : null,
           material: suporteNome,
           gramatura: plano.gramatura != null ? toNum(plano.gramatura) : null,
           pesoKg,
@@ -477,7 +581,11 @@ async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
         tipo: 'COMPONENTE',
         formato: formatoDoItem(item),
         cores: item.numCores > 0 ? `${item.numCores}x0` : null,
-        tiragem: quantidade,
+        tiragem: res?.encaixe?.folhasNecessarias != null && toNum(res.encaixe.folhasNecessarias) > 0
+          ? toNum(res.encaixe.folhasNecessarias)
+          : quantidade,
+        montagem: aproveitamento != null && aproveitamento > 0 ? String(aproveitamento) : null,
+        matriz: dadosOp?.facaSituacao === 'EXISTENTE' ? dadosOp.numeroMatriz : null,
         material: suporteNome,
         gramatura: item.gramatura != null ? toNum(item.gramatura) : null,
         pesoKg,
@@ -491,15 +599,26 @@ async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
   }
 
   // ── 2. Etapas de produção (impressão + acabamento) por plano ────────────
-  await criarEtapas(tx, { opId, empresaId, item, planos, planoProducaoIdPorSeq, avisos })
+  await criarEtapas(tx, { opId, empresaId, item, planos, planoProducaoIdPorSeq, avisos, tipoColagem: dadosOp?.tipoColagem ?? null })
 
   // ── 3. Materiais consumidos (ItemOrdemProducao) ─────────────────────────
   await criarMateriais(tx, { opId, empresaId, item, planos, quantidade, avisos })
 
   // ── 4. Programação de entrega ───────────────────────────────────────────
-  // O item/orçamento gráfico não modela entregas parciais explícitas nesta
-  // spec — se não há dados de entrega, pulamos com aviso informativo (Req 10.7).
-  avisos.push('Sem programação de entrega no orçamento: nenhuma entrega parcial foi gerada na OP.')
+  // Vem do formulário "Dados da OP": as entregas parciais ou, sem elas, uma entrega com o total.
+  const entregas = dadosOp ? entregasParaOp(dadosOp, quantidade) : []
+  if (entregas.length === 0) {
+    avisos.push('Sem programação de entrega informada: nenhuma entrega foi gerada na OP.')
+  } else {
+    await tx.programacaoEntrega.createMany({
+      data: entregas.map((e) => ({
+        ordemProducaoId: opId,
+        dataEntrega: dataParaDate(e.data),
+        quantidade: e.quantidade,
+        status: 'PENDENTE',
+      })),
+    })
+  }
 }
 
 /** Formato "L x A" a partir do formato de corte/suporte do item (ou null). */
@@ -539,6 +658,8 @@ interface CriarEtapasParams {
   planos: CriarFilhasParams['planos']
   planoProducaoIdPorSeq: Map<number, string>
   avisos: string[]
+  /** Texto do tipo de colagem informado no formulário (gravado só nas etapas de centro COLAGEM). */
+  tipoColagem: string | null
 }
 
 /**
@@ -552,7 +673,7 @@ interface CriarEtapasParams {
  * registramos aviso e NÃO criamos a etapa (Req 10.7, não bloqueia).
  */
 async function criarEtapas(tx: Tx, p: CriarEtapasParams): Promise<void> {
-  const { opId, empresaId, item, planos, planoProducaoIdPorSeq, avisos } = p
+  const { opId, empresaId, item, planos, planoProducaoIdPorSeq, avisos, tipoColagem } = p
 
   let sequenciaGlobal = 0
 
@@ -607,9 +728,11 @@ async function criarEtapas(tx: Tx, p: CriarEtapasParams): Promise<void> {
     const acab = res.acabamentosCentros?.detalhePorEtapa ?? []
     for (const et of acab) {
       const nome = et.etapa ?? 'Acabamento'
+      // CentroProducao não tem campo `nome`: o nome da máquina é `descricao`.
       const centro = await tx.centroProducao.findFirst({
-        where: { empresaId, nome: { equals: nome, mode: 'insensitive' } },
-        select: { id: true },
+        where: { empresaId, descricao: { equals: nome, mode: 'insensitive' } },
+        select: { id: true, tipoProcesso: { select: { codigo: true } } },
+        orderBy: { codigo: 'asc' },
       })
       if (!centro) {
         avisos.push(`Plano "${planoNome}": etapa de acabamento "${nome}" sem centro de produção correspondente — não foi criada (Req 10.7).`)
@@ -626,6 +749,7 @@ async function criarEtapas(tx: Tx, p: CriarEtapasParams): Promise<void> {
           tempoOperacaoCalculado: toNum(et.operacaoMin),
           status: 'PENDENTE',
           planoId: planoOrdemProducaoId ?? null,
+          ...(tipoColagem && centro.tipoProcesso?.codigo === 'COLAGEM' ? { tipoColagem } : {}),
         },
       })
     }
