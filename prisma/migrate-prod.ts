@@ -7348,6 +7348,12 @@ async function migrarCatalogoComercialItens() {
     CONSTRAINT "mensagem_pedido_rep_pkey" PRIMARY KEY ("id")
   )`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_solicitacao_id_criado_em_idx" ON "mensagem_pedido_rep"("empresa_id","solicitacao_id","criado_em")`)
+  // Chat: leitura (não lidas), edição/exclusão antes de ser vista e reações (aditivo).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "autor_id" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "lida_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "editada_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "reacoes" JSONB`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_autor_tipo_lida_em_idx" ON "mensagem_pedido_rep"("empresa_id","autor_tipo","lida_em")`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   console.log('✅ Catálogo comercial N:N + chat representante x Comercial + quem envia a proposta')

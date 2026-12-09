@@ -8782,8 +8782,16 @@ model MensagemPedidoRep {
   autorNome     String   @map("autor_nome") @db.VarChar(160)
   texto         String   @db.Text
   criadoEm      DateTime @default(now()) @map("criado_em")
+  /// Quem escreveu (usuário do ERP ou vendedor do portal). null = mensagens antigas.
+  autorId       String?   @map("autor_id")
+  /// Quando o outro lado leu. Enquanto null, o autor pode editar ou excluir.
+  lidaEm        DateTime? @map("lida_em")
+  editadaEm     DateTime? @map("editada_em")
+  /// Reação de cada lado: { "REPRESENTANTE"?: "AMEI"|"JOIA"|"BELEZA", "COMERCIAL"?: ... }
+  reacoes       Json?
 
   @@index([empresaId, solicitacaoId, criadoEm])
+  @@index([empresaId, autorTipo, lidaEm])
   @@map("mensagem_pedido_rep")
 }
 
