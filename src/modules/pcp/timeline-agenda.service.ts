@@ -132,6 +132,10 @@ export interface EtapaAgenda {
   fracaoRestante?: number
   /** Posição do tipo de processo (corte → impressão → acabamento). Ausente ⇒ só `sequencia`. */
   ordemProcesso?: number
+  /** Etapa terceirizada. Sem retorno informado: não ocupa a máquina e pausa a previsão das seguintes. */
+  terceirizada?: boolean
+  terceiroEnviadoEm?: Date | null
+  terceiroRetornoEm?: Date | null
 }
 
 /** Etapa iniciada com fração restante informada (projeção a partir de agora). */
@@ -169,6 +173,10 @@ export interface ResultadoAgenda {
   ultrapassada?: boolean
   /** Quando a máquina volta a trabalhar nela (para iniciadas, ≠ do início real exibido). */
   inicioMaquina?: Date
+  /** Etapa está no terceiro (enviada, sem retorno informado): não ocupa a máquina. */
+  emTerceiro?: boolean
+  /** Etapa anterior da OS está no terceiro: previsão pausada até o retorno ser informado. */
+  aguardandoTerceiro?: boolean
 }
 
 /**
@@ -640,6 +648,24 @@ export function agendarCapacidadeFinita(etapas: EtapaAgenda[], agora: Date): Map
     lista.forEach((e, i) => anterior.set(e.id, i > 0 ? lista[i - 1] : null))
   }
 
+  // Terceirização: etapa enviada e sem retorno sai da fila da máquina; as seguintes (ainda não
+  // iniciadas) ficam com a previsão pausada. O retorno informado volta tudo ao fluxo normal.
+  const emTerceiro = new Set<string>()
+  const aguardandoTerceiro = new Set<string>()
+  for (const lista of porOp.values()) {
+    let bloqueado = false
+    for (const e of lista) {
+      if (e.status === 'CONCLUIDA') continue
+      if (e.terceirizada && !e.terceiroRetornoEm) {
+        emTerceiro.add(e.id)
+        bloqueado = true
+        continue
+      }
+      const jaIniciada = !!e.dataInicioReal && (e.status === 'EM_ANDAMENTO' || e.status === 'PAUSADA')
+      if (bloqueado && !jaIniciada) aguardandoTerceiro.add(e.id)
+    }
+  }
+
   const iniciada = (e: EtapaAgenda) => !!e.dataInicioReal && (e.status === 'EM_ANDAMENTO' || e.status === 'PAUSADA')
   const travada = (e: EtapaAgenda) => !!e.agendaTravada && !!e.inicioAgendadoManual && !e.dataInicioReal
   const turnoDe = new Map<string, { turno: TurnoAgenda | null; excecoes: ExcecaoCalendario[] }>()
@@ -654,6 +680,18 @@ export function agendarCapacidadeFinita(etapas: EtapaAgenda[], agora: Date): Map
       const fim = e.dataFimReal ?? e.dataInicioReal ?? agora
       saida.set(e.id, { etapaId: e.id, inicioPrevisto: new Date(e.dataInicioReal ?? fim), fimPrevisto: new Date(fim) })
       fimProgramado.set(e.id, new Date(fim).getTime())
+      continue
+    }
+    if (emTerceiro.has(e.id) || aguardandoTerceiro.has(e.id)) {
+      const base = e.terceiroEnviadoEm && emTerceiro.has(e.id) ? new Date(e.terceiroEnviadoEm) : new Date(agora)
+      const ini = base.getTime() > agora.getTime() ? base : new Date(Math.min(base.getTime(), agora.getTime()))
+      saida.set(e.id, {
+        etapaId: e.id,
+        inicioPrevisto: ini,
+        fimPrevisto: new Date(Math.max(ini.getTime(), agora.getTime())),
+        emTerceiro: emTerceiro.has(e.id),
+        aguardandoTerceiro: aguardandoTerceiro.has(e.id),
+      })
       continue
     }
     if (travada(e)) {

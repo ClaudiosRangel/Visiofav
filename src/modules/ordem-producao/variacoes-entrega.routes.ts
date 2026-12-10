@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
+import { baseContagem, tiragemDaEtapa } from '../pcp/base-contagem.service'
+import { calcularStatusEntregas, produzidoUltimaEtapaEmUnidades } from '../pcp/entregas-status.motor'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -176,7 +178,54 @@ export async function variacoesEntregaRoutes(app: FastifyInstance) {
 
     const totalProgramado = programacoes.reduce((acc, p) => acc + Number(p.quantidade), 0)
 
-    return { ordemProducaoId: id, programacoes, total: programacoes.length, totalProgramado }
+    // Status derivado da produção da ÚLTIMA etapa (só leitura; não grava).
+    let produzidoFinalUnidades = 0
+    try {
+      const opDados = await prisma.ordemProducao.findFirst({
+        where: { id, empresaId: user.empresaId },
+        select: {
+          quantidade: true,
+          observacoes: true,
+          etapas: {
+            select: {
+              sequencia: true, descricao: true, quantidadeProduzida: true,
+              centroProducao: { select: { tipoProcesso: { select: { codigo: true, posicao: true } } } },
+            },
+          },
+        },
+      })
+      const qtdOp = Number(opDados?.quantidade) || 0
+      const tiragemOp = tiragemDaEtapa(opDados?.observacoes ?? null, qtdOp, null)
+      produzidoFinalUnidades = produzidoUltimaEtapaEmUnidades(
+        (opDados?.etapas ?? []).map((e) => ({
+          posicaoProcesso: e.centroProducao?.tipoProcesso?.posicao ?? 999,
+          sequencia: e.sequencia,
+          descricao: e.descricao,
+          base: baseContagem(e.centroProducao?.tipoProcesso?.codigo ?? null),
+          produzido: Number(e.quantidadeProduzida) || 0,
+        })),
+        qtdOp,
+        tiragemOp,
+      )
+    } catch {
+      produzidoFinalUnidades = 0
+    }
+    const calculadas = new Map(
+      calcularStatusEntregas(
+        programacoes.map((p) => ({ id: p.id, dataEntrega: p.dataEntrega, quantidade: Number(p.quantidade), status: p.status })),
+        produzidoFinalUnidades,
+      ).map((c) => [c.id, c]),
+    )
+    const programacoesComStatus = programacoes.map((p) => ({
+      ...p,
+      statusCalculado: calculadas.get(p.id)?.statusCalculado ?? 'PENDENTE',
+      atendido: calculadas.get(p.id)?.atendido ?? 0,
+    }))
+
+    return {
+      ordemProducaoId: id, programacoes: programacoesComStatus, total: programacoes.length, totalProgramado,
+      produzidoFinalUnidades: Math.round(produzidoFinalUnidades),
+    }
   })
 
   /** POST /api/ordens-producao/:id/programacao-entrega */

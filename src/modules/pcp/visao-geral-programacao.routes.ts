@@ -214,6 +214,7 @@ export async function carregarProgramacao(empresaId: string, desde: Date, sim?: 
             tempoSetupMinutos: true, tempoOperacaoCalculado: true, tempoEsperaMinutos: true,
             dataInicioReal: true, dataFimReal: true, quantidadePrevista: true, quantidadeProduzida: true, quantidadePerda: true,
             agendaTravada: true, inicioAgendadoManual: true, velocidadeProgramada: true, tiragemPrevista: true,
+        terceirizada: true, terceiroEnviadoEm: true, terceiroRetornoEm: true, terceiroNome: true,
             plano: { select: { tiragem: true } },
           },
         },
@@ -269,6 +270,7 @@ export async function carregarProgramacao(empresaId: string, desde: Date, sim?: 
           dataInicioReal: e.dataInicioReal, dataFimReal: e.dataFimReal,
           turno: c.turnoProducao || null, excecoes: excecoesPorCentro[e.centroProducaoId],
           agendaTravada: Boolean(e.agendaTravada), inicioAgendadoManual: e.inicioAgendadoManual,
+          terceirizada: Boolean(e.terceirizada), terceiroEnviadoEm: e.terceiroEnviadoEm, terceiroRetornoEm: e.terceiroRetornoEm,
         })
       }
     }
@@ -491,6 +493,7 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
 
       let previsao: Date | null = null
       let programada = encomendado
+      let previsaoPausadaTerceiro = false
       for (const e of op.etapas) {
         if (!naFila || !ETAPA_ATIVA.includes(e.status) || !e.centroProducaoId) continue
         const c = centroMap.get(e.centroProducaoId)
@@ -498,7 +501,9 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         programada = true
         if (retidaTotal) continue
         const ag = agenda.get(e.id)
-        if (ag && (!previsao || ag.fimPrevisto > previsao)) previsao = ag.fimPrevisto
+        const pausadaTerceiro = !!(ag?.emTerceiro || ag?.aguardandoTerceiro)
+        if (pausadaTerceiro) previsaoPausadaTerceiro = true
+        if (ag && !pausadaTerceiro && (!previsao || ag.fimPrevisto > previsao)) previsao = ag.fimPrevisto
         const contagem = prog.get(e.id)!
         const turno = c.turnoProducao || null
         // Horas de TRABALHO que faltam (não o intervalo de calendário): já iniciada não refaz setup.
@@ -537,9 +542,30 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
           })(),
           ultrapassada: !!ag?.ultrapassada,
           horasRestantes: Math.round((minRest / 60) * 10) / 10,
-          inicioPrevisto: ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: ag?.fimPrevisto.toISOString() ?? null,
-          segmentos: ag ? segmentosAteFim(ag.fimPrevisto, minRest, turno, excecoesPorCentro[c.id] ?? []) : [],
+          terceiro: ag?.emTerceiro ? 'NO_TERCEIRO' : ag?.aguardandoTerceiro ? 'AGUARDANDO_TERCEIRO' : null,
+          inicioPrevisto: pausadaTerceiro ? null : ag?.inicioPrevisto.toISOString() ?? null, fimPrevisto: pausadaTerceiro ? null : ag?.fimPrevisto.toISOString() ?? null,
+          segmentos: ag && !pausadaTerceiro ? segmentosAteFim(ag.fimPrevisto, minRest, turno, excecoesPorCentro[c.id] ?? []) : [],
           etapaAnterior: anteriores,
+          // Cascata da OS (todas as etapas na ordem do processo) para o hover no nº da OP.
+          cascata: [...op.etapas]
+            .sort((a, b) =>
+              (a.centroProducaoId ? centroMap.get(a.centroProducaoId)?.tipoProcesso?.posicao ?? 999 : 999) -
+                (b.centroProducaoId ? centroMap.get(b.centroProducaoId)?.tipoProcesso?.posicao ?? 999 : 999) || a.sequencia - b.sequencia)
+            .map((x) => {
+              const cx = x.centroProducaoId ? centroMap.get(x.centroProducaoId) : undefined
+              const agx = agenda.get(x.id)
+              const pausada = !!(agx?.emTerceiro || agx?.aguardandoTerceiro)
+              return {
+                etapaId: x.id,
+                descricao: nomeEtapaPelaMaquina(x.descricao, { descricao: cx?.descricao, tipoProcessoCodigo: cx?.tipoProcesso?.codigo }),
+                maquina: cx?.descricao ?? null,
+                status: x.status,
+                atual: x.id === e.id,
+                terceiro: agx?.emTerceiro ? 'NO_TERCEIRO' : agx?.aguardandoTerceiro ? 'AGUARDANDO_TERCEIRO' : null,
+                inicio: x.dataInicioReal?.toISOString() ?? (pausada ? null : agx?.inicioPrevisto.toISOString() ?? null),
+                fim: x.dataFimReal?.toISOString() ?? (pausada ? null : agx?.fimPrevisto.toISOString() ?? null),
+              }
+            }),
         })
         filas.set(c.id, lista)
       }
@@ -564,7 +590,8 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         pantones: pantonesDaOp(op.itens),
         programada,
         aguardandoCartao: encomendado,
-        previsao: previsao?.toISOString() ?? null,
+        previsao: previsaoPausadaTerceiro ? null : previsao?.toISOString() ?? null,
+        previsaoPausadaTerceiro,
         concluidaEm: op.dataFimReal?.toISOString() ?? null,
       }
     })
@@ -662,8 +689,11 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
         grupo: c?.tipoProcesso?.descricao ?? null, maquina: c?.descricao ?? null,
         posicaoFila: idx >= 0 ? `${idx + 1}/${fila!.length}` : null,
         base: ct.base, planejado: ct.planejado, produzido: ct.produzido, perda: Number(e.quantidadePerda) || 0, progresso: ct.progresso,
-        inicio: e.dataInicioReal?.toISOString() ?? ag?.inicioPrevisto.toISOString() ?? null,
-        fim: e.dataFimReal?.toISOString() ?? ag?.fimPrevisto.toISOString() ?? null,
+        terceiro: ag?.emTerceiro ? 'NO_TERCEIRO' : ag?.aguardandoTerceiro ? 'AGUARDANDO_TERCEIRO' : null,
+        terceiroNome: (e as any).terceiroNome ?? null,
+        terceiroEnviadoEm: (e as any).terceiroEnviadoEm?.toISOString?.() ?? null,
+        inicio: e.dataInicioReal?.toISOString() ?? (ag?.emTerceiro ? ag.inicioPrevisto.toISOString() : ag?.aguardandoTerceiro ? null : ag?.inicioPrevisto.toISOString()) ?? null,
+        fim: e.dataFimReal?.toISOString() ?? (ag?.emTerceiro || ag?.aguardandoTerceiro ? null : ag?.fimPrevisto.toISOString()) ?? null,
         inicioReal: !!e.dataInicioReal, fimReal: !!e.dataFimReal,
       }
     })

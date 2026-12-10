@@ -5818,6 +5818,15 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "tiragem_prevista" DECIMAL(12,4)`)
   console.log('✅ PCP Desmembrar: etapa_ordem_producao.tiragem_prevista')
 
+  // Terceirização de etapa (retorno informado manualmente). Aditivo/idempotente;
+  // false/null = legado. Equivalente ao schema: terceirizada/terceiroEnviadoEm/
+  // terceiroRetornoEm/terceiroNome em EtapaOrdemProducao.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "terceirizada" BOOLEAN NOT NULL DEFAULT false`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "terceiro_enviado_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "terceiro_retorno_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "etapa_ordem_producao" ADD COLUMN IF NOT EXISTS "terceiro_nome" VARCHAR(120)`)
+  console.log('✅ PCP Terceirização: etapa_ordem_producao.terceirizada/terceiro_*')
+
   // Tempo da programação pela velocidade (Visão Geral da Programação): velocidade
   // informada na OS (etapa) e opção da máquina de calcular o tempo pela velocidade.
   // Aditivo/idempotente; null/false = legado (tempo do PDF).

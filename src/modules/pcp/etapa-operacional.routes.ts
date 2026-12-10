@@ -446,6 +446,92 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
   })
 
   // =========================================================================
+  // PATCH /api/pcp/etapas/:id/terceirizar — Marca/desmarca a etapa como terceirizada.
+  // Enquanto enviada e sem retorno, não ocupa a fila da máquina e a previsão das
+  // etapas seguintes da OS fica pausada (ver agendarCapacidadeFinita).
+  // =========================================================================
+  app.patch('/etapas/:id/terceirizar', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = idSchema.parse(request.params)
+    const body = z.object({
+      terceirizada: z.boolean(),
+      nome: z.string().trim().max(120).nullable().optional(),
+      enviadoEm: z.string().datetime().nullable().optional(),
+    }).parse(request.body)
+
+    const { permitido } = await verificarPermissaoEtapa(user, id, 'podeEditarObservacao')
+    if (!permitido) return reply.status(403).send({ message: 'Sem permissão para terceirizar etapas neste tipo de processo' })
+
+    const etapa = await prisma.etapaOrdemProducao.findFirst({
+      where: { id, ordemProducao: { empresaId: user.empresaId } },
+      select: { id: true, status: true, descricao: true, ordemProducaoId: true, terceirizada: true, terceiroRetornoEm: true, ordemProducao: { select: { status: true } } },
+    })
+    if (!etapa) return reply.status(404).send({ message: 'Etapa não encontrada' })
+    if (etapa.status === 'CONCLUIDA') return reply.status(400).send({ message: 'Etapa já concluída' })
+    if (etapa.terceirizada && etapa.terceiroRetornoEm) return reply.status(400).send({ message: 'O retorno do terceiro já foi informado' })
+
+    const enviadoEm = body.terceirizada ? (body.enviadoEm ? new Date(body.enviadoEm) : new Date()) : null
+    const atualizada = await prisma.etapaOrdemProducao.update({
+      where: { id },
+      data: body.terceirizada
+        ? { terceirizada: true, terceiroEnviadoEm: enviadoEm, terceiroRetornoEm: null, terceiroNome: body.nome || null }
+        : { terceirizada: false, terceiroEnviadoEm: null, terceiroRetornoEm: null, terceiroNome: null },
+      select: { id: true, terceirizada: true, terceiroEnviadoEm: true, terceiroRetornoEm: true, terceiroNome: true },
+    })
+    await prisma.logOrdemProducao.create({
+      data: {
+        ordemProducaoId: etapa.ordemProducaoId, statusAnterior: etapa.ordemProducao.status, statusNovo: etapa.ordemProducao.status, usuarioId: user.id,
+        observacao: body.terceirizada
+          ? `Etapa "${etapa.descricao}" enviada ao terceiro${body.nome ? ` (${body.nome})` : ''}: previsão das etapas seguintes pausada até o retorno.`
+          : `Etapa "${etapa.descricao}" voltou a ser produzida internamente (terceirização desfeita).`,
+      },
+    })
+    return atualizada
+  })
+
+  // =========================================================================
+  // PATCH /api/pcp/etapas/:id/terceiro-retorno — Informa que a etapa voltou do terceiro.
+  // Conclui a etapa (aceita a quantidade recebida) e retoma a previsão das seguintes.
+  // =========================================================================
+  app.patch('/etapas/:id/terceiro-retorno', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = idSchema.parse(request.params)
+    const body = z.object({
+      retornoEm: z.string().datetime().nullable().optional(),
+      quantidadeProduzida: z.coerce.number().min(0).optional(),
+    }).parse(request.body ?? {})
+
+    const { permitido } = await verificarPermissaoEtapa(user, id, 'podeFinalizar')
+    if (!permitido) return reply.status(403).send({ message: 'Sem permissão para finalizar etapas neste tipo de processo' })
+
+    const etapa = await prisma.etapaOrdemProducao.findFirst({
+      where: { id, ordemProducao: { empresaId: user.empresaId } },
+      select: { id: true, status: true, descricao: true, ordemProducaoId: true, terceirizada: true, terceiroRetornoEm: true, terceiroNome: true, ordemProducao: { select: { status: true } } },
+    })
+    if (!etapa) return reply.status(404).send({ message: 'Etapa não encontrada' })
+    if (!etapa.terceirizada) return reply.status(400).send({ message: 'A etapa não está terceirizada' })
+    if (etapa.terceiroRetornoEm) return reply.status(400).send({ message: 'O retorno do terceiro já foi informado' })
+
+    try {
+      const resultado = await concluirEtapa(id, user.empresaId, user.id, {
+        encerrarSemInicio: etapa.status === 'PENDENTE',
+        quantidadeProduzida: body.quantidadeProduzida,
+      })
+      await prisma.etapaOrdemProducao.update({ where: { id }, data: { terceiroRetornoEm: body.retornoEm ? new Date(body.retornoEm) : new Date() } })
+      await prisma.logOrdemProducao.create({
+        data: {
+          ordemProducaoId: etapa.ordemProducaoId, statusAnterior: etapa.ordemProducao.status, statusNovo: etapa.ordemProducao.status, usuarioId: user.id,
+          observacao: `Etapa "${etapa.descricao}" retornou do terceiro${etapa.terceiroNome ? ` (${etapa.terceiroNome})` : ''}: previsão das etapas seguintes retomada.`,
+        },
+      })
+      return resultado
+    } catch (err) {
+      if (err instanceof EtapaOperacionalError) return reply.status(err.statusCode).send({ message: err.message })
+      throw err
+    }
+  })
+
+  // =========================================================================
   // PATCH /api/pcp/etapas/:id/concluir — Finaliza a etapa
   // =========================================================================
   app.patch('/etapas/:id/concluir', async (request, reply) => {
@@ -3399,8 +3485,13 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             opNumero: e.ordemProducao.referenciaExterna || String(e.ordemProducao.numero),
             clienteNome: extrairClienteObs(e.ordemProducao.observacoes) || (e.ordemProducao.clienteId && clienteMap.get(e.ordemProducao.clienteId)) || null,
             produtoNome: extrairProdutoObs(e.ordemProducao.observacoes) || (e.ordemProducao.produtoId && produtoMap.get(e.ordemProducao.produtoId)) || null,
-            descricao: nomeEtapaPelaMaquina(e.descricao, { descricao: e.centroProducao?.descricao, tipoProcessoCodigo: (e.centroProducao as any)?.tipoProcesso?.codigo }),
+            descricao: nomeEtapaPelaMaquina(e.descricao, { descricao: e.centroProducao?.descricao, tipoProcessoCodigo: (e.centroProducao as any)?.tipoProcesso?.codigo }) +
+              ((e as any).terceirizada && !(e as any).terceiroRetornoEm ? ' — NO TERCEIRO' : ''),
             descricaoOriginal: e.descricao,
+            terceirizada: Boolean((e as any).terceirizada),
+            terceiroEnviadoEm: (e as any).terceiroEnviadoEm ?? null,
+            terceiroRetornoEm: (e as any).terceiroRetornoEm ?? null,
+            terceiroNome: (e as any).terceiroNome ?? null,
             status: e.status,
             sequencia: e.sequencia,
             posicaoFila: e.posicaoFila,

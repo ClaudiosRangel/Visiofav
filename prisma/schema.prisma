@@ -3881,6 +3881,13 @@ model EtapaOrdemProducao {
   enviadoDepositoId      String?          @map("enviado_deposito_id")
   enviadoDeposito        Deposito?        @relation(fields: [enviadoDepositoId], references: [id])
   enviadoQuantidade      Decimal?         @map("enviado_quantidade") @db.Decimal(12, 4)
+  // Terceirização da etapa: enquanto enviada e sem retorno, não ocupa a fila da
+  // máquina e a previsão das etapas seguintes fica pausada. O retorno é informado
+  // manualmente (prazo varia) e conclui a etapa. false/null = comportamento legado.
+  terceirizada           Boolean          @default(false) @map("terceirizada")
+  terceiroEnviadoEm      DateTime?        @map("terceiro_enviado_em")
+  terceiroRetornoEm      DateTime?        @map("terceiro_retorno_em")
+  terceiroNome           String?          @map("terceiro_nome") @db.VarChar(120)
 
   // Plano/componente ao qual esta etapa pertence (ex.: TAMPA/CAIXA/BOLSA ou
   // FRENTE/COSTA). NULLABLE: NULL = "plano Ãºnico/sem plano" (legado). SetNull

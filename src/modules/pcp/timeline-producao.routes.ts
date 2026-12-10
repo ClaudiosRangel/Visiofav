@@ -268,6 +268,9 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
             // motor usa inicioAgendadoManual como ponto fixo.
             agendaTravada: true,
             inicioAgendadoManual: true,
+            terceirizada: true,
+            terceiroEnviadoEm: true,
+            terceiroRetornoEm: true,
             sequenciaTravada: true,
             sequenciaTravadaEm: true,
             sequenciaTravadaPorId: true,
@@ -399,6 +402,9 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
           excecoes: (etapa.centroProducaoId ? excecoesPorCentro[etapa.centroProducaoId] : undefined) as EtapaAgenda['excecoes'],
           agendaTravada: Boolean(etapa.agendaTravada),
           inicioAgendadoManual: etapa.inicioAgendadoManual ? new Date(etapa.inicioAgendadoManual) : null,
+          terceirizada: Boolean(etapa.terceirizada),
+          terceiroEnviadoEm: etapa.terceiroEnviadoEm ? new Date(etapa.terceiroEnviadoEm) : null,
+          terceiroRetornoEm: etapa.terceiroRetornoEm ? new Date(etapa.terceiroRetornoEm) : null,
         })
       }
     }
@@ -506,6 +512,8 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
           tempoTotalPrevisto: totalPrevisto,
           agendaTravada: Boolean(etapa.agendaTravada),
           inicioAgendadoManual: etapa.inicioAgendadoManual ? new Date(etapa.inicioAgendadoManual).toISOString() : null,
+          // Terceirização: 'NO_TERCEIRO' (enviada, sem retorno) | 'AGUARDANDO_TERCEIRO' (previsão pausada) | null.
+          terceiro: agendaEtapa?.emTerceiro ? 'NO_TERCEIRO' : agendaEtapa?.aguardandoTerceiro ? 'AGUARDANDO_TERCEIRO' : null,
           sequenciaTravada: Boolean(etapa.sequenciaTravada),
           sequenciaTravadaEm: etapa.sequenciaTravadaEm ? new Date(etapa.sequenciaTravadaEm).toISOString() : null,
           sequenciaTravadaPorNome: etapa.sequenciaTravadaPorId ? (nomesUsuarioTrava.get(etapa.sequenciaTravadaPorId) ?? null) : null,
