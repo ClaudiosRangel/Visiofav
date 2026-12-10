@@ -18,6 +18,7 @@ import { portalRepAdminRoutes } from './admin/portal-rep-admin.routes'
 import { portalRepCatalogoRoutes } from './catalogo/portal-rep-catalogo.routes'
 import { portalRepAcompanhamentoRoutes } from './acompanhamento/acompanhamento.routes'
 import { portalRepMensagensRoutes } from './acompanhamento/mensagens.routes'
+import { portalRepPropostaRoutes } from './solicitacao/portal-rep-proposta.routes'
 
 export async function portalRepRoutes(app: FastifyInstance) {
   // Autenticação (login, refresh, troca de senha)
@@ -25,6 +26,7 @@ export async function portalRepRoutes(app: FastifyInstance) {
 
   // Solicitações de orçamento (CRUD)
   await app.register(portalRepSolicitacaoRoutes, { prefix: '/solicitacoes-orcamento' })
+  await app.register(portalRepPropostaRoutes, { prefix: '/solicitacoes-orcamento' })
 
   // Pipeline de pedidos (rotas já incluem /pipeline no path)
   await app.register(portalRepPipelineRoutes)

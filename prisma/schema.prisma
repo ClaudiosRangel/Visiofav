@@ -7693,6 +7693,8 @@ model SolicitacaoOrcamentoRep {
   quantidadePorVolume   String?  @map("quantidade_por_volume") @db.VarChar(60)
   /// Quem envia o orçamento ao cliente: REPRESENTANTE | EMPRESA. null = não informado (solicitações antigas).
   quemEnviaProposta     String?  @map("quem_envia_proposta") @db.VarChar(14)
+  /// Quando o Comercial liberou a proposta ao representante (visível no portal para encaminhar ao cliente).
+  propostaLiberadaEm    DateTime? @map("proposta_liberada_em")
   anexo1Url             String?  @map("anexo1_url") @db.VarChar(500)
   anexo2Url             String?  @map("anexo2_url") @db.VarChar(500)
   discriminacao         String?  @db.Text

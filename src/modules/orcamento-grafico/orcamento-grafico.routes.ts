@@ -109,6 +109,10 @@ import { converterOrcamentoEmPedido, ConversaoError } from './handoff-comercial/
 import { recalcularSelecoesDoItem } from './cadastros-graficos/recalculo-selecoes.service'
 import { obterConfigTemplate, TemplatePropostaError } from './template-proposta.service'
 import { camposPdfDosItens, montarItensProposta, resolverEnvioProposta } from './proposta-dados.service'
+import {
+  PropostaEnvioError, assinarLinkProposta, gerarPdfPropostaOrcamento, liberarPropostaAoRepresentante,
+  textoProntoProposta, urlPublicaProposta, vinculosDoOrcamento,
+} from './proposta-envio.service'
 import { enriquecerCnpj } from '../prospeccao/provider'
 import { verificarPermissaoComercial } from './permissoes-comercial.routes'
 import { copiarCalculo, CopiaCalculoError } from './calculo-grafico/calculo-copia.service'
@@ -5668,9 +5672,55 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const user = request.user as { id: string; empresaId: string }
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
     try {
-      return await resolverEnvioProposta(user.empresaId, id)
+      const envio = await resolverEnvioProposta(user.empresaId, id)
+      const liberada = envio.solicitacaoId
+        ? await prisma.solicitacaoOrcamentoRep.findFirst({ where: { id: envio.solicitacaoId, empresaId: user.empresaId }, select: { propostaLiberadaEm: true } })
+        : null
+      return { ...envio, temPortal: !!envio.solicitacaoId, liberadaPortalEm: liberada?.propostaLiberadaEm ?? null }
     } catch (e: any) {
       if (e?.statusCode === 404) return reply.status(404).send({ message: e.message })
+      throw e
+    }
+  })
+
+  /**
+   * POST /api/orcamento-grafico/:id/proposta/representante
+   * Libera a proposta ao representante: fica no Portal para ele baixar e encaminhar ao cliente
+   * (e-mail ou WhatsApp com texto pronto) e, se pedido, vai também ao e-mail dele.
+   */
+  app.post('/:id/proposta/representante', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; nome?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = z.object({
+      enviarEmail: z.boolean().default(false),
+      email: z.string().email('E-mail do representante inválido').optional().or(z.literal('')),
+      templateId: z.string().uuid().optional(),
+    }).parse(request.body ?? {})
+    try {
+      const r = await liberarPropostaAoRepresentante({
+        empresaId: user.empresaId, orcamentoId: id, usuario: { id: user.id, nome: user.nome },
+        enviarEmail: body.enviarEmail, email: body.email || null, templateId: body.templateId,
+      })
+      const partes = [r.portal ? 'disponível no portal do representante' : null, r.emailEnviadoPara ? `enviada para ${r.emailEnviadoPara}` : null].filter(Boolean)
+      return { sucesso: true, ...r, message: `Proposta ${partes.join(' e ')}.` }
+    } catch (e) {
+      if (e instanceof PropostaEnvioError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
+      if (e instanceof TemplatePropostaError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
+      throw e
+    }
+  })
+
+  /** GET /api/orcamento-grafico/:id/proposta/link — link público do PDF e texto pronto (WhatsApp/e-mail). */
+  app.get('/:id/proposta/link', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      await vinculosDoOrcamento(user.empresaId, id)
+      const pdf = await gerarPdfPropostaOrcamento(user.empresaId, id)
+      const url = urlPublicaProposta(assinarLinkProposta(user.empresaId, id))
+      return { url, texto: textoProntoProposta({ ...pdf, url }), clienteEmail: pdf.clienteEmail, numero: pdf.numero }
+    } catch (e) {
+      if (e instanceof PropostaEnvioError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
       throw e
     }
   })

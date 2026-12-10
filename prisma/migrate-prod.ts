@@ -7361,6 +7361,8 @@ async function migrarCatalogoComercialItens() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "reacoes" JSONB`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_autor_tipo_lida_em_idx" ON "mensagem_pedido_rep"("empresa_id","autor_tipo","lida_em")`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
+  // Proposta liberada ao representante no portal (aditivo).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "proposta_liberada_em" TIMESTAMP(3)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "dados_programacao_op" (
     "id" TEXT NOT NULL,

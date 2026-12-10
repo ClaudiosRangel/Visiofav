@@ -214,6 +214,7 @@ import { permissoesComercialRoutes } from './modules/orcamento-grafico/permissoe
 import { fluxoOperacaoRoutes } from './modules/orcamento-grafico/fluxo-operacao/fluxo-operacao.routes'
 import { catalogoItensComercialRoutes } from './modules/orcamento-grafico/pedido-proposta/catalogo-itens-comercial.routes'
 import { erpMensagensRepRoutes } from './modules/portal-rep/acompanhamento/mensagens.routes'
+import { propostaPublicaRoutes } from './modules/portal-rep/solicitacao/portal-rep-proposta.routes'
 import { dadosOpRoutes } from './modules/pcp/dados-op/dados-op.routes'
 import { pedidoPropostaRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-proposta.routes'
 import { pedidoStatusRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-status.routes'
@@ -608,6 +609,8 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
 
   // Acompanhamento público (sem auth) — visão do cliente
   await app.register(acompanhamentoClienteRoutes, { prefix: '/api/acompanhamento' })
+  // Proposta comercial por link assinado (sem auth) — o cliente abre o PDF
+  await app.register(propostaPublicaRoutes, { prefix: '/api/publico/proposta' })
   // Aprovação de arte pública (sem auth) — decisão do cliente por token
   await app.register(aprovacaoArtePublicaRoutes, { prefix: '/api/aprovar-arte' })
 
