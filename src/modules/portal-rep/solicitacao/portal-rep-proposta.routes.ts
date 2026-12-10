@@ -92,8 +92,11 @@ export async function portalRepPropostaRoutes(app: FastifyInstance) {
 
 /** Link público (sem login) para o cliente abrir o PDF da proposta. Prefixo /api/publico/proposta. */
 export async function propostaPublicaRoutes(app: FastifyInstance) {
-  app.get('/:token', async (request, reply) => {
-    const { token } = z.object({ token: z.string().min(10).max(400) }).parse(request.params)
+  // Curinga ("*"): o Fastify limita parâmetro de rota a 100 caracteres; os primeiros links
+  // enviados eram mais longos que isso e davam "Route not found".
+  app.get('/*', async (request, reply) => {
+    const token = String((request.params as Record<string, string>)['*'] ?? '').split('/')[0]
+    if (token.length < 10 || token.length > 400) return reply.status(404).send({ message: 'Link inválido.' })
     const { lerLinkProposta } = await import('../../orcamento-grafico/proposta-envio.service')
     const alvo = lerLinkProposta(token)
     if (!alvo) return reply.status(404).send({ message: 'Link inválido ou expirado. Peça um novo link a quem enviou a proposta.' })

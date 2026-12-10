@@ -21,6 +21,15 @@ describe('link público da proposta', () => {
     expect(lerLinkProposta(`${corpo}.x${sig.slice(1)}`)).toBeNull()
     expect(lerLinkProposta('lixo')).toBeNull()
   })
+  it('token compacto cabe no limite de parâmetro de rota (100)', () => {
+    expect(assinarLinkProposta(EMP, '6f9e7939-8200-4488-9131-40215ae65308').length).toBeLessThan(100)
+  })
+  it('continua aceitando o formato longo dos primeiros links', () => {
+    const corpo = Buffer.from(`${EMP}.${ORC}.${Math.floor(Date.now() / 1000) + 999}`).toString('base64url')
+    const { createHmac } = require('node:crypto')
+    const sig = createHmac('sha256', process.env.PROPOSTA_LINK_SECRET || process.env.JWT_SECRET || 'secret').update(corpo).digest('base64url')
+    expect(lerLinkProposta(`${corpo}.${sig}`)).toEqual({ empresaId: EMP, orcamentoId: ORC })
+  })
   it('recusa token vencido', () => {
     const t = assinarLinkProposta(EMP, ORC, 1, Date.now() - 2 * 86400 * 1000)
     expect(lerLinkProposta(t)).toBeNull()

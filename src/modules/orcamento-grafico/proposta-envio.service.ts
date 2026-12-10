@@ -105,24 +105,54 @@ export async function gerarPdfPropostaOrcamento(empresaId: string, orcamentoId: 
 const SEGREDO = () => process.env.PROPOSTA_LINK_SECRET || process.env.JWT_SECRET || 'secret'
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const uuidParaBytes = (u: string) => Buffer.from(u.replace(/-/g, ''), 'hex')
+const bytesParaUuid = (b: Buffer) => {
+  const h = b.toString('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
+/**
+ * Token compacto (~70 caracteres, cabe no limite de parâmetro de rota e fica curto no WhatsApp):
+ * base64url(empresa 16 bytes + orçamento 16 bytes + expiração 4 bytes) + "." + HMAC truncado (16 bytes).
+ */
 export function assinarLinkProposta(empresaId: string, orcamentoId: string, dias = 30, agora = Date.now()): string {
   const exp = Math.floor(agora / 1000) + dias * 86400
-  const corpo = b64(`${empresaId}.${orcamentoId}.${exp}`)
-  const sig = createHmac('sha256', SEGREDO()).update(corpo).digest('base64url')
+  if (!UUID_RE.test(empresaId) || !UUID_RE.test(orcamentoId)) {
+    // Ids fora do padrão UUID: formato texto (mais longo), ainda aceito pela leitura.
+    const corpoTxt = b64(`${empresaId}.${orcamentoId}.${exp}`)
+    return `${corpoTxt}.${createHmac('sha256', SEGREDO()).update(corpoTxt).digest('base64url')}`
+  }
+  const expBuf = Buffer.alloc(4)
+  expBuf.writeUInt32BE(exp)
+  const corpo = Buffer.concat([uuidParaBytes(empresaId), uuidParaBytes(orcamentoId), expBuf]).toString('base64url')
+  const sig = createHmac('sha256', SEGREDO()).update(corpo).digest().subarray(0, 16).toString('base64url')
   return `${corpo}.${sig}`
 }
 
 export function lerLinkProposta(token: string, agora = Date.now()): { empresaId: string; orcamentoId: string } | null {
   const [corpo, sig] = String(token || '').split('.')
   if (!corpo || !sig) return null
-  const esperado = createHmac('sha256', SEGREDO()).update(corpo).digest('base64url')
+  const bruto = Buffer.from(corpo, 'base64url')
+  const compacto = bruto.length === 36
+  const esperadoBuf = createHmac('sha256', SEGREDO()).update(corpo).digest()
+  const esperado = compacto ? esperadoBuf.subarray(0, 16).toString('base64url') : esperadoBuf.toString('base64url')
   const a = Buffer.from(sig)
   const b = Buffer.from(esperado)
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null
-  const partes = Buffer.from(corpo, 'base64url').toString('utf8').split('.')
-  if (partes.length !== 3) return null
-  const [empresaId, orcamentoId, exp] = partes
-  if (!empresaId || !orcamentoId || !(Number(exp) * 1000 > agora)) return null
+
+  let empresaId: string, orcamentoId: string, exp: number
+  if (compacto) {
+    empresaId = bytesParaUuid(bruto.subarray(0, 16))
+    orcamentoId = bytesParaUuid(bruto.subarray(16, 32))
+    exp = bruto.readUInt32BE(32)
+  } else {
+    const partes = bruto.toString('utf8').split('.')
+    if (partes.length !== 3) return null
+    ;[empresaId, orcamentoId] = partes
+    exp = Number(partes[2])
+  }
+  if (!empresaId || !orcamentoId || !(exp * 1000 > agora)) return null
   return { empresaId, orcamentoId }
 }
 
