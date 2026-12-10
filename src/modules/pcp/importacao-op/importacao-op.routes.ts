@@ -94,7 +94,8 @@ export async function importacaoOpRoutes(app: FastifyInstance) {
       const existente = await prisma.ordemProducao.findFirst({
         where: {
           empresaId: user.empresaId,
-          origemImportacao: 'PDF_GPRINT',
+          // Também reconhece OP já sincronizada pelo agente Calcgraf (mesma referência), senão duplica.
+          origemImportacao: { in: ['PDF_GPRINT', 'AGENTE_CALCGRAF'] },
           referenciaExterna: { in: Array.from(refs) },
         },
         select: { id: true, numero: true, status: true, referenciaExterna: true },
@@ -277,7 +278,7 @@ export async function importacaoOpRoutes(app: FastifyInstance) {
       const existe = await prisma.ordemProducao.findFirst({
         where: {
           empresaId: user.empresaId,
-          origemImportacao: 'PDF_GPRINT',
+          origemImportacao: { in: ['PDF_GPRINT', 'AGENTE_CALCGRAF'] },
           referenciaExterna: { in: Array.from(refsCandidatas) },
         },
       })
