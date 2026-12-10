@@ -8,6 +8,7 @@ import { programacaoDaEtapa } from './tempo-programacao.service'
 import { getPermissoes, verificarPermissaoAcao } from './permissoes-pcp.routes'
 import { extrairLinhaObs, type LinhaProduto } from './linha-produto.service'
 import { classificarOrigemOp, type OrigemOp } from './origem-op'
+import { nomeEtapaPelaMaquina } from './nome-etapa'
 
 const idSchema = z.object({ id: z.string().uuid() })
 
@@ -491,7 +492,7 @@ export async function timelineProducaoRoutes(app: FastifyInstance) {
         return {
           id: etapa.id,
           sequencia: etapa.sequencia,
-          descricao: etapa.descricao,
+          descricao: nomeEtapaPelaMaquina(etapa.descricao, { descricao: etapa.centroProducao?.descricao, tipoProcessoCodigo: etapa.centroProducao?.tipoProcesso?.codigo }),
           centroProducao: etapa.centroProducao?.descricao || null,
           centroProducaoId: etapa.centroProducaoId || null,
           tipoProcesso: etapa.centroProducao?.tipoProcesso?.descricao || null,

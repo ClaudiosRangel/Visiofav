@@ -20,6 +20,7 @@ import { moduloGuard } from '../../middleware/modulo-guard'
 import { calcularAgenda, janelaDoDia, type EtapaAgenda, type ExcecaoCalendario, type TurnoAgenda } from './timeline-agenda.service'
 import { baseContagem, tiragemDaEtapa } from './base-contagem.service'
 import { programacaoDaEtapa } from './tempo-programacao.service'
+import { nomeEtapaPelaMaquina } from './nome-etapa'
 import { minutosDentroDoTurno } from './tempo-trabalhavel.service'
 import { getPermissoes, verificarAcessoMenu } from './permissoes-pcp.routes'
 
@@ -640,14 +641,24 @@ export async function visaoGeralProgramacaoRoutes(app: FastifyInstance) {
     // Ordem do processo (posição do tipo de processo) e, dentro dele, a sequência da OP.
     const posTipo = (id: string | null) => (id ? centroMap.get(id)?.tipoProcesso?.posicao ?? 999 : 999)
     const etapasOrdenadas = [...alvo.etapas].sort((a, b) => posTipo(a.centroProducaoId) - posTipo(b.centroProducaoId) || a.sequencia - b.sequencia)
+    // Quebra em produção: a etapa original é encerrada com o que fez e o saldo vira outra etapa
+    // "<descrição> [saldo ...]". Enquanto o saldo não termina, a original é PARCIAL (não concluída por inteiro).
+    const baseDescricao = (d: string) => d.replace(/\s*\[saldo[^\]]*\]\s*$/i, '').trim()
+    const saldosAbertos = alvo.etapas.filter((s) => /\[saldo/i.test(s.descricao) && s.status !== 'CONCLUIDA')
     const etapas = etapasOrdenadas.map((e) => {
+      const parcial =
+        e.status === 'CONCLUIDA' &&
+        !/\[saldo/i.test(e.descricao) &&
+        saldosAbertos.some((s) => s.id !== e.id && s.sequencia === e.sequencia && baseDescricao(s.descricao) === baseDescricao(e.descricao))
       const c = e.centroProducaoId ? centroMap.get(e.centroProducaoId) : undefined
       const ct = prog.get(e.id)!
       const fila = e.centroProducaoId ? filaPorCentro.get(e.centroProducaoId) : undefined
       const idx = fila ? fila.findIndex((x) => x.id === e.id) : -1
       const ag = agenda.get(e.id)
       return {
-        id: e.id, sequencia: e.sequencia, descricao: e.descricao, status: e.status,
+        id: e.id, sequencia: e.sequencia,
+        descricao: nomeEtapaPelaMaquina(e.descricao, { descricao: c?.descricao, tipoProcessoCodigo: c?.tipoProcesso?.codigo }),
+        status: e.status, parcial,
         grupo: c?.tipoProcesso?.descricao ?? null, maquina: c?.descricao ?? null,
         posicaoFila: idx >= 0 ? `${idx + 1}/${fila!.length}` : null,
         base: ct.base, planejado: ct.planejado, produzido: ct.produzido, perda: Number(e.quantidadePerda) || 0, progresso: ct.progresso,

@@ -157,6 +157,8 @@ export interface ObservacoesOp {
   // Micro Pardo Formato 290  795 x 655 ..."). Usado na folha de ACOPLAGEM
   // (pedido do Caio). Null quando a OS não tem plano de micro.
   formatoMicro: string | null
+  /** Formato (folha) do cartão: 1ª linha da tabela de planos que não é micro. */
+  formatoCartao?: string | null
 }
 
 export interface EmbalagemOp {
@@ -554,9 +556,8 @@ function extrairCabecalho(texto: string, avisos: string[]): CabecalhoOp {
   // Programação de entrega:
   // Formato 1: "4590 - 1.200.000 para 06/07/26, 1.000.000 para 02/08/26"
   // Formato 2: "4617 - 01/07/26" (código - data, sem quantidade)
-  const matchProgEntrega = texto.match(/Programa[çc][ãa]o\s*de\s*Entrega:?\s*(.+?)(?:\n|Material|Plano|$)/i)
-  if (matchProgEntrega) {
-    const progTexto = matchProgEntrega[1]
+  const progTexto = capturarTextoProgramacaoEntrega(texto)
+  if (progTexto) {
     // Formato 1: quantidade + "para" + data
     const partes = progTexto.matchAll(/([\d.,]+)\s*(?:para|p\/)\s*(\d{2}\/\d{2}\/\d{2,4})/gi)
     for (const parte of partes) {
@@ -578,6 +579,25 @@ function extrairCabecalho(texto: string, avisos: string[]): CabecalhoOp {
   }
 
   return cabecalho
+}
+
+/**
+ * Captura o texto da "Programação de Entrega" incluindo linhas de continuação.
+ * Quando há muitas entregas o PDF quebra a lista em mais de uma linha
+ * (ex.: "... 26.000 para" / "07/12/26, 26.000 para 08/12/26").
+ */
+export function capturarTextoProgramacaoEntrega(texto: string): string | null {
+  const m = texto.match(/Programa[çc][ãa]o\s*de\s*Entrega:?([^\n]*)/i)
+  if (!m || m.index === undefined) return null
+  let acumulado = m[1].replace(/\bMaterial.*$|\bPlano.*$/i, '').trim()
+  const resto = texto.slice(m.index + m[0].length).split('\n')
+  const continuacao = /^\s*(?:(?:[\d.,]+\s*)?(?:para|p\/)\b|[\d.,]+\s*(?:para|p\/)|\d{2}\/\d{2}\/\d{2,4})/i
+  for (const linha of resto.slice(1)) {
+    if (!linha.trim()) break
+    if (!continuacao.test(linha)) break
+    acumulado += ' ' + linha.trim()
+  }
+  return acumulado || null
 }
 
 // ============================================================================
@@ -641,7 +661,7 @@ function extrairMateriais(texto: string, avisos: string[]): MaterialOp[] {
       else if (/verniz|primer/i.test(nomeParaTipo)) tipo = 'VERNIZ'
       else if (/escala|pantone|tinta|cmyk/i.test(nomeParaTipo)) tipo = 'TINTA'
       else if (/faca|clich[eê]|destacador/i.test(nomeParaTipo)) tipo = 'FACA'
-      else if (/bobina|stora|suzano|klabin|papel|micro\s*pardo|micro\s*maculado|accurate|billerud|silverpack|triplex|duplex|cart[aã]o|reciclato|kraft|couch[eê]|supremo|avanta|ensocoat|kromopak|ningbo/i.test(nomeParaTipo)) tipo = 'PAPEL'
+      else if (/bobina|stora|suzano|klabin|papel|micro\s*pardo|micro\s*maculado|accurate|billerud|silverpack|triplex|duplex|cart[aã]o|fibra\s*longa|\bnz\b|reciclato|kraft|couch[eê]|supremo|avanta|ensocoat|kromopak|ningbo/i.test(nomeParaTipo)) tipo = 'PAPEL'
       else if (/^CD$/i.test(nomeParaTipo)) tipo = 'FACA'
 
       if (tipo === 'FACA') unid = 'UN'
@@ -710,7 +730,7 @@ function extrairMateriais(texto: string, avisos: string[]): MaterialOp[] {
     else if (/verniz|primer/i.test(nome)) tipo = 'VERNIZ'
     else if (/escala|pantone|tinta|cmyk/i.test(nome)) tipo = 'TINTA'
     else if (/faca|clich[eê]|destacador/i.test(nome)) tipo = 'FACA'
-    else if (/bobina|stora|suzano|klabin|papel|micro\s*pardo|micro\s*maculado|accurate|billerud|silverpack|triplex|duplex|cart[aã]o|reciclato|kraft|couch[eê]|supremo|avanta|ensocoat|kromopak|ningbo/i.test(nome)) tipo = 'PAPEL'
+    else if (/bobina|stora|suzano|klabin|papel|micro\s*pardo|micro\s*maculado|accurate|billerud|silverpack|triplex|duplex|cart[aã]o|fibra\s*longa|\bnz\b|reciclato|kraft|couch[eê]|supremo|avanta|ensocoat|kromopak|ningbo/i.test(nome)) tipo = 'PAPEL'
 
     // Corrige unidade para FACA (sempre UN)
     if (tipo === 'FACA') unid = 'UN'
@@ -1555,6 +1575,21 @@ function extrairObservacoes(texto: string): ObservacoesOp {
         const mFmt = linha.match(/(\d{3,4})\s*x\s*(\d{3,4})/)
         if (mFmt) {
           obs.formatoMicro = `${mFmt[1]} x ${mFmt[2]}`
+          break
+        }
+      }
+    }
+  }
+
+  // Formato do CARTÃO: 1ª linha da tabela de planos que não é micro (nem "(M)").
+  {
+    const secaoPlanos = texto.match(/Plano\s+Material\s+Formato\s+Quant\(Kg\)[\s\S]*?Aprov([\s\S]*?)(?=Plano\s+Formato\s+Mont|Impress[ãa]o|Obs\.?:|$)/i)
+    if (secaoPlanos) {
+      for (const linha of secaoPlanos[1].split('\n').map((l) => l.trim()).filter(Boolean)) {
+        if (/\(M\)/i.test(linha) || /micro/i.test(linha)) continue
+        const mFmt = linha.match(/(\d{3,4})\s*x\s*(\d{3,4})/)
+        if (mFmt) {
+          obs.formatoCartao = `${mFmt[1]} x ${mFmt[2]}`
           break
         }
       }

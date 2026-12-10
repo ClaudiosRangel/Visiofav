@@ -23,6 +23,7 @@ import { codigoDeposito } from '../deposito/deposito.routes'
 import { baseContagem, resolverPlanejadoDaEtapa, tiragemDaEtapa } from './base-contagem.service'
 import { programacaoDaEtapa } from './tempo-programacao.service'
 import { carregarProgramacao } from './visao-geral-programacao.routes'
+import { nomeEtapaPelaMaquina } from './nome-etapa'
 import { exigirEtapaNaMaquina, exigirEtapaNaMaquinaVarias, exigirFolhaNasMaquinas, folhaDaEtapa, FormatoMaquinaError } from './formato-maquina.service'
 import { montarResumoProducao } from './resumo-producao-op.service'
 import { classificarOrigemOp } from './origem-op'
@@ -1449,7 +1450,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
 
     // Atualizar observações: remover tags antigas e adicionar novas
     let obsAtual = op.observacoes || ''
-    obsAtual = obsAtual.replace(/\[Linha\].*\n?/g, '').replace(/\[Matriz\].*\n?/g, '').replace(/\[FormatoMicro\].*\n?/g, '').replace(/\[Formato\].*\n?/g, '').replace(/\[TipoOp\].*\n?/g, '').replace(/\[Cores\].*\n?/g, '').trim()
+    obsAtual = obsAtual.replace(/\[Linha\].*\n?/g, '').replace(/\[Matriz\].*\n?/g, '').replace(/\[FormatoMicro\].*\n?/g, '').replace(/\[FormatoCartao\].*\n?/g, '').replace(/\[Formato\].*\n?/g, '').replace(/\[TipoOp\].*\n?/g, '').replace(/\[Cores\].*\n?/g, '').trim()
 
     const novasTags: string[] = []
     if (dados.cabecalho.produto) novasTags.push(`[Linha] ${dados.cabecalho.produto}`)
@@ -1458,6 +1459,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     if (dados.observacoes.formatoPlano) novasTags.push(`[Formato] ${dados.observacoes.formatoPlano}`)
     if (dados.observacoes.coresPlano) novasTags.push(`[Cores] ${dados.observacoes.coresPlano}`)
     if (dados.observacoes.formatoMicro) novasTags.push(`[FormatoMicro] ${dados.observacoes.formatoMicro}`)
+    if (dados.observacoes.formatoCartao) novasTags.push(`[FormatoCartao] ${dados.observacoes.formatoCartao}`)
     // Tiragem: regravada quando o PDF a traz (ex.: "20.000 x 2" da OP 3239,
     // que versões antigas do parser não liam e caía em Qtd/Montagem). Se o
     // parser não achar, mantém a tag antiga (não piora o que já existe).
@@ -1504,6 +1506,30 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
       where: { id: op.id },
       data: { observacoes: obsAtualizada.trim() },
     })
+
+    // Re-extrair a programação de entrega (ex.: lista que o PDF quebrou em 2 linhas).
+    // Só refaz se nenhuma entrega foi produzida/expedida (preserva o histórico).
+    {
+      const novas = dados.cabecalho.programacaoEntrega || []
+      const atuais = await prisma.programacaoEntrega.findMany({ where: { ordemProducaoId: op.id }, select: { id: true, status: true } })
+      if (novas.length > atuais.length && !atuais.some((a) => a.status !== 'PENDENTE')) {
+        const parseData = (s: string) => {
+          const m = s.match(/^(\d{2})\/(\d{2})\/(\d{2,4})$/)
+          if (!m) return null
+          const ano = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])
+          return new Date(ano, Number(m[2]) - 1, Number(m[1]))
+        }
+        await prisma.programacaoEntrega.deleteMany({ where: { ordemProducaoId: op.id } })
+        for (const p of novas) {
+          const d = parseData(p.data)
+          if (d) {
+            await prisma.programacaoEntrega.create({
+              data: { ordemProducaoId: op.id, dataEntrega: d, quantidade: p.quantidade, codigoPedido: dados.cabecalho.pedido || undefined, status: 'PENDENTE' },
+            })
+          }
+        }
+      }
+    }
 
     // Re-extrair materiais (papel, tintas/Pantone, verniz, cola, etc.) — corrige
     // dados perdidos por bugs antigos de extração de PDF (ex: Pantone não
@@ -3237,6 +3263,11 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
     }
     // Formato do MICRO (tag [FormatoMicro], gravada na importação/reextração) —
     // fonte primária do formato exibido na folha de ACOPLAGEM (pedido do Caio).
+    function extrairFormatoCartaoObs(obs: string | null): string | null {
+      if (!obs) return null
+      const m = obs.match(/\[FormatoCartao\]\s*(.+?)(?:\n|$)/)
+      return m ? m[1].trim() : null
+    }
     function extrairFormatoMicroObs(obs: string | null): string | null {
       if (!obs) return null
       const m = obs.match(/\[FormatoMicro\]\s*(.+?)(?:\n|$)/)
@@ -3358,7 +3389,9 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
           total: etapasDoCentro.length,
         },
         etapas: etapasDoCentro.map(e => {
-          const papel = e.ordemProducao.itens?.find(i => i.tipoMaterial === 'PAPEL') || null
+          // Cartão principal: PAPEL que NÃO é micro (o micro vai nos campos *Micro, p/ Acoplagem).
+          const papeis = e.ordemProducao.itens?.filter(i => i.tipoMaterial === 'PAPEL') || []
+          const papel = papeis.find(i => !/micro/i.test(i.descricaoProduto || '')) || papeis[0] || null
           const cores = extrairCores(e.ordemProducao.itens || [], e.ordemProducao.observacoes)
           return {
             id: e.id,
@@ -3366,7 +3399,8 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             opNumero: e.ordemProducao.referenciaExterna || String(e.ordemProducao.numero),
             clienteNome: extrairClienteObs(e.ordemProducao.observacoes) || (e.ordemProducao.clienteId && clienteMap.get(e.ordemProducao.clienteId)) || null,
             produtoNome: extrairProdutoObs(e.ordemProducao.observacoes) || (e.ordemProducao.produtoId && produtoMap.get(e.ordemProducao.produtoId)) || null,
-            descricao: e.descricao,
+            descricao: nomeEtapaPelaMaquina(e.descricao, { descricao: e.centroProducao?.descricao, tipoProcessoCodigo: (e.centroProducao as any)?.tipoProcesso?.codigo }),
+            descricaoOriginal: e.descricao,
             status: e.status,
             sequencia: e.sequencia,
             posicaoFila: e.posicaoFila,
@@ -3481,7 +3515,7 @@ export async function etapaOperacionalRoutes(app: FastifyInstance) {
             // ao papel[0] quando a etapa não tem plano (OP de plano único).
             materialPrincipal: (e.plano as any)?.material || papel?.descricaoProduto || null,
             gramatura: ((e.plano as any)?.gramatura != null ? Number((e.plano as any).gramatura) : null) || (papel ? extrairGramatura(papel.descricaoProduto) : null) || extrairGramatura(e.ordemProducao.observacoes || ''),
-            formato: ((e.plano as any)?.formato) || extrairFormatoObs(e.ordemProducao.observacoes) || (papel ? extrairFormato(papel.descricaoProduto) : null) || extrairFormato(e.ordemProducao.observacoes || ''),
+            formato: ((e.plano as any)?.formato) || extrairFormatoCartaoObs(e.ordemProducao.observacoes) || extrairFormatoObs(e.ordemProducao.observacoes) || (papel ? extrairFormato(papel.descricaoProduto) : null) || extrairFormato(e.ordemProducao.observacoes || ''),
             pesoKg: ((e.plano as any)?.pesoKg != null ? Number((e.plano as any).pesoKg) : null) || (papel ? Number(papel.quantidade) : null),
             // MICRO (material microondulado) — o setor de ACOPLAGEM exibe o
             // formato do Micro, não o cartão. Campos aditivos; o front usa só
