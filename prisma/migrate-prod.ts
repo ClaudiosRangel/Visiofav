@@ -29,6 +29,11 @@ async function main() {
   // Painel de parametrização de endereços: estratégia (FIXO/DINAMICO) e tipo de endereço.
   await prisma.$executeRawUnsafe(`ALTER TABLE "endereco" ADD COLUMN IF NOT EXISTS "estrategia" VARCHAR(10) NOT NULL DEFAULT 'DINAMICO'`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "endereco" ADD COLUMN IF NOT EXISTS "tipo_endereco" VARCHAR(20) NOT NULL DEFAULT 'INTEIRO'`)
+  // Estrutura: paletes por posição, capacidade por palete e cubagem por palete pulmão (calculada ou manual).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "estrutura" ADD COLUMN IF NOT EXISTS "paletes_por_posicao" INTEGER NOT NULL DEFAULT 2`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "estrutura" ADD COLUMN IF NOT EXISTS "capacidade_palete_kg" DECIMAL(10,3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "estrutura" ADD COLUMN IF NOT EXISTS "cubagem_palete_modo" VARCHAR(10) NOT NULL DEFAULT 'CALCULADA'`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "estrutura" ADD COLUMN IF NOT EXISTS "cubagem_palete_manual" DECIMAL(10,6)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "endereco" ADD COLUMN IF NOT EXISTS "forma_armazenagem_id" TEXT`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "endereco" ADD COLUMN IF NOT EXISTS "ambiente_armazenagem_id" TEXT`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "endereco" ADD COLUMN IF NOT EXISTS "classificacao_produto_id" TEXT`)

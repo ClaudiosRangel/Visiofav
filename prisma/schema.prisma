@@ -2287,6 +2287,13 @@ model Estrutura {
 
   enderecos        Endereco[]
   capacidadesNivel CapacidadeNivel[]
+  // Paletes que a posição comporta (o painel da consultoria usa "2 paletes PBR").
+  paletesPorPosicao   Int      @default(2) @map("paletes_por_posicao")
+  // Capacidade de carga por palete (kg).
+  capacidadePaleteKg  Decimal? @map("capacidade_palete_kg") @db.Decimal(10, 3)
+  // Cubagem por palete pulmão: CALCULADA (cubagem / paletesPorPosicao) ou MANUAL (valor digitado).
+  cubagemPaleteModo   String   @default("CALCULADA") @map("cubagem_palete_modo") @db.VarChar(10)
+  cubagemPaleteManual Decimal? @map("cubagem_palete_manual") @db.Decimal(10, 6)
 
   @@map("estrutura")
 }

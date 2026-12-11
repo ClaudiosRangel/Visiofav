@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { calcularComposicao, diasParaVencer } from './palete-composicao'
+import { comCubagemPalete } from '../estrutura/cubagem-palete'
 
 /**
  * Mapa 3D do depósito.
@@ -101,7 +102,10 @@ export async function mapa3dRoutes(app: FastifyInstance) {
           estruturaId: true, estrategia: true, tipoEndereco: true,
           zona: { select: { descricao: true } },
           estrutura: {
-            select: { descricao: true, tipo: true, largura: true, altura: true, comprimento: true, capacidade: true },
+            select: {
+              descricao: true, tipo: true, largura: true, altura: true, comprimento: true, capacidade: true, cubagem: true,
+              paletesPorPosicao: true, capacidadePaleteKg: true, cubagemPaleteModo: true, cubagemPaleteManual: true,
+            },
           },
         },
       }),
@@ -194,6 +198,9 @@ export async function mapa3dRoutes(app: FastifyInstance) {
           descricao: e.estrutura.descricao, tipo: e.estrutura.tipo,
           largura: n(e.estrutura.largura), altura: n(e.estrutura.altura),
           comprimento: n(e.estrutura.comprimento), capacidadeKg: n(e.estrutura.capacidade),
+          paletesPorPosicao: e.estrutura.paletesPorPosicao,
+          capacidadePaleteKg: n(e.estrutura.capacidadePaleteKg),
+          cubagemPalete: comCubagemPalete(e.estrutura).cubagemPalete,
         },
         capacidadeNivel: cap ? { pesoMaximoKg: n(cap.pesoMaximo), paletesMaximo: cap.paletesMaximo } : null,
         saldos: saldosPorEndereco.get(e.id) ?? [],
