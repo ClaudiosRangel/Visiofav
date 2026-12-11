@@ -15,6 +15,8 @@ export interface GenerationParams {
   lado?: 'PAR' | 'IMPAR' | 'AMBOS'
   tipo?: string
   nivelPicking?: number
+  estrategia?: 'FIXO' | 'DINAMICO'
+  tipoEndereco?: string
   ruaInicio: number
   ruaFim: number
   predioInicio: number
@@ -52,6 +54,8 @@ interface AddressCandidate {
   ambienteArmazenagemId?: string
   classificacaoProdutoId?: string
   empresaId?: string
+  estrategia: string
+  tipoEndereco: string
 }
 
 export class AddressGenerationService {
@@ -118,6 +122,8 @@ export class AddressGenerationService {
               codigoBarras,
               tipo: params.situacao || params.tipo || 'ARMAZENAGEM',
               areaArmazenagem: this.determinarAreaArmazenagem(params, nivel),
+              estrategia: params.estrategia || 'DINAMICO',
+              tipoEndereco: params.tipoEndereco || 'INTEIRO',
               centroDistribuicaoId: params.centroDistribuicaoId,
               depositoId: params.depositoId,
               ...(params.zonaId ? { zonaId: params.zonaId } : {}),

@@ -2348,6 +2348,10 @@ model Endereco {
   // Ãrea apta a receber produtos perigosos/inflamÃ¡veis (spec atributos-logisticos-shelf-life).
   // Produto com periculosidade PERIGOSO/INFLAMAVEL sÃ³ Ã© endereÃ§ado onde isto for true.
   permitePerigosos       Boolean               @default(false) @map("permite_perigosos")
+  // Estratégia do endereço: FIXO = reservado a um produto; DINAMICO = livre (painel de parametrização).
+  estrategia             String                @default("DINAMICO") @db.VarChar(10)
+  // Tipo de endereço: INTEIRO, MEIO, TERCO, ESCANINHO, PRAT_FRACIONADO, DUPLO, BLOCADO.
+  tipoEndereco           String                @default("INTEIRO") @map("tipo_endereco") @db.VarChar(20)
   criadoEm               DateTime              @default(now()) @map("criado_em")
   empresaId              String?               @map("empresa_id")
 

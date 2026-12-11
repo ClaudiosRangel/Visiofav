@@ -42,7 +42,9 @@ export async function etiquetaRoutes(app: FastifyInstance) {
       limit: z.coerce.number().default(50),
     }).parse(request.query)
 
-    const where: any = { status: true }
+    const user = request.user as { empresaId: string }
+    // Isolamento explícito por empresa (o prismaScoped não isola SUPER_ADMIN).
+    const where: any = { status: true, OR: [{ empresaId: user.empresaId }, { empresaId: null }] }
     if (q.rua) where.codigoRua = q.rua
 
     const enderecos = await prisma.endereco.findMany({
@@ -140,7 +142,10 @@ export async function etiquetaRoutes(app: FastifyInstance) {
     const etiquetas: any[] = []
 
     if (body.tipo === 'ENDERECO') {
-      const enderecos = await prisma.endereco.findMany({ where: { id: { in: body.ids } } })
+      const { empresaId } = request.user as { empresaId: string }
+      const enderecos = await prisma.endereco.findMany({
+        where: { id: { in: body.ids }, OR: [{ empresaId }, { empresaId: null }] },
+      })
       for (const e of enderecos) {
         for (let i = 0; i < body.quantidade; i++) {
           etiquetas.push({
@@ -204,7 +209,10 @@ export async function etiquetaRoutes(app: FastifyInstance) {
     const zplEtiquetas: string[] = []
 
     if (body.tipo === 'ENDERECO') {
-      const enderecos = await prisma.endereco.findMany({ where: { id: { in: body.ids } } })
+      const { empresaId } = request.user as { empresaId: string }
+      const enderecos = await prisma.endereco.findMany({
+        where: { id: { in: body.ids }, OR: [{ empresaId }, { empresaId: null }] },
+      })
       for (const e of enderecos) {
         for (let i = 0; i < body.quantidade; i++) {
           const barcode = (e.enderecoCompleto || '').replace(/[^A-Za-z0-9]/g, '')
@@ -277,8 +285,9 @@ export async function etiquetaRoutes(app: FastifyInstance) {
       quantidade: z.number().int().positive().default(1),
     }).parse(request.body)
 
+    const { empresaId } = request.user as { empresaId: string }
     const enderecos = await prisma.endereco.findMany({
-      where: { id: { in: body.ids } },
+      where: { id: { in: body.ids }, OR: [{ empresaId }, { empresaId: null }] },
       orderBy: [{ codigoRua: 'asc' }, { codigoPredio: 'asc' }, { codigoNivel: 'asc' }, { codigoApto: 'asc' }],
     })
 

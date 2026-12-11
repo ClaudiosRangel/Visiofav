@@ -38,6 +38,7 @@ import { notaEntradaRoutes } from './modules/nota-entrada/nota-entrada.routes'
 import { importarXmlRoutes } from './modules/nota-entrada/importar-xml.routes'
 import { conferenciaRoutes } from './modules/conferencia/conferencia.routes'
 import { saldoRoutes } from './modules/saldo/saldo.routes'
+import { mapa3dRoutes } from './modules/mapa-3d/mapa-3d.routes'
 import { enderecamentoRoutes } from './modules/enderecamento/enderecamento.routes'
 import { ordemServicoRoutes } from './modules/ordem-servico/ordem-servico.routes'
 import { qaSeedRoutes } from './modules/qa-seed/qa-seed.routes'
@@ -666,6 +667,7 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   await app.register(deparaFornecedorRoutes, { prefix: '/api/depara-fornecedor' })
   await app.register(conferenciaRoutes, { prefix: '/api/conferencias' })
   await app.register(saldoRoutes, { prefix: '/api/saldos' })
+  await app.register(mapa3dRoutes, { prefix: '/api/mapa-3d' })
   await app.register(enderecamentoRoutes, { prefix: '/api/operacoes' })
   await app.register(ordemServicoRoutes, { prefix: '/api/ordens-servico' })
 

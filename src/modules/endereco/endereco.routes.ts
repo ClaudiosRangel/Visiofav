@@ -7,6 +7,8 @@ import { resolverFormato } from '../formato-endereco/formato-endereco.service'
 import { AddressCompositionService } from '../formato-endereco/address-composition.service'
 import { validarEndereco } from '../formato-endereco/address-validation.service'
 import { authenticate } from '../../middleware/authenticate'
+import { SITUACOES_ENDERECO, ESTRATEGIAS_ENDERECO, TIPOS_ENDERECO, zEstrategia, zTipoEndereco } from './endereco-dominios'
+import { pesquisarEnderecos, paginarResultado, zFiltroPesquisa } from './endereco-pesquisa.service'
 
 function getDb(request: any) { return request.prismaScoped || prisma }
 
@@ -67,6 +69,29 @@ export async function enderecoRoutes(app: FastifyInstance) {
     return { data: dataComEstado, total, page: q.page, limit: q.limit, totalPages: Math.ceil(total / q.limit) }
   })
 
+  // GET /dominios — valores aceitos (situação, estratégia, tipo de endereço) para o frontend.
+  app.get('/dominios', async () => ({
+    situacoes: SITUACOES_ENDERECO, estrategias: ESTRATEGIAS_ENDERECO, tiposEndereco: TIPOS_ENDERECO,
+  }))
+
+  // GET /pesquisa — Painel de Mapeamento dos Endereços (filtros da consultoria).
+  // Isolamento por user.empresaId explícito (ver endereco-pesquisa.service.ts).
+  app.get('/pesquisa', async (request, reply) => {
+    const user = request.user as { empresaId: string }
+    const q = zFiltroPesquisa.parse(request.query)
+    const r = await pesquisarEnderecos(user.empresaId, q)
+    return reply.send(paginarResultado(r, q.page, q.limit))
+  })
+
+  // GET /pesquisa/ids — ids de toda a pesquisa (imprimir etiquetas do resultado inteiro).
+  app.get('/pesquisa/ids', async (request, reply) => {
+    const user = request.user as { empresaId: string }
+    const q = zFiltroPesquisa.parse(request.query)
+    const r = await pesquisarEnderecos(user.empresaId, q)
+    const LIMITE = 5000
+    return reply.send({ ids: r.filtrados.slice(0, LIMITE).map((e) => e.id), total: r.resumo.total, limitado: r.resumo.total > LIMITE })
+  })
+
   app.post('/', async (request, reply) => {
     const db = getDb(request)
     const empresaId = getEmpresaId(request)
@@ -83,6 +108,9 @@ export async function enderecoRoutes(app: FastifyInstance) {
       permiteOverflow: z.boolean().optional().default(false),
       // Área apta a produtos perigosos/inflamáveis (spec atributos-logisticos-shelf-life).
       permitePerigosos: z.boolean().optional().default(false),
+      areaArmazenagem: z.enum(['PULMAO', 'PICKING']).optional(),
+      estrategia: zEstrategia.optional().default('DINAMICO'),
+      tipoEndereco: zTipoEndereco.optional().default('INTEIRO'),
     }).parse(request.body)
 
     // Resolver formato de endereço aplicável (Zona > Depósito > Padrão)
@@ -160,6 +188,8 @@ export async function enderecoRoutes(app: FastifyInstance) {
       lado: z.enum(['PAR', 'IMPAR', 'AMBOS']).optional().default('AMBOS'),
       tipo: z.string().optional().default('ARMAZENAGEM'),
       nivelPicking: z.number().int().min(0).optional(),
+      estrategia: zEstrategia.optional().default('DINAMICO'),
+      tipoEndereco: zTipoEndereco.optional().default('INTEIRO'),
       ruaInicio: z.number().int().positive(),
       ruaFim: z.number().int().positive(),
       predioInicio: z.number().int().positive(),
@@ -251,6 +281,11 @@ export async function enderecoRoutes(app: FastifyInstance) {
       permiteOverflow: z.boolean().optional(),
       // Área apta a produtos perigosos/inflamáveis (spec atributos-logisticos-shelf-life).
       permitePerigosos: z.boolean().optional(),
+      areaArmazenagem: z.enum(['PULMAO', 'PICKING']).optional(),
+      estrategia: zEstrategia.optional(),
+      tipoEndereco: zTipoEndereco.optional(),
+      bloqueado: z.boolean().optional(),
+      motivoBloqueio: z.string().max(200).nullable().optional(),
     }).parse(request.body)
 
     // Check if any segment field is being updated
