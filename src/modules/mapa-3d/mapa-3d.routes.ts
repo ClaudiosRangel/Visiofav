@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { calcularComposicao, diasParaVencer } from './palete-composicao'
 import { comCubagemPalete } from '../estrutura/cubagem-palete'
+import { indexarOps, referenciaDoLote, MOTIVO_DEMONSTRACAO_3D } from './op-do-lote'
 
 /**
  * Mapa 3D do depósito.
@@ -142,12 +143,49 @@ export async function mapa3dRoutes(app: FastifyInstance) {
           },
         })
       : []
-    // Um SKU por produto: o primeiro com lastro+camada; senão o de menor sequência.
+    // Um SKU por produto, pelo mais completo para paletizar:
+    // 2 = lastro + camada + dimensões da caixa; 1 = só lastro + camada; 0 = resto. Empate: menor sequência.
+    const nota = (s: (typeof skus)[number]) =>
+      s.lastro && s.camada ? (s.largura && s.altura && s.comprimento ? 2 : 1) : 0
     const skuPorProduto = new Map<string, (typeof skus)[number]>()
     for (const s of skus) {
       const atual = skuPorProduto.get(s.produtoId)
-      if (!atual || (!(atual.lastro && atual.camada) && s.lastro && s.camada)) skuPorProduto.set(s.produtoId, s)
+      if (!atual || nota(s) > nota(atual)) skuPorProduto.set(s.produtoId, s)
     }
+
+    // OP de origem de cada saldo (pelo lote). select explícito: nunca trazer pdfData.
+    const lotes = [...new Set(saldos.map((s) => s.lote).filter((l): l is string => !!l))]
+    const refs = [...new Set(lotes.map(referenciaDoLote).filter((r): r is string => !!r))]
+    const numerosRef = refs.map((r) => Number(r)).filter((x) => Number.isInteger(x))
+    const ops = lotes.length
+      ? await prisma.ordemProducao.findMany({
+          where: {
+            empresaId: user.empresaId,
+            OR: [
+              { lote: { in: lotes } },
+              ...(refs.length ? [{ referenciaExterna: { in: refs } }] : []),
+              ...(numerosRef.length ? [{ numero: { in: numerosRef } }] : []),
+            ],
+          },
+          select: {
+            id: true, numero: true, referenciaExterna: true, lote: true, observacoes: true, clienteId: true,
+            status: true, quantidade: true, dataEntregaPrevista: true,
+          },
+        })
+      : []
+    const clienteIds = [...new Set(ops.map((o) => o.clienteId).filter((c): c is string => !!c))]
+    const clientes = clienteIds.length
+      ? await prisma.cliente.findMany({
+          where: { id: { in: clienteIds }, empresaId: user.empresaId },
+          select: { id: true, razaoSocial: true, nomeFantasia: true },
+        })
+      : []
+    const nomeCliente = new Map(clientes.map((c) => [c.id, c.nomeFantasia || c.razaoSocial]))
+    const opDoLote = indexarOps(ops.map((o) => ({
+      id: o.id, numero: o.numero, referenciaExterna: o.referenciaExterna, lote: o.lote, observacoes: o.observacoes,
+      clienteNome: o.clienteId ? nomeCliente.get(o.clienteId) ?? null : null,
+      status: o.status, quantidade: Number(o.quantidade), dataEntregaPrevista: o.dataEntregaPrevista,
+    })))
 
     const capPorChave = new Map(capacidades.map((c) => [`${c.estruturaId}|${c.codigoNivel}`, c]))
     const agora = new Date()
@@ -170,8 +208,12 @@ export async function mapa3dRoutes(app: FastifyInstance) {
         diasParaVencer: diasParaVencer(s.validade, agora),
         recebidoEm: s.atualizadoEm,
         idadeDias: Math.max(0, Math.floor((agora.getTime() - s.atualizadoEm.getTime()) / 86_400_000)),
-        bloqueado: s.bloqueado,
-        motivoBloqueio: s.motivoBloqueioLote,
+        // Saldos de demonstração ficam bloqueados no banco (para o PCP/estoque não os contarem),
+        // mas no 3D aparecem como carga normal, marcados como demonstração.
+        bloqueado: s.bloqueado && s.motivoBloqueioLote !== MOTIVO_DEMONSTRACAO_3D,
+        motivoBloqueio: s.motivoBloqueioLote === MOTIVO_DEMONSTRACAO_3D ? null : s.motivoBloqueioLote,
+        demonstracao: s.motivoBloqueioLote === MOTIVO_DEMONSTRACAO_3D,
+        op: opDoLote(s.lote),
         sku: sku && { descricao: sku.descricao, codigoBarra: sku.codigoBarra, unidade: sku.unidade, tipoPalete: sku.tipoPalete },
         composicao: comp,
       }
