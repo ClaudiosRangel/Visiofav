@@ -30,6 +30,7 @@ import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
 import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import { chapasDaImpressao } from './editor-calculo/atividade-plano'
 import { percentualComissaoDoOrcamento } from '../comissao-agentes/comissao-agentes.service'
+import { margemComTributacao, type MargemBase } from './margem-base'
 import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
@@ -188,8 +189,10 @@ export interface ItemOrcamentoInput {
 
   quantidade: number
 
-  /** Tabela de margem (quando ausente, usa o default legado 15/5/5/30). */
+  /** Tabela de margem (quando ausente, usa a tabela ativa da empresa; sem nenhuma, o default 15/5/5/30). */
   tabelaMargemId?: string | null
+  /** Nome da tributação do item (ex.: "ICMS + IPI"). Define os impostos do CEV (ICMS + PIS/COFINS). */
+  tributacao?: string | null
 
   /**
    * Override de margem por orçamento (B9 Fase 2 — Fechamento editável). Quando
@@ -487,6 +490,55 @@ export async function validarPreCondicoesCalculo(
 }
 
 // ============================================================================
+// MARGEM BASE DO ITEM (tabela de margem + tributação)
+// ============================================================================
+
+/**
+ * Resolve a margem base do item (multi-tenant):
+ *  - tabela: a informada no item; senão a tabela ATIVA da empresa (mais antiga); senão o default legado.
+ *  - tributação: a do item (por nome); senão, se a empresa tiver UMA tributação ativa, essa.
+ * Falha de leitura (ex.: mock sem o model) cai no comportamento anterior.
+ */
+export async function resolverMargemBase(
+  empresaId: string,
+  tabelaMargemId: string | null,
+  tributacaoNome: string | null,
+): Promise<MargemBase> {
+  let tabela: { impostos: unknown; comissao: unknown; despAdm: unknown; markup: unknown } | null = null
+  try {
+    if (tabelaMargemId) {
+      tabela = await prisma.tabelaMargem.findFirst({ where: { id: tabelaMargemId, empresaId } })
+    }
+    if (!tabela) {
+      tabela = await prisma.tabelaMargem.findFirst({ where: { empresaId, status: true }, orderBy: { criadoEm: 'asc' } })
+    }
+  } catch {
+    tabela = null
+  }
+  let tributacao: { aliquotaImposto: unknown; pisCofinsPercent: unknown } | null = null
+  try {
+    const nome = tributacaoNome?.trim()
+    if (nome) {
+      tributacao = await prisma.tributacaoGrafica.findFirst({
+        where: { empresaId, ativo: true, nome: { equals: nome, mode: 'insensitive' } },
+        select: { aliquotaImposto: true, pisCofinsPercent: true },
+      })
+    }
+    if (!tributacao) {
+      const ativas = await prisma.tributacaoGrafica.findMany({
+        where: { empresaId, ativo: true },
+        select: { aliquotaImposto: true, pisCofinsPercent: true },
+        take: 2,
+      })
+      if (Array.isArray(ativas) && ativas.length === 1) tributacao = ativas[0]
+    }
+  } catch {
+    tributacao = null
+  }
+  return margemComTributacao(tabela, tributacao)
+}
+
+// ============================================================================
 // MONTAGEM DOS PARAMS DO ITEM (equivalente à lógica inline das rotas)
 // ============================================================================
 
@@ -544,10 +596,22 @@ export async function montarParamsDoItem(
   }
   let maquinaProvisoria = false
   if (!maquina) {
-    maquina = await prisma.centroProducao.findFirst({
-      where: { empresaId, status: true, tipoProcesso: { codigo: 'IMPRESSAO' } },
-      orderBy: { posicao: 'asc' },
-    })
+    // Provisória: prefere uma máquina preparada para orçamento (com preço de chapa), senão cairia
+    // numa máquina sem chapa e sem faixas de produção e o custo sairia sem as chapas.
+    try {
+      maquina = await prisma.centroProducao.findFirst({
+        where: { empresaId, status: true, tipoProcesso: { codigo: 'IMPRESSAO' }, precoMatriz: { gt: 0 } },
+        orderBy: { posicao: 'asc' },
+      })
+    } catch {
+      maquina = null
+    }
+    if (!maquina) {
+      maquina = await prisma.centroProducao.findFirst({
+        where: { empresaId, status: true, tipoProcesso: { codigo: 'IMPRESSAO' } },
+        orderBy: { posicao: 'asc' },
+      })
+    }
     maquinaProvisoria = !!maquina && (input.cores?.length ?? 0) > 0
   }
   if (!maquina) {
@@ -557,21 +621,9 @@ export async function montarParamsDoItem(
     )
   }
 
-  // Buscar tabela de margem (ou usar default legado).
-  let margem = { impostos: 15, comissao: 5, despAdm: 5, markup: 30 }
-  if (input.tabelaMargemId) {
-    const tabela = await prisma.tabelaMargem.findFirst({
-      where: { id: input.tabelaMargemId, empresaId: empresaId },
-    })
-    if (tabela) {
-      margem = {
-        impostos: Number(tabela.impostos),
-        comissao: Number(tabela.comissao),
-        despAdm: Number(tabela.despAdm),
-        markup: Number(tabela.markup),
-      }
-    }
-  }
+  // Margem: tabela do item → tabela ativa da empresa → default legado. Os impostos do CEV vêm da
+  // tributação (ICMS + PIS/COFINS), como no sistema de referência.
+  let margem = await resolverMargemBase(empresaId, input.tabelaMargemId ?? null, input.tributacao ?? null)
 
   // Override de margem por orçamento (B9 Fase 2). Aplica SÓ os campos informados
   // sobre a margem resolvida (tabela/default). Ausente = sem efeito (não-regressão).

@@ -344,6 +344,21 @@ export async function reavaliarPrecisaRecalcular(
   })
 }
 
+/**
+ * Marca o orçamento para recalcular quando uma condição de preço mudou fora do item (ex.: comissão dos
+ * agentes). Só marca se algum item já tem valor; usa a mesma data de corte da troca de prazo.
+ */
+export async function marcarPrecisaRecalcular(empresaId: string, orcamentoId: string): Promise<void> {
+  const comValor = await prisma.itemOrcamentoGrafico.count({
+    where: { orcamentoId, empresaId, valorTotal: { gt: 0 } },
+  })
+  if (comValor === 0) return
+  await prisma.orcamentoGrafico.updateMany({
+    where: { id: orcamentoId, empresaId, status: 'RASCUNHO' },
+    data: { precisaRecalcular: true, prazoAlteradoEm: new Date() },
+  })
+}
+
 /** Recusa Enviar/Validar enquanto o orçamento precisa ser recalculado. */
 export async function garantirOrcamentoRecalculado(empresaId: string, orcamentoId: string): Promise<void> {
   const orc = await prisma.orcamentoGrafico.findFirst({
@@ -353,7 +368,7 @@ export async function garantirOrcamentoRecalculado(empresaId: string, orcamentoI
   if (orc?.precisaRecalcular) {
     throw new PrazoOrcamentoError(
       409,
-      'O prazo de pagamento mudou: recalcule os itens do orçamento antes de continuar.',
+      'O prazo de pagamento ou a comissão mudou: recalcule os itens do orçamento antes de continuar.',
       'PRECISA_RECALCULAR',
     )
   }

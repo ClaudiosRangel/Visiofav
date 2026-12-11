@@ -4,6 +4,7 @@ import { obterComissoes } from './comissoes.service'
 import { prisma } from '../../../lib/prisma'
 import { ComissaoError, recarregarAgentesDoCliente, salvarAgentesDoOrcamento } from '../../comissao-agentes/comissao-agentes.service'
 import { obterDadosItem } from './dados-item.service'
+import { marcarPrecisaRecalcular } from '../prazo-orcamento.service'
 import { obterFechamentoTotalizador } from './fechamento-totalizador.service'
 import { margemMinimaPerc, margemSobrePreco, situacaoMargem } from '../margem-minima'
 import { z } from 'zod'
@@ -108,6 +109,8 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
       .parse(request.body)
     return tratarComissao(reply, async () => {
       await salvarAgentesDoOrcamento(prisma, empresaDe(request), id, body.agentes)
+      // A comissão entra no CEV: o preço já calculado fica desatualizado até recalcular.
+      await marcarPrecisaRecalcular(empresaDe(request), id)
       return obterComissoes(id, empresaDe(request))
     })
   })
@@ -117,6 +120,7 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
     const { id } = paramsOrcamentoSchema.parse(request.params)
     return tratarComissao(reply, async () => {
       await recarregarAgentesDoCliente(prisma, empresaDe(request), id)
+      await marcarPrecisaRecalcular(empresaDe(request), id)
       return obterComissoes(id, empresaDe(request))
     })
   })

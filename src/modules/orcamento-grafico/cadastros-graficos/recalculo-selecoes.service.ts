@@ -81,7 +81,7 @@ export async function recalcularSelecoesDoItem(
   empresaId: string,
   itemId: string,
   resultado: unknown,
-  opcoes: { gramatura: unknown; quantidade: number; itemPuxado: boolean; materiaisJson: unknown },
+  opcoes: { gramatura: unknown; quantidade: number; itemPuxado: boolean; materiaisJson: unknown; gravar?: boolean },
 ): Promise<LinhaMaterialJson[] | unknown> {
   try {
     const selecoes = await prisma.selecaoMaterialAcabamento.findMany({
@@ -121,7 +121,8 @@ export async function recalcularSelecoesDoItem(
         })
         consumo = saida.consumo
         aplica = saida.aplicaNoPreco
-        await prisma.selecaoMaterialAcabamento.updateMany({
+        // Cálculo de outra tiragem (só para a linha da tiragem) não sobrescreve o consumo gravado.
+        if (opcoes.gravar !== false) await prisma.selecaoMaterialAcabamento.updateMany({
           where: { id: s.id, empresaId },
           data: {
             consumo: saida.consumo,

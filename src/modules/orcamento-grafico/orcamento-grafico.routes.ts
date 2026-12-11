@@ -654,6 +654,7 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     acabamentosRicos: body.acabamentosRicos as ItemOrcamentoInput['acabamentosRicos'],
     quantidade: body.quantidade,
     tabelaMargemId: body.tabelaMargemId ?? null,
+    tributacao: body.tributacao ?? null,
     // Req 10 (Task 19) — matriz entra no MD como custo fixo (via itensDiversos no service).
     matriz: body.matriz ?? undefined,
     // Acondicionamento + conteúdo por volume → custo das caixas no MD (paridade).
@@ -1144,6 +1145,7 @@ type ItemPersistidoBase = {
   conteudoVolume?: unknown
   abaColaMm?: unknown
   abaFechamentoMm?: unknown
+  tributacao?: string | null
 }
 
 const numOuUndef = (v: unknown): number | undefined =>
@@ -1212,6 +1214,7 @@ function reconstruirInputBaseDoItem(
     conteudoVolume: numOuUndef(item.conteudoVolume) ?? null,
     abaColaMm: numOuUndef(item.abaColaMm) ?? null,
     abaFechamentoMm: numOuUndef(item.abaFechamentoMm) ?? null,
+    tributacao: item.tributacao ?? null,
   }
 }
 
@@ -7330,6 +7333,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         conteudoVolume: true,
         abaColaMm: true,
         abaFechamentoMm: true,
+        tributacao: true,
       },
     })
   }
@@ -7348,7 +7352,37 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     return papel ? Number(papel.precoUnitario) : undefined
   }
 
-  /** Input do item para calcular as folhas do Editor (mesmo input dos planos). */
+  /**
+   * Soma os materiais escolhidos no item (cola, vernizes, BOPP...) no 1º plano calculado, com o consumo
+   * refeito pela área e pelas folhas desse cálculo. Não grava. Devolve o plano alterado (ou null quando
+   * não há materiais). Usado no recálculo do item E de cada tiragem (mesma regra nas duas fontes).
+   */
+  async function aplicarMateriaisDoItemNaPrimeira<T extends { resultado: ResultadoOrcamento | null }>(
+    empresaId: string,
+    itemId: string,
+    calculadas: T[],
+    base: ItemOrcamentoInput,
+    quantidade?: number,
+  ): Promise<T | null> {
+    const primeira = calculadas.find((c) => c.resultado)
+    if (!primeira?.resultado) return null
+    const atual = await prisma.itemOrcamentoGrafico.findFirst({
+      where: { id: itemId, empresaId },
+      select: { materiaisAcabamento: true, calculoGraficoOrigemId: true },
+    })
+    if (!atual || !Array.isArray(atual.materiaisAcabamento) || atual.materiaisAcabamento.length === 0) return null
+    const novo = await recalcularSelecoesDoItem(empresaId, itemId, primeira.resultado, {
+      gramatura: base.gramatura,
+      quantidade: quantidade ?? base.quantidade,
+      itemPuxado: !!atual.calculoGraficoOrigemId,
+      materiaisJson: atual.materiaisAcabamento,
+      gravar: quantidade === undefined,
+    })
+    const lista = (Array.isArray(novo) ? novo : atual.materiaisAcabamento) as MaterialAcabamentoVinculo[]
+    aplicarMateriaisComputadosAoResultado(primeira.resultado, somarMateriaisComputados(lista), lista)
+    return primeira
+  }
+
   /**
    * Materiais escolhidos no item (cola, vernizes, BOPP...) entram no 1º Plano do Cálculo, com o consumo
    * refeito pela área e pelas folhas desse plano — como na primeira parte. Item puxado de cálculo
@@ -7360,21 +7394,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     calculadas: Array<{ folhaId: string; resultado: ResultadoOrcamento | null }>,
     base: ItemOrcamentoInput,
   ): Promise<void> {
-    const primeira = calculadas.find((c) => c.resultado)
+    const primeira = await aplicarMateriaisDoItemNaPrimeira(empresaId, itemId, calculadas, base)
     if (!primeira?.resultado) return
-    const atual = await prisma.itemOrcamentoGrafico.findFirst({
-      where: { id: itemId, empresaId },
-      select: { materiaisAcabamento: true, calculoGraficoOrigemId: true },
-    })
-    if (!atual || !Array.isArray(atual.materiaisAcabamento) || atual.materiaisAcabamento.length === 0) return
-    const novo = await recalcularSelecoesDoItem(empresaId, itemId, primeira.resultado, {
-      gramatura: base.gramatura,
-      quantidade: base.quantidade,
-      itemPuxado: !!atual.calculoGraficoOrigemId,
-      materiaisJson: atual.materiaisAcabamento,
-    })
-    const lista = (Array.isArray(novo) ? novo : atual.materiaisAcabamento) as MaterialAcabamentoVinculo[]
-    aplicarMateriaisComputadosAoResultado(primeira.resultado, somarMateriaisComputados(lista), lista)
     await prisma.folhaCalculoGrafico.updateMany({
       where: { id: primeira.folhaId, empresaId },
       data: {
@@ -7664,6 +7685,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       ? async (quantidade: number) => {
           const calc = (await calcularFolhas(empresaId, itemId, baseInput, quantidade)).filter((c) => c.resultado && c.params)
           if (calc.length === 0) throw new ItemOrcamentoError('Nenhum plano do cálculo para calcular.', 400)
+          // Mesmos materiais do item que o recálculo do item soma no 1º plano (senão a linha da tiragem
+          // ficava sem eles e divergia do total e do relatório).
+          await aplicarMateriaisDoItemNaPrimeira(empresaId, itemId, calc, baseInput, quantidade)
           return {
             bruto: brutoDePlanos(calc.map((c) => fechamentoPlanoDoResultado(c.sequencia, c.resultado!))),
             ctx: contextoDePrecoDeParams(calc[calc.length - 1].params!),
@@ -7703,7 +7727,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
             const resultado = calcularMotorTiragem(params)
             const ancorado = origemQuantidade !== null && quantidade === origemQuantidade
             if (ancorado) await ancorarCustoCalcgraf(empresaId, itemId, resultado)
-            aplicarMateriaisComputadosAoResultado(resultado, somarMateriaisComputados(opts.materiais))
+            if (opts.materiais !== undefined) {
+              aplicarMateriaisComputadosAoResultado(resultado, somarMateriaisComputados(opts.materiais))
+            } else {
+              // Chamado sem o body (ex.: depois de alterar plano/tiragem): usa os materiais gravados do item.
+              await aplicarMateriaisDoItemNaPrimeira(empresaId, itemId, [{ resultado }], baseInput, quantidade)
+            }
             return {
               bruto: {
                 materialDireto: resultado.materialDireto,

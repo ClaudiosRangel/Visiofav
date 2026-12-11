@@ -6,6 +6,7 @@
 
 import type { ResultadoOrcamento } from './orcamento-grafico-calculo.service'
 import { rotuloTrocaSuporte } from './troca-suporte.service'
+import { faixasDeMargemPadrao } from './margem-base'
 
 export interface RelatorioSecaoLinha {
   item: string
@@ -596,10 +597,8 @@ export function montarRelatorio(d: DadosRelatorio): RelatorioOrcamento {
     }
     return 30
   })()
-  // Faixas padrão como no pré-cálculo: 10%, a margem usada no preço e 30%.
-  const markups = d.markups
-    ? d.markups.map((m) => r2(m))
-    : [...new Set([10, r2(markupCalc), 30])].sort((a, b) => a - b)
+  // Faixas padrão como no pré-cálculo: 10%, 20%, 30% e a margem usada no preço.
+  const markups = d.markups ? d.markups.map((m) => r2(m)) : faixasDeMargemPadrao(markupCalc)
 
   // Tiragem do primeiro milheiro (default 1000) usada no cálculo Primeiro Mil /
   // Mil Seguinte do layout fiel (Req 12.9).

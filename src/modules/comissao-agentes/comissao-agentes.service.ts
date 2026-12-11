@@ -282,7 +282,17 @@ export async function recarregarAgentesDoCliente(db: Db, empresaId: string, orca
  */
 export async function percentualComissaoDoOrcamento(empresaId: string, orcamentoId: string, db: Db = prismaGlobal): Promise<number | null> {
   try {
-    if (!(await agentesCarregados(db, orcamentoId))) return null
+    // Agentes ainda não carregados (aba Comissões não aberta): carrega os do cliente agora, para o
+    // cálculo usar a mesma comissão que a aba vai mostrar. Sem sugestão → usa a tabela de margem.
+    if (!(await agentesCarregados(db, orcamentoId))) {
+      const orc = await orcamentoDaEmpresa(db, empresaId, orcamentoId)
+      const sugestao = await sugestaoDoOrcamento(db, empresaId, orc)
+      if (!sugestao.length) return null
+      await db.orcamentoGraficoAgente.createMany({
+        data: sugestao.map((a) => ({ empresaId, orcamentoGraficoId: orcamentoId, vendedorId: a.vendedorId, papel: a.papel, percentual: a.percentual })),
+      })
+      await marcarCarregados(db, orcamentoId)
+    }
     const rows = await db.orcamentoGraficoAgente.findMany({ where: { empresaId, orcamentoGraficoId: orcamentoId }, select: { percentual: true } })
     return somaPercentuais(rows.map((r) => ({ percentual: num(r.percentual) })))
   } catch {
