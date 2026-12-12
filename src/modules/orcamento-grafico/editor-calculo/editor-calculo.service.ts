@@ -19,7 +19,8 @@ import {
 import type { ParamsOrcamento, ResultadoOrcamento } from '../orcamento-grafico-calculo.service'
 import { calcularPlano } from '../plano-calculo.service'
 import { papelPorSuporteEGramatura } from '../papel-do-plano'
-import { unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
+import { areaImpressaDoItem, naturezaDoMaterial, unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
+import { consumosDosMateriaisDoPlano, idsDeMateriaisDosAcabamentos, type CadastroMaterialPlano } from './materiais-do-plano'
 import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
 import { aparaCalculada, consumoDoMaterial, type UnidadeMaterial } from './atividade-plano'
 import {
@@ -532,8 +533,23 @@ function semImpressao(r: ResultadoOrcamento): ResultadoOrcamento {
   r.custoProducao = r2(r.materialDireto + r.custoTransformacao + r.servicoExterno)
   r.custoTotal = r2(Math.max(0, r.custoTotal - maq - tinta))
   if (custoAntes > 0) r.precoVenda = r2(r.precoVenda * (r.custoProducao / custoAntes))
-  r.maquinas = { ...r.maquinas, custoTotal: 0 }
-  r.tinta = { ...r.tinta, custoTotal: 0 }
+  // O detalhe some junto: a tela não pode mostrar impressão/tinta de folha que não é impressa (micro).
+  r.maquinas = { ...r.maquinas, custoTotal: 0, detalhePorEtapa: [] }
+  r.tinta = { ...r.tinta, custoTotal: 0, detalhePorCor: [] }
+  // Chapas da impressão também não se aplicam a folha sem impressão.
+  const rr = r as unknown as { itensDiversosDetalhe?: Array<{ descricao?: unknown; valor?: unknown }> }
+  if (Array.isArray(rr.itensDiversosDetalhe)) {
+    const chapas = rr.itensDiversosDetalhe.filter((d) => /^(chapas|matriz de impress)/i.test(String(d?.descricao ?? '')))
+    const valorChapas = chapas.reduce((s, d) => s + (Number(d?.valor) || 0), 0)
+    if (valorChapas > 0) {
+      const antes = Number(r.custoProducao) || 0
+      r.materialDireto = r2(Math.max(0, r.materialDireto - valorChapas))
+      r.custoProducao = r2(r.materialDireto + r.custoTransformacao + r.servicoExterno)
+      r.custoTotal = r2(Math.max(0, r.custoTotal - valorChapas))
+      if (antes > 0) r.precoVenda = r2(r.precoVenda * (r.custoProducao / antes))
+      rr.itensDiversosDetalhe = rr.itensDiversosDetalhe.filter((d) => !chapas.includes(d))
+    }
+  }
   return r
 }
 
@@ -604,6 +620,104 @@ function somarMateriaisDasAtividades(
   return resultado
 }
 
+/** Cadastro dos materiais citados no Tipo de Plano (uma consulta, multi-tenant). */
+async function cadastroDosMateriaisDoPlano(
+  empresaId: string,
+  acabamentos: ReadonlyArray<{ materiais?: unknown }>,
+): Promise<Map<string, CadastroMaterialPlano>> {
+  const ids = idsDeMateriaisDosAcabamentos(acabamentos)
+  if (ids.length === 0) return new Map()
+  try {
+    const lista = await prisma.materialAcabamento.findMany({
+      where: { empresaId, id: { in: ids } },
+      select: { id: true, nome: true, unidadeCusto: true, tipoMaterial: true, valorReferencia: true, consumoGM2: true, consumoGMLinear: true },
+    })
+    return new Map(
+      lista.map((m) => [
+        m.id,
+        {
+          nome: m.nome,
+          unidade: unidadeDoMaterial(m.unidadeCusto),
+          natureza: naturezaDoMaterial(m.tipoMaterial ?? null),
+          preco: num(m.valorReferencia),
+          consumoGM2: num(m.consumoGM2),
+          consumoGMLinear: num(m.consumoGMLinear),
+        },
+      ]),
+    )
+  } catch {
+    return new Map()
+  }
+}
+
+function materialJaCobradoPeloMotor(resultado: ResultadoOrcamento, nomeAtividade: unknown): boolean {
+  const nome = String(nomeAtividade ?? '').trim().toLowerCase()
+  if (!nome) return false
+  const itens = (resultado as unknown as { matAcabamento?: { itens?: Array<{ nome?: unknown; subtotal?: unknown }> } }).matAcabamento?.itens
+  if (!Array.isArray(itens)) return false
+  return itens.some((i) => {
+    const n = String(i?.nome ?? '').trim().toLowerCase()
+    return Number(i?.subtotal) > 0 && (n === nome || n.endsWith(`— ${nome}`))
+  })
+}
+
+/** Materiais que o item já cobra pela seleção do item (para não cobrar de novo pelo plano). */
+async function materiaisJaCobradosNoItem(empresaId: string, itemId: string): Promise<Set<string>> {
+  try {
+    const item = await prisma.itemOrcamentoGrafico.findFirst({ where: { id: itemId, empresaId }, select: { materiaisAcabamento: true } })
+    const ids = new Set<string>()
+    if (Array.isArray(item?.materiaisAcabamento)) {
+      for (const l of item.materiaisAcabamento as Array<{ materialAcabamentoId?: unknown; computarCusto?: unknown }>) {
+        if (typeof l?.materialAcabamentoId === 'string' && l.computarCusto === true) ids.add(l.materialAcabamentoId)
+      }
+    }
+    return ids
+  } catch {
+    return new Set()
+  }
+}
+
+/**
+ * Material escolhido no Tipo de Plano para a atividade (sem material escolhido no Editor): soma no MD
+ * do plano do cálculo. A atividade com material próprio do Editor continua só com o dela.
+ */
+function somarMateriaisDoTipoDePlano(
+  resultado: ResultadoOrcamento,
+  params: ParamsOrcamento,
+  atividades: Array<{ acabamentoId: string; materiais: unknown }>,
+  base: Map<string, AcabamentoRicoInput>,
+  cadastro: Map<string, CadastroMaterialPlano>,
+  jaNoItem: Set<string>,
+): ResultadoOrcamento {
+  if (cadastro.size === 0) return resultado
+  const ja = new Set(jaNoItem)
+  const acabs: Array<{ materiais?: unknown; medidaMm?: unknown }> = []
+  for (const a of atividades) {
+    const proprios = Array.isArray(a.materiais) ? (a.materiais as MaterialAtividadeGravado[]) : []
+    if (proprios.length > 0) {
+      for (const m of proprios) if (m?.materialAcabamentoId) ja.add(m.materialAcabamentoId)
+      continue
+    }
+    const rico = base.get(a.acabamentoId) as (AcabamentoRicoInput & { materiais?: unknown }) | undefined
+    if (!rico) continue
+    // Atividade de material que o motor já cobra pelo preço da própria atividade: não soma de novo.
+    if (materialJaCobradoPeloMotor(resultado, rico.nome)) continue
+    acabs.push({ materiais: rico.materiais, medidaMm: rico.medidaMm })
+  }
+  if (acabs.length === 0) return resultado
+  const consumos = consumosDosMateriaisDoPlano(acabs, cadastro, {
+    tiragem: params.quantidade,
+    areaImpressaM2: areaImpressaDoItem(resultado, params.papel?.gramatura),
+    jaComputados: ja,
+  })
+  if (consumos.length === 0) return resultado
+  const anteriores = (resultado as unknown as { materiaisComputados?: unknown[] }).materiaisComputados ?? []
+  aplicarMateriaisComputadosAoResultado(resultado, somarMateriaisComputados(consumos), consumos)
+  const r = resultado as unknown as { materiaisComputados?: unknown[] }
+  r.materiaisComputados = [...anteriores, ...(r.materiaisComputados ?? [])]
+  return resultado
+}
+
 export interface FolhaCalculada {
   folhaId: string
   sequencia: number
@@ -636,6 +750,8 @@ export async function calcularFolhas(
   }
   for (const p of planos) juntar(p.acabamentosRicos)
   juntar(inputBase.acabamentosRicos)
+  const materiaisPlano = await cadastroDosMateriaisDoPlano(empresaId, [...base.values()] as Array<{ materiais?: unknown }>)
+  const jaNoItem = materiaisPlano.size > 0 ? await materiaisJaCobradosNoItem(empresaId, itemId) : new Set<string>()
 
   const produto = atividades.filter((a) => a.folhaId === null)
   const saida: FolhaCalculada[] = []
@@ -673,7 +789,10 @@ export async function calcularFolhas(
       nome: f.nome,
       suporteId: nc && num(nc.custoKg) ? null : f.suporteId,
       gramatura: num(nc?.gramatura) ?? num(f.gramatura) ?? undefined,
-      precoKgPapel: num(nc?.custoKg) ?? undefined,
+      // Preço: o do suporte "NC" da folha; senão o digitado no item vale para a capa (não para micro/avulsa).
+      precoKgPapel:
+        num(nc?.custoKg) ??
+        (f.papel === 'CAPA' && Number(inputBase.precoKgPapelManual) > 0 ? Number(inputBase.precoKgPapelManual) : undefined),
       formatoLarguraMm: num(f.formatoFolhaLarguraMm) ?? undefined,
       formatoAlturaMm: num(f.formatoFolhaAlturaMm) ?? undefined,
       numCores: tintas.length,
@@ -691,6 +810,7 @@ export async function calcularFolhas(
     ;(resultado as unknown as Record<string, unknown>).atividadesCalculadas = atividadesCalculadas(params, resultado)
     if (!imprime) resultado = semImpressao(resultado)
     resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
+    resultado = somarMateriaisDoTipoDePlano(resultado, params, comProduto, base, materiaisPlano, jaNoItem)
     saida.push({ folhaId: f.id, sequencia: f.sequencia, resultado, params })
   }
   return saida

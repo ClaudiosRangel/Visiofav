@@ -30,6 +30,8 @@ const CHAVES_ITEM_D3 = [
 
 // Várias tiragens por item (spec orcamento-grafico-tiragens-por-item) — relação aditiva.
 const CHAVES_ITEM_TIRAGENS = ['tiragens']
+// Preço do papel digitado no item (prioridade sobre o cadastro) — aditivo.
+const CHAVES_ITEM_PRECO_MANUAL = ['precoKgPapelManual']
 const CHAVES_PLANO_ANTIGAS = [
   'id', 'sequencia', 'nome', 'tipoPlanoId', 'suporteId', 'suporteProducaoId', 'gramatura',
   'formatoLarguraMm', 'formatoAlturaMm', 'numCores', 'cores', 'maquinaId', 'acabamentosRicos',
@@ -48,7 +50,7 @@ describe('ITEM_SELECT_HIDRATACAO', () => {
   })
   it('mantém as chaves do select antigo do GET /:id (item) e só acrescenta as colunas D3', () => {
     expect(Object.keys(ITEM_SELECT_HIDRATACAO).sort()).toEqual(
-      [...CHAVES_ITEM_ANTIGAS, ...CHAVES_ITEM_D3, ...CHAVES_ITEM_TIRAGENS].sort(),
+      [...CHAVES_ITEM_ANTIGAS, ...CHAVES_ITEM_D3, ...CHAVES_ITEM_TIRAGENS, ...CHAVES_ITEM_PRECO_MANUAL].sort(),
     )
   })
 

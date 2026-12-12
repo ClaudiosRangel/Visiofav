@@ -63,6 +63,7 @@ export const ITEM_SELECT_HIDRATACAO = {
   matrizPrecoUnitario: true,
   tintaModo: true,
   tintaConsumoKg: true,
+  precoKgPapelManual: true,
   acabamentosRicos: true,
   modeloFacaId: true,
   itensDiversos: true,

@@ -7136,6 +7136,8 @@ async function migrarOrcamentoGraficoCadastrosRelacoes() {
   await exec(`CREATE INDEX IF NOT EXISTS "calculo_grafico_empresa_id_origem_copia_id_idx" ON "calculo_grafico"("empresa_id","origem_copia_id")`)
   await exec(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "calculo_grafico_id" TEXT`)
   await exec(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "tipo_plano_id" TEXT`)
+  // Preço do papel digitado no item (prioridade sobre o cadastro; sobrevive ao recálculo).
+  await exec(`ALTER TABLE "item_orcamento_grafico" ADD COLUMN IF NOT EXISTS "preco_kg_papel_manual" DECIMAL(14,4)`)
   // Hierarquia Item/Plano (D1) — especificação do plano (Json versionado, versao: 1).
   // ADITIVO, nulo, fora do cálculo: o motor não lê esta coluna.
   await exec(`ALTER TABLE "plano_calculo_grafico" ADD COLUMN IF NOT EXISTS "especificacao" JSONB`)

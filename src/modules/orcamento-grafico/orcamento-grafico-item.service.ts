@@ -193,6 +193,8 @@ export interface ItemOrcamentoInput {
   tabelaMargemId?: string | null
   /** Nome da tributação do item (ex.: "ICMS + IPI"). Define os impostos do CEV (ICMS + PIS/COFINS). */
   tributacao?: string | null
+  /** Preço do papel digitado no item (R$/kg). Vale sobre o cadastro na folha da capa do Editor. */
+  precoKgPapelManual?: number | null
 
   /**
    * Override de margem por orçamento (B9 Fase 2 — Fechamento editável). Quando

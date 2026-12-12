@@ -444,6 +444,8 @@ const itemOrcamentoBodySchema = z.object({
   // Preço do papel por kg (aceita o alias precoKg, como o wizard envia).
   precoKgPapel: z.number().positive().optional(),
   precoKg: z.number().positive().optional(),
+  // Preço do papel digitado pelo usuário para este item (vale sobre o cadastro). null = volta ao cadastro.
+  precoKgManual: z.number().positive().optional().nullable(),
   numCores: z.number().int().min(0).default(4),
   cores: z.array(corItemSchema).optional().nullable(),
   maquinaId: z.string().uuid().optional().nullable(), // Req 8 (efeito já existente: usa a máquina)
@@ -655,6 +657,7 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     quantidade: body.quantidade,
     tabelaMargemId: body.tabelaMargemId ?? null,
     tributacao: body.tributacao ?? null,
+    precoKgPapelManual: body.precoKgManual ?? null,
     // Req 10 (Task 19) — matriz entra no MD como custo fixo (via itensDiversos no service).
     matriz: body.matriz ?? undefined,
     // Acondicionamento + conteúdo por volume → custo das caixas no MD (paridade).
@@ -779,6 +782,25 @@ async function preservarEngenhariaDoItem(body: ItemOrcamentoBody, itemId: string
   // do front não carrega o preço real do papel puxado do Calcgraf (cai no
   // fallback 4,5/kg), o que barateia o papel e derruba o custo. Quando o body tem
   // papelId, buscamos o preço do cadastro e sobrescrevemos o precoKg do body.
+  // Exceção: preço digitado pelo usuário para o item (`precoKgManual`, gravado no item) vale sobre o
+  // cadastro e sobrevive ao recálculo. Ausente no body = mantém o gravado; null = volta ao cadastro.
+  if (body.precoKgManual === undefined) {
+    try {
+      const rows = await prisma.$queryRawUnsafe<Array<{ p: unknown }>>(
+        `SELECT preco_kg_papel_manual AS p FROM item_orcamento_grafico WHERE id = $1`,
+        itemId,
+      )
+      const gravado = rows[0]?.p != null ? Number(rows[0].p) : 0
+      if (gravado > 0) body.precoKgManual = gravado
+    } catch {
+      /* coluna ainda não criada: segue pelo cadastro */
+    }
+  }
+  if (body.precoKgManual != null && body.precoKgManual > 0) {
+    body.precoKgPapel = body.precoKgManual
+    body.precoKg = body.precoKgManual
+    return
+  }
   try {
     if (body.papelId) {
       const papel = await prisma.precoMateriaPrima.findFirst({
@@ -790,6 +812,21 @@ async function preservarEngenhariaDoItem(body: ItemOrcamentoBody, itemId: string
     }
   } catch {
     /* mantém o precoKg do body */
+  }
+}
+
+/** Grava (ou limpa, com null) o preço do papel digitado no item. Ausente no body = não mexe. */
+async function gravarPrecoPapelManual(itemId: string, empresaId: string, body: ItemOrcamentoBody): Promise<void> {
+  if (body.precoKgManual === undefined) return
+  try {
+    await prisma.$executeRawUnsafe(
+      `UPDATE item_orcamento_grafico SET preco_kg_papel_manual = $1 WHERE id = $2 AND empresa_id = $3`,
+      body.precoKgManual != null && body.precoKgManual > 0 ? body.precoKgManual : null,
+      itemId,
+      empresaId,
+    )
+  } catch {
+    /* coluna ainda não criada */
   }
 }
 
@@ -1146,6 +1183,7 @@ type ItemPersistidoBase = {
   abaColaMm?: unknown
   abaFechamentoMm?: unknown
   tributacao?: string | null
+  precoKgPapelManual?: unknown
 }
 
 const numOuUndef = (v: unknown): number | undefined =>
@@ -1194,7 +1232,8 @@ function reconstruirInputBaseDoItem(
     medidas: (item.medidas ?? {}) as Record<string, number>,
     papelId: item.papelId ?? null,
     gramatura: Number(item.gramatura ?? 0),
-    precoKgPapel: precoKgPapelItem,
+    // Preço digitado no item vale sobre o do cadastro.
+    precoKgPapel: Number(item.precoKgPapelManual ?? 0) > 0 ? Number(item.precoKgPapelManual) : precoKgPapelItem,
     maquinaId: item.maquinaId ?? null,
     cores: (item.cores ?? []) as ItemOrcamentoInput['cores'],
     acabamentosRicos: (item.acabamentosRicos ?? undefined) as ItemOrcamentoInput['acabamentosRicos'],
@@ -1215,6 +1254,7 @@ function reconstruirInputBaseDoItem(
     abaColaMm: numOuUndef(item.abaColaMm) ?? null,
     abaFechamentoMm: numOuUndef(item.abaFechamentoMm) ?? null,
     tributacao: item.tributacao ?? null,
+    precoKgPapelManual: Number(item.precoKgPapelManual ?? 0) > 0 ? Number(item.precoKgPapelManual) : null,
   }
 }
 
@@ -2976,6 +3016,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       gramatura: z.number().positive(),
       precoKgPapel: z.number().positive().optional(),
       precoKg: z.number().positive().optional(),
+      // Preço do papel digitado pelo usuário: vale sobre o cadastro.
+      precoKgManual: z.number().positive().optional().nullable(),
       maquinaId: z.string().uuid().optional(),
       // Override do aproveitamento (peças/folha) — imposição real da faca.
       aproveitamentoManual: z.coerce.number().positive().optional(),
@@ -3019,7 +3061,10 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // ~4,5/kg), o que barateia o papel e derruba o custo na PRÉVIA. Quando há
     // papelId, resolvemos o preço do cadastro e o usamos.
     let precoKgPapel = body.precoKgPapel || body.precoKg
-    if (body.papelId) {
+    if (body.precoKgManual != null && body.precoKgManual > 0) {
+      // Preço digitado pelo usuário para o item: vale sobre o cadastro.
+      precoKgPapel = body.precoKgManual
+    } else if (body.papelId) {
       const papelCad = await prisma.precoMateriaPrima.findFirst({
         where: { id: body.papelId, empresaId: user.empresaId },
         select: { precoUnitario: true },
@@ -6855,6 +6900,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     // Preserva formato de corte/aproveitamento persistidos quando o body não traz.
     await preservarEngenhariaDoItem(body, itemId)
+    await gravarPrecoPapelManual(itemId, user.empresaId, body)
     // Folha (formato de corte) precisa caber na máquina de impressão e nas dos acabamentos.
     const erroFormatoItem = await bloqueioFormatoDoOrcamento(
       user.empresaId, body.formatoCorteLarguraMm, body.formatoCorteAlturaMm, body.maquinaId, body.acabamentosRicos as any,
@@ -7011,6 +7057,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     // e sem eles o motor cairia no encaixe geométrico (ex.: 4 em vez de 3) e na
     // folha genérica da máquina, divergindo do Calcgraf. Lemos por SQL raw.
     await preservarEngenhariaDoItem(body, itemId)
+    await gravarPrecoPapelManual(itemId, user.empresaId, body)
     // Só suporte + gramatura informados (sem o "Preço do Papel"): o papel vem do cadastro.
     await completarPapelPeloSuporte(user.empresaId, body)
 
@@ -7334,6 +7381,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         abaColaMm: true,
         abaFechamentoMm: true,
         tributacao: true,
+        precoKgPapelManual: true,
       },
     })
   }
@@ -7379,7 +7427,11 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       gravar: quantidade === undefined,
     })
     const lista = (Array.isArray(novo) ? novo : atual.materiaisAcabamento) as MaterialAcabamentoVinculo[]
+    // Mantém no detalhe os materiais que o plano já somou (atividades), além dos do item.
+    const anteriores = (primeira.resultado as unknown as { materiaisComputados?: unknown[] }).materiaisComputados ?? []
     aplicarMateriaisComputadosAoResultado(primeira.resultado, somarMateriaisComputados(lista), lista)
+    const r = primeira.resultado as unknown as { materiaisComputados?: unknown[] }
+    if (anteriores.length > 0 && r.materiaisComputados !== anteriores) r.materiaisComputados = [...anteriores, ...(r.materiaisComputados ?? [])]
     return primeira
   }
 

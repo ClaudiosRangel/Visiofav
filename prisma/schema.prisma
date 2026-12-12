@@ -5160,6 +5160,8 @@ model ItemOrcamentoGrafico {
   /// COBERTURA | CONSUMO_DIRETO â€” modo mutuamente exclusivo por item
   tintaModo      String?  @map("tinta_modo") @db.VarChar(20)
   tintaConsumoKg Decimal? @map("tinta_consumo_kg") @db.Decimal(12, 3)
+  /// Preço do papel (R$/kg) digitado para este item; tem prioridade sobre o cadastro do papel.
+  precoKgPapelManual Decimal? @map("preco_kg_papel_manual") @db.Decimal(14, 4)
 
   // â”€â”€ Acabamentos (ricos: hora-mÃ¡quina / material kg / material un / fixo) â”€â”€
   acabamentosRicos Json? @map("acabamentos_ricos")

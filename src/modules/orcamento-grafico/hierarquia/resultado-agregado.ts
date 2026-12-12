@@ -61,12 +61,22 @@ export function agregarResultadoDosPlanos(
   const detalheAcab: Json[] = []
   const itensMat: Json[] = []
   const etapasCentros: Json[] = []
+  const papelPorPlano: Json[] = []
+  const materiaisComp: Json[] = []
+  const diversos: Json[] = []
 
   for (const p of comResultado) {
     const r = p.resultado as Json
     const pap = obj(r.papel)
     pesoKg += n(pap.pesoKg)
     papel += n(pap.custo)
+    if (n(pap.custo) > 0) papelPorPlano.push({ nome: p.nome, pesoKg: n(pap.pesoKg), custo: r2(n(pap.custo)) })
+    // Camadas (micro/capa interna) somadas no papel do plano: uma linha por suporte.
+    for (const c of lista(r.camadas)) {
+      if (n(c.custo) > 0) papelPorPlano.push({ nome: `${p.nome} — ${String(c.nome) === 'microondulado' ? 'Microondulado' : 'Capa interna'}`, pesoKg: n(c.pesoKg), custo: r2(n(c.custo)), camada: true })
+    }
+    for (const m of lista(r.materiaisComputados)) materiaisComp.push({ ...m, nome: prefixo(p, m.nome) })
+    for (const d of lista(r.itensDiversosDetalhe)) diversos.push({ ...d, descricao: prefixo(p, d.descricao) })
     const tin = obj(r.tinta)
     tinta += n(tin.custoTotal)
     for (const c of lista(tin.detalhePorCor)) detalheCor.push({ ...c, cor: prefixo(p, c.cor) })
@@ -104,7 +114,13 @@ export function agregarResultadoDosPlanos(
     planos: comResultado.map((p) => ({ sequencia: p.sequencia, nome: p.nome, custoProducao: r2(n((p.resultado as Json).custoProducao)) })),
     planificacao: primeiro.planificacao ?? null,
     encaixe: primeiro.encaixe ?? null,
-    papel: { pesoKg: Math.round(pesoKg * 1000) / 1000, custo: r2(papel) },
+    papel: {
+      pesoKg: Math.round(pesoKg * 1000) / 1000,
+      custo: r2(papel),
+      ...(papelPorPlano.length > 1 ? { detalhePorPlano: papelPorPlano } : {}),
+    },
+    ...(materiaisComp.length > 0 ? { materiaisComputados: materiaisComp } : {}),
+    ...(diversos.length > 0 ? { itensDiversosDetalhe: diversos } : {}),
     tinta: { custoTotal: r2(tinta), detalhePorCor: detalheCor },
     maquinas: { custoTotal: r2(maquinas), detalhePorEtapa: detalheEtapa },
     acabamentos: { custoTotal: r2(acab), detalhePorAcabamento: detalheAcab },

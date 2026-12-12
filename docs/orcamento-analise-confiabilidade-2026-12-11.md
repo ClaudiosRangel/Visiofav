@@ -51,6 +51,19 @@ base restaurada (cálculo 15660 ≈ orç. 49; o 15759 não existe na base restau
 | 6 | Dois suportes numa linha / impressão no micro | Camada do micro herda impressão; papel agregado | Camada sem impressão não gera impressão/chapa; papel por camada |
 | 7 | Preço do papel volta ao recalcular | `preservarEngenhariaDoItem` e `/calcular` impõem o preço do cadastro | Preço manual por item/camada com prioridade (schema + migrate-prod) |
 
+## Estado das correções
+
+- Commit `43c9aee9c` (no ar): itens 1, 2, 3, 4. ICMS da tributação "ICMS + IPI" ajustado para 3% em produção.
+- Commit seguinte (back + front): itens 5, 6, 7.
+  - Materiais do Tipo de Plano (`acabamentosRicos[].materiais`) entram no MD do Plano do Cálculo
+    (`editor-calculo/materiais-do-plano.ts`), sem cobrar duas vezes o que o item já cobra.
+  - Folha sem impressão (micro) não mostra mais impressão/tinta/chapas no detalhe.
+  - Resultado de vários planos mostra o papel por suporte (`papel.detalhePorPlano`), os materiais
+    computados e os itens fixos (chapas, caixas) de cada plano.
+  - Preço do papel digitado no item: coluna `item_orcamento_grafico.preco_kg_papel_manual`
+    (schema + migrate-prod). Vale sobre o cadastro no item, na prévia e na folha da capa do Editor.
+- Dados a preencher no orç. 49: conteúdo por volume (caixas), máquina de impressão, gramatura 255.
+
 ## Restrições
 - Não alterar o corpo de `calcularOrcamentoGrafico` (teste de hash).
 - `empresaId` explícito; schema + `migrate-prod.ts` no mesmo commit.
