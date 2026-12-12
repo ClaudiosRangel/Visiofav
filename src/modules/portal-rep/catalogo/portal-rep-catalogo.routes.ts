@@ -14,9 +14,21 @@ import { prisma } from '../../../lib/prisma'
 import { obterCatalogoComercial } from '../../orcamento-grafico/pedido-proposta/catalogo-comercial.service'
 import { historicoPrazosCliente } from '../../orcamento-grafico/prazo-orcamento.service'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
+import { montarEmpresaPublica } from '../../orcamento-grafico/pedido-proposta/empresa-publica'
 import { buscarMunicipiosIBGE } from '../../fiscal/emissor-dfe/cte/cte-municipios.routes'
 
 export async function portalRepCatalogoRoutes(app: FastifyInstance) {
+  // GET /catalogo/empresa - nome e CNPJ da empresa do representante (logo no menu lateral).
+  app.get('/empresa', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { empresaId } = request.portalRepUser
+    const emp = await prisma.empresa.findFirst({
+      where: { id: empresaId },
+      select: { razaoSocial: true, nomeFantasia: true, cnpj: true, telefone: true, email: true },
+    })
+    if (!emp) return reply.status(404).send({ message: 'Empresa não encontrada.' })
+    return reply.status(200).send(montarEmpresaPublica(emp))
+  })
+
 
   // GET /catalogo/comercial - listas unicas (mesmas de Pedidos/Propostas):
   // tipos de embalagem, acabamentos, acondicionamentos, suportes e prazos.

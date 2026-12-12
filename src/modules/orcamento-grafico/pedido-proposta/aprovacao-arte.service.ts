@@ -24,6 +24,7 @@ import { registrarAprovacaoEtapa } from './aprovacao-etapa.service'
 import { registrarEvento, solicitarTransicao } from './servico-eventos.service'
 import { isTerminal, type Situacao } from './status-fiel.motor'
 import { publicarFichaDoPedido } from './pre-impressao.service'
+import { montarEmpresaPublica, type EmpresaPublica } from './empresa-publica'
 
 function basePublica(): string {
   return (process.env.PUBLIC_WEB_URL || 'https://visiofav-front-wofr.vercel.app').replace(/\/+$/, '')
@@ -173,6 +174,8 @@ export interface DadosPublicos {
   imagensAlteracao: number
   decididoEm: Date | null
   motivoAjuste: string | null
+  /** Empresa dona do pedido: nome, CNPJ (logo) e contato comercial. */
+  empresa: EmpresaPublica | null
 }
 
 async function carregarPorToken(token: string) {
@@ -201,6 +204,12 @@ export async function obterPublico(token: string): Promise<DadosPublicos> {
   })
   if (!pedido) throw new AprovacaoArteError(404, 'Pedido não encontrado.', 'NAO_ENCONTRADO')
 
+  // Empresa do pedido (empresaId REAL do link): só dados públicos.
+  const emp = await prisma.empresa.findFirst({
+    where: { id: link.empresaId },
+    select: { razaoSocial: true, nomeFantasia: true, cnpj: true, telefone: true, email: true },
+  })
+
   const etapa = ((link as { etapa?: string }).etapa ?? 'ARTE') as EtapaAprovacao
   // Arte: arquivos ARTE + legados (GERAL). Mockup: só MOCKUP. Nunca as imagens de alteração do cliente.
   const categoriasVisiveis = etapa === 'MOCKUP' ? ['MOCKUP'] : ['ARTE', 'GERAL']
@@ -219,6 +228,7 @@ export async function obterPublico(token: string): Promise<DadosPublicos> {
       .map((a) => ({ id: a.id, nome: a.nome, tipo: a.tipo, imagem: (a.tipo || '').startsWith('image/') })),
     decididoEm: link.decididoEm,
     motivoAjuste: link.motivoAjuste,
+    empresa: emp ? montarEmpresaPublica(emp) : null,
   }
 }
 
