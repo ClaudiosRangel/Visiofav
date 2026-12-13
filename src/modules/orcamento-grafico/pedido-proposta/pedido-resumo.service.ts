@@ -40,6 +40,9 @@ export interface ResumoTecnicoPedido {
   dataEntrega: string | null
   exigeAmostra: boolean
   observacoes: string | null
+  /** Explicação da arte escrita pelo representante (nova arte/alteração) e áudios gravados. */
+  explicacaoArte: string | null
+  audiosExplicacao: Array<{ id: string; nome: string; tipo: string }>
   orcamento: { id: string; numero: number; etapaCalculo: string | null; itens: ItemResumo[] } | null
 }
 
@@ -67,7 +70,7 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
       matriz: true, numeroMatriz: true, siglaAcabado: true, dataEntrega: true, exigeAmostra: true, observacoes: true,
       orcamentoGraficoId: true,
       tipoPedido: true, tipoPedidoDerivado: true, exigeProva: true, situacaoArte: true,
-      alteracaoImpressao: true, solicitaAlteracao: true,
+      alteracaoImpressao: true, solicitaAlteracao: true, explicacaoArte: true,
     },
   })
   if (!p) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
@@ -102,6 +105,11 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
     }
   }
 
+  const audios = await prisma.anexoPedidoProposta.findMany({
+    where: { pedidoPropostaId: p.id, empresaId, categoria: 'AUDIO_EXPLICACAO' },
+    select: { id: true, nome: true, tipo: true },
+    orderBy: { criadoEm: 'asc' },
+  })
   const op = operacaoDoPedido(p as never)
   return {
     pedidoId: p.id,
@@ -125,6 +133,8 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
     dataEntrega: dataEntregaParaTexto(p.dataEntrega),
     exigeAmostra: p.exigeAmostra,
     observacoes: p.observacoes,
+    explicacaoArte: p.explicacaoArte ?? null,
+    audiosExplicacao: audios,
     orcamento,
   }
 }

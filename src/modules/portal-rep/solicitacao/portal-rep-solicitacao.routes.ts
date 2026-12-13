@@ -88,6 +88,7 @@ const criarSolicitacaoSchema = z.object({
   situacaoFaca: z.enum(['NOVA', 'EXISTENTE']).optional(),
   numeroMatriz: z.string().max(80).optional(),
   alteracaoImpressao: z.string().max(2000).optional(),
+  explicacaoArte: z.string().max(4000).optional(),
   entregaMesmoEndereco: z.boolean().optional(),
   entregaEndereco: z.string().max(500).optional(),
   acondicionamento: z.string().max(120).optional(),
@@ -192,11 +193,12 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
     if (!file) return reply.status(400).send({ message: 'Nenhum arquivo enviado (multipart/form-data).' })
     try {
       const buffer = await file.toBuffer()
+      const categoria = (request.query as { categoria?: string } | undefined)?.categoria === 'AUDIO_EXPLICACAO' ? 'AUDIO_EXPLICACAO' : 'GERAL'
       const r = await adicionarAnexo(empresaId, pedido.id, {
-        nome: file.filename || 'anexo.pdf',
+        nome: file.filename || (categoria === 'AUDIO_EXPLICACAO' ? 'audio.webm' : 'anexo.pdf'),
         mime: file.mimetype || '',
         buffer,
-      })
+      }, categoria)
       return reply.status(201).send(r)
     } catch (err: any) {
       const statusCode = err.statusCode || 500

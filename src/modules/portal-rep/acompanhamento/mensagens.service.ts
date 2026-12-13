@@ -21,8 +21,40 @@ export type AutorTipo = 'REPRESENTANTE' | 'COMERCIAL'
 export const REACOES = ['AMEI', 'JOIA', 'BELEZA'] as const
 export type Reacao = (typeof REACOES)[number]
 const MAX_TEXTO = 2000
+export const TAMANHO_MAX_ANEXO_CHAT = 10 * 1024 * 1024
+export const MAX_DURACAO_AUDIO_SEG = 600
 
 const outroLado = (t: AutorTipo): AutorTipo => (t === 'REPRESENTANTE' ? 'COMERCIAL' : 'REPRESENTANTE')
+
+/** Anexo de uma mensagem: 1 imagem (sem SVG) ou 1 áudio. */
+export interface ArquivoMensagem {
+  nome: string
+  mime: string
+  buffer: Buffer
+  duracaoSeg?: number | null
+}
+
+/** Texto opcional quando há anexo; sem anexo continua obrigatório. */
+export function textoDaMensagem(texto: string | undefined, temAnexo: boolean): string {
+  const t = (texto ?? '').trim()
+  if (temAnexo && t.length === 0) return ''
+  return validarTexto(t)
+}
+
+/** Valida o tipo/tamanho do anexo e devolve o mime normalizado. */
+export function validarAnexoMensagem(a: ArquivoMensagem): string {
+  const mime = (a.mime || '').toLowerCase().split(';')[0].trim()
+  const ehImagem = mime.startsWith('image/') && mime !== 'image/svg+xml'
+  const ehAudio = mime.startsWith('audio/') || mime === 'video/webm' || mime === 'video/mp4'
+  if (!ehImagem && !ehAudio) {
+    throw new MensagemError(400, 'Envie uma imagem (PNG, JPG...) ou um áudio.', 'ANEXO_INVALIDO')
+  }
+  if (a.buffer.length === 0) throw new MensagemError(400, 'Arquivo vazio.', 'ANEXO_VAZIO')
+  if (a.buffer.length > TAMANHO_MAX_ANEXO_CHAT) {
+    throw new MensagemError(400, 'O arquivo passa do limite de 10MB.', 'ANEXO_GRANDE')
+  }
+  return mime
+}
 
 export function validarTexto(texto: string): string {
   const t = (texto ?? '').trim()
@@ -41,9 +73,10 @@ export interface Ator {
 const SELECT_MSG = {
   id: true, autorTipo: true, autorNome: true, autorId: true, texto: true,
   criadoEm: true, lidaEm: true, editadaEm: true, reacoes: true,
+  anexos: { select: { id: true, nome: true, tipo: true, tamanho: true, duracaoSeg: true }, orderBy: { criadoEm: 'asc' as const } },
 } as const
 
-type MsgDb = { id: string; autorTipo: string; autorNome: string; autorId: string | null; texto: string; criadoEm: Date; lidaEm: Date | null; editadaEm: Date | null; reacoes: unknown }
+type MsgDb = { id: string; autorTipo: string; autorNome: string; autorId: string | null; texto: string; criadoEm: Date; lidaEm: Date | null; editadaEm: Date | null; reacoes: unknown; anexos?: Array<{ id: string; nome: string; tipo: string; tamanho: number; duracaoSeg: number | null }> }
 
 /** Formato devolvido à tela: diz se o leitor pode editar/excluir aquela mensagem. */
 export function paraTela(m: MsgDb, ator: Ator) {
@@ -58,6 +91,7 @@ export function paraTela(m: MsgDb, ator: Ator) {
     lidaEm: m.lidaEm,
     editadaEm: m.editadaEm,
     reacoes,
+    anexos: m.anexos ?? [],
     podeAlterar: minha && !m.lidaEm,
   }
 }
@@ -116,22 +150,54 @@ export async function listarMensagensDoRepresentante(empresaId: string, vendedor
   return listarMensagens(empresaId, solicitacaoId, ator)
 }
 
-async function gravar(empresaId: string, solicitacaoId: string, ator: Ator, texto: string) {
+async function gravar(empresaId: string, solicitacaoId: string, ator: Ator, texto: string, anexo?: ArquivoMensagem | null) {
+  const mime = anexo ? validarAnexoMensagem(anexo) : null
   const m = await prisma.mensagemPedidoRep.create({
     data: {
       empresaId, solicitacaoId, autorTipo: ator.tipo, autorId: ator.autorId,
-      autorNome: ator.nome.slice(0, 160) || ator.tipo, texto: validarTexto(texto),
+      autorNome: ator.nome.slice(0, 160) || ator.tipo, texto: textoDaMensagem(texto, !!anexo),
+      ...(anexo && mime
+        ? {
+            anexos: {
+              create: [{
+                empresaId,
+                nome: (anexo.nome || 'anexo').slice(0, 255),
+                tipo: mime.slice(0, 100),
+                tamanho: anexo.buffer.length,
+                duracaoSeg: anexo.duracaoSeg && anexo.duracaoSeg > 0 ? Math.min(Math.round(anexo.duracaoSeg), MAX_DURACAO_AUDIO_SEG) : null,
+                dados: anexo.buffer,
+              }],
+            },
+          }
+        : {}),
     },
     select: SELECT_MSG,
   })
   return paraTela(m, ator)
 }
 
+/** Descrição curta para resumo/notificação quando a mensagem não tem texto. */
+export function descricaoDaMensagem(texto: string, tipoAnexo?: string | null): string {
+  if (texto.trim()) return texto
+  if (!tipoAnexo) return ''
+  return tipoAnexo.startsWith('audio/') || tipoAnexo.startsWith('video/') ? '🎤 Áudio' : '📷 Imagem'
+}
+
+/** Binário de um anexo, só da conversa informada (isolamento por empresa + solicitação). */
+export async function obterAnexoMensagem(empresaId: string, solicitacaoId: string, mensagemId: string, anexoId: string) {
+  const a = await prisma.anexoMensagemRep.findFirst({
+    where: { id: anexoId, mensagemId, empresaId, mensagem: { empresaId, solicitacaoId } },
+    select: { nome: true, tipo: true, dados: true },
+  })
+  if (!a) throw new MensagemError(404, 'Anexo não encontrado.', 'NAO_ENCONTRADO')
+  return { nome: a.nome, tipo: a.tipo, dados: Buffer.from(a.dados) }
+}
+
 /** Representante escreve; o Comercial é avisado (best-effort). */
-export async function enviarDoRepresentante(empresaId: string, vendedorId: string, solicitacaoId: string, texto: string) {
+export async function enviarDoRepresentante(empresaId: string, vendedorId: string, solicitacaoId: string, texto: string, anexo?: ArquivoMensagem | null) {
   const sol = await exigirSolicitacaoDoRepresentante(empresaId, vendedorId, solicitacaoId)
   const vend = await prisma.vendedor.findFirst({ where: { id: vendedorId, empresaId }, select: { nome: true } })
-  const msg = await gravar(empresaId, solicitacaoId, { tipo: 'REPRESENTANTE', autorId: vendedorId, nome: vend?.nome ?? 'Representante' }, texto)
+  const msg = await gravar(empresaId, solicitacaoId, { tipo: 'REPRESENTANTE', autorId: vendedorId, nome: vend?.nome ?? 'Representante' }, texto, anexo)
   try {
     const ped = await prisma.pedidoProposta.findFirst({
       where: { empresaId, observacoes: { contains: solicitacaoId } }, select: { id: true },
@@ -140,7 +206,7 @@ export async function enviarDoRepresentante(empresaId: string, vendedorId: strin
       empresaId,
       tipo: 'MENSAGEM_REPRESENTANTE',
       titulo: `Mensagem do representante${sol.clienteNome ? ` (${sol.clienteNome})` : ''}`,
-      mensagem: msg.texto.slice(0, 200),
+      mensagem: descricaoDaMensagem(msg.texto, msg.anexos[0]?.tipo).slice(0, 200),
       referenciaTipo: ped ? 'PEDIDO_PROPOSTA' : null,
       referenciaId: ped?.id ?? null,
     })
@@ -151,9 +217,9 @@ export async function enviarDoRepresentante(empresaId: string, vendedorId: strin
 }
 
 /** Comercial responde. */
-export async function enviarDoComercial(empresaId: string, solicitacaoId: string, ator: Ator, texto: string) {
+export async function enviarDoComercial(empresaId: string, solicitacaoId: string, ator: Ator, texto: string, anexo?: ArquivoMensagem | null) {
   await exigirSolicitacao(empresaId, solicitacaoId)
-  return gravar(empresaId, solicitacaoId, ator, texto)
+  return gravar(empresaId, solicitacaoId, ator, texto, anexo)
 }
 
 async function minhaMensagemNaoLida(empresaId: string, solicitacaoId: string, mensagemId: string, ator: Ator) {
@@ -257,7 +323,7 @@ export async function resumoConversas(empresaId: string, leitor: AutorTipo, vend
       where: { empresaId, solicitacaoId: { in: ids } },
       orderBy: { criadoEm: 'desc' },
       distinct: ['solicitacaoId'],
-      select: { solicitacaoId: true, texto: true, autorTipo: true, criadoEm: true },
+      select: { solicitacaoId: true, texto: true, autorTipo: true, criadoEm: true, anexos: { select: { tipo: true }, take: 1 } },
     }),
     leitor === 'COMERCIAL'
       ? prisma.pedidoProposta.findMany({
@@ -286,7 +352,7 @@ export async function resumoConversas(empresaId: string, leitor: AutorTipo, vend
         clienteNome: s?.clienteNome ?? null,
         descricao: s?.produtoNome || s?.tipoEmbalagem || null,
         naoLidas: naoLidas.get(sid) ?? 0,
-        ultimaMensagem: u.texto.slice(0, 140),
+        ultimaMensagem: descricaoDaMensagem(u.texto, u.anexos[0]?.tipo).slice(0, 140),
         ultimaAutorTipo: u.autorTipo,
         ultimaEm: u.criadoEm,
         orcamentoGraficoId: s?.orcamentoGraficoId ?? null,

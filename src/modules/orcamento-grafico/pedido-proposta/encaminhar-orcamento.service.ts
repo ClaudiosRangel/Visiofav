@@ -104,6 +104,7 @@ export async function criarOrcamentoDePedidoProposta(
       imagemFaca: true,
       materiaPrimaCamadas: true,
       alteracaoImpressao: true,
+    explicacaoArte: true,
       acondicionamento: true,
       entregaMesmoEndereco: true,
       entregaEndereco: true,
@@ -199,6 +200,7 @@ export async function criarOrcamentoDePedidoProposta(
     )
   }
   if (r.alteracaoImpressao) obsPartes.push(`Alteração na impressão: ${r.alteracaoImpressao}`)
+  if (r.explicacaoArte) obsPartes.push(`Explicação da arte: ${r.explicacaoArte}`)
   if (r.acondicionamento) obsPartes.push(`Acondicionamento: ${r.acondicionamento}`)
   if (r.dataEntrega) obsPartes.push(`Data de entrega: ${formatarDataEntrega(r.dataEntrega)}`)
   if (r.entregaMesmoEndereco === false && r.entregaEndereco) obsPartes.push(`Entrega em: ${r.entregaEndereco}`)

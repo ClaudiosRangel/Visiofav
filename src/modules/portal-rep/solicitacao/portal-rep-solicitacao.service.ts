@@ -68,6 +68,7 @@ export interface CriarSolicitacaoInput {
   situacaoFaca?: 'NOVA' | 'EXISTENTE'
   numeroMatriz?: string
   alteracaoImpressao?: string
+  explicacaoArte?: string
   entregaMesmoEndereco?: boolean
   entregaEndereco?: string
   acondicionamento?: string
@@ -283,6 +284,7 @@ export async function criarSolicitacao(
       entregaMesmoEndereco: dados.entregaMesmoEndereco ?? true,
       entregaEndereco: dados.entregaMesmoEndereco === false ? dados.entregaEndereco || null : null,
       alteracaoImpressao: dados.alteracaoImpressao || null,
+      explicacaoArte: dados.explicacaoArte?.trim() || null,
       acondicionamento: dados.acondicionamento || null,
       status: 'PENDENTE',
     } as never,
@@ -441,6 +443,7 @@ async function espelharEmPedidoProposta(
     entregaMesmoEndereco: dados.entregaMesmoEndereco ?? true,
     entregaEndereco: dados.entregaMesmoEndereco === false ? dados.entregaEndereco || null : null,
     alteracaoImpressao: dados.alteracaoImpressao || null,
+    explicacaoArte: dados.explicacaoArte?.trim() || null,
     acondicionamento: dados.acondicionamento || null,
     acabamentosSelecionados: acabamentosSelecionados.length ? acabamentosSelecionados : null,
     tipoEmbalagem: dados.tipoEmbalagem,

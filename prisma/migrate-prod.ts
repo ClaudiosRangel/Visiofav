@@ -7379,6 +7379,26 @@ async function migrarCatalogoComercialItens() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "editada_em" TIMESTAMP(3)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "mensagem_pedido_rep" ADD COLUMN IF NOT EXISTS "reacoes" JSONB`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "mensagem_pedido_rep_empresa_id_autor_tipo_lida_em_idx" ON "mensagem_pedido_rep"("empresa_id","autor_tipo","lida_em")`)
+  // Explicação da arte (texto) na solicitação do portal e no Pedido/Proposta (aditivo).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "explicacao_arte" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "explicacao_arte" TEXT`)
+  // Chat: imagem/áudio anexado à mensagem (aditivo).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "anexo_mensagem_rep" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "mensagem_id" TEXT NOT NULL,
+    "nome" VARCHAR(255) NOT NULL,
+    "tipo" VARCHAR(100) NOT NULL,
+    "tamanho" INTEGER NOT NULL,
+    "duracao_seg" INTEGER,
+    "dados" BYTEA NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "anexo_mensagem_rep_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "anexo_mensagem_rep_empresa_id_mensagem_id_idx" ON "anexo_mensagem_rep"("empresa_id","mensagem_id")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "anexo_mensagem_rep" ADD CONSTRAINT "anexo_mensagem_rep_mensagem_id_fkey" FOREIGN KEY ("mensagem_id") REFERENCES "mensagem_pedido_rep"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* FK já existe */ }
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "quem_envia_proposta" VARCHAR(14)`)
   // Proposta liberada ao representante no portal (aditivo).
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "proposta_liberada_em" TIMESTAMP(3)`)

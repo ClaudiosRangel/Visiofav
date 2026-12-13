@@ -112,6 +112,7 @@ const corpoCriar = z.object({
   entregaMesmoEndereco: z.boolean().optional(),
   entregaEndereco: z.string().max(500).optional().nullable(),
   alteracaoImpressao: z.string().max(2000).optional().nullable(),
+  explicacaoArte: z.string().max(4000).optional().nullable(),
   acondicionamento: z.string().max(120).optional().nullable(),
 })
 

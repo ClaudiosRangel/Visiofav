@@ -21,7 +21,7 @@ import { authenticate } from '../../../middleware/authenticate'
 import { verificarPermissaoComercial } from '../../orcamento-grafico/permissoes-comercial.routes'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
 import {
-  type Ator, MensagemError, REACOES, editarMensagem, enviarDoComercial, enviarDoRepresentante, excluirMensagem,
+  type Ator, type ArquivoMensagem, MensagemError, obterAnexoMensagem, REACOES, editarMensagem, enviarDoComercial, enviarDoRepresentante, excluirMensagem,
   exigirSolicitacao, listarMensagens, listarMensagensDoRepresentante, naoLidasDaSolicitacao, reagirMensagem,
   resumoConversas, solicitacaoDoOrcamento, solicitacaoDoPedido,
 } from './mensagens.service'
@@ -32,7 +32,44 @@ function tratar(err: unknown, reply: any) {
   throw err
 }
 
-const corpo = z.object({ texto: z.string().max(4000) })
+const corpo = z.object({ texto: z.string().max(4000).optional().default('') })
+const pAnexo = z.object({ solicitacaoId: z.string().uuid(), mensagemId: z.string().uuid(), anexoId: z.string().uuid() })
+
+/**
+ * Lê o envio de uma mensagem: JSON { texto } ou multipart (campos "texto"/"duracaoSeg" ANTES do arquivo).
+ */
+async function lerEnvio(request: any): Promise<{ texto: string; anexo: ArquivoMensagem | null }> {
+  if (typeof request.isMultipart === 'function' && request.isMultipart()) {
+    let texto = ''
+    let duracaoSeg: number | null = null
+    let anexo: ArquivoMensagem | null = null
+    for await (const part of request.parts()) {
+      if (part.type === 'file') {
+        const buffer = await part.toBuffer()
+        anexo = { nome: part.filename || 'anexo', mime: part.mimetype || '', buffer, duracaoSeg }
+      } else if (part.fieldname === 'texto') {
+        texto = String(part.value ?? '').slice(0, 4000)
+      } else if (part.fieldname === 'duracaoSeg') {
+        const n = Number(part.value)
+        duracaoSeg = Number.isFinite(n) && n > 0 ? n : null
+        if (anexo) anexo.duracaoSeg = duracaoSeg
+      }
+    }
+    return { texto, anexo }
+  }
+  const { texto } = corpo.parse(request.body ?? {})
+  return { texto, anexo: null }
+}
+
+function enviarBinario(reply: any, a: { nome: string; tipo: string; dados: Buffer }) {
+  return reply
+    .header('Content-Type', a.tipo)
+    .header('Content-Length', a.dados.length)
+    .header('Content-Disposition', `inline; filename="${encodeURIComponent(a.nome)}"`)
+    .header('X-Content-Type-Options', 'nosniff')
+    .header('Cache-Control', 'private, max-age=3600')
+    .send(a.dados)
+}
 const corpoReacao = z.object({ reacao: z.enum(REACOES).nullable() })
 const pSol = z.object({ solicitacaoId: z.string().uuid() })
 const pMsg = z.object({ solicitacaoId: z.string().uuid(), mensagemId: z.string().uuid() })
@@ -66,12 +103,20 @@ export async function portalRepMensagensRoutes(app: FastifyInstance) {
   app.post('/:solicitacaoId/mensagens', { preHandler: [portalRepAuth] }, async (request, reply) => {
     try {
       const { solicitacaoId } = pSol.parse(request.params)
-      const { texto } = corpo.parse(request.body)
+      const { texto, anexo } = await lerEnvio(request)
       const u = request.portalRepUser
-      return reply.status(201).send(await enviarDoRepresentante(u.empresaId, u.vendedorId, solicitacaoId, texto))
+      return reply.status(201).send(await enviarDoRepresentante(u.empresaId, u.vendedorId, solicitacaoId, texto, anexo))
     } catch (e) { return tratar(e, reply) }
   })
 
+  app.get('/:solicitacaoId/mensagens/:mensagemId/anexos/:anexoId', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    try {
+      const { solicitacaoId, mensagemId, anexoId } = pAnexo.parse(request.params)
+      const { empresaId, vendedorId } = request.portalRepUser
+      await listarMensagensDoRepresentanteGuard(empresaId, vendedorId, solicitacaoId)
+      return enviarBinario(reply, await obterAnexoMensagem(empresaId, solicitacaoId, mensagemId, anexoId))
+    } catch (e) { return tratar(e, reply) }
+  })
   app.patch('/:solicitacaoId/mensagens/:mensagemId', { preHandler: [portalRepAuth] }, async (request, reply) => {
     try {
       const { solicitacaoId, mensagemId } = pMsg.parse(request.params)
@@ -139,10 +184,10 @@ export async function erpMensagensRepRoutes(app: FastifyInstance) {
     const user = request.user as Usuario
     try {
       const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
-      const { texto } = corpo.parse(request.body)
       if (!(await permitido(user, reply))) return
+      const { texto, anexo } = await lerEnvio(request)
       const solicitacaoId = await solicitacaoDoPedido(user.empresaId, id)
-      return reply.status(201).send(await enviarDoComercial(user.empresaId, solicitacaoId, atorErp(user), texto))
+      return reply.status(201).send(await enviarDoComercial(user.empresaId, solicitacaoId, atorErp(user), texto, anexo))
     } catch (e) { return tratar(e, reply) }
   })
 
@@ -190,12 +235,21 @@ export async function erpMensagensRepRoutes(app: FastifyInstance) {
     const user = request.user as Usuario
     try {
       const { solicitacaoId } = pSol.parse(request.params)
-      const { texto } = corpo.parse(request.body)
       if (!(await permitido(user, reply))) return
-      return reply.status(201).send(await enviarDoComercial(user.empresaId, solicitacaoId, atorErp(user), texto))
+      const { texto, anexo } = await lerEnvio(request)
+      return reply.status(201).send(await enviarDoComercial(user.empresaId, solicitacaoId, atorErp(user), texto, anexo))
     } catch (e) { return tratar(e, reply) }
   })
 
+  app.get('/mensagens-rep/solicitacao/:solicitacaoId/:mensagemId/anexos/:anexoId', async (request, reply) => {
+    const user = request.user as Usuario
+    try {
+      const { solicitacaoId, mensagemId, anexoId } = pAnexo.parse(request.params)
+      if (!(await permitido(user, reply))) return
+      await exigirSolicitacao(user.empresaId, solicitacaoId)
+      return enviarBinario(reply, await obterAnexoMensagem(user.empresaId, solicitacaoId, mensagemId, anexoId))
+    } catch (e) { return tratar(e, reply) }
+  })
   app.patch('/mensagens-rep/solicitacao/:solicitacaoId/:mensagemId', async (request, reply) => {
     const user = request.user as Usuario
     try {

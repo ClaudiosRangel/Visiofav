@@ -87,6 +87,7 @@ export interface CriarPedidoPropostaInput {
   entregaMesmoEndereco?: boolean
   entregaEndereco?: string | null
   alteracaoImpressao?: string | null
+  explicacaoArte?: string | null
   acondicionamento?: string | null
   /** Solicita alteracao de arte ou faca (operacao ALTERACAO do fluxo). */
   solicitaAlteracao?: boolean
@@ -143,7 +144,7 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
     'situacaoCliente', 'situacaoFaca', 'numeroMatriz', 'situacaoArte',
     'referenciaOrigemTipo', 'referenciaOrigemNumero',
     'materiaPrimaCamadas', 'entregaMesmoEndereco', 'entregaEndereco',
-    'alteracaoImpressao', 'acondicionamento', 'quemEnviaProposta',
+    'alteracaoImpressao', 'explicacaoArte', 'acondicionamento', 'quemEnviaProposta',
   ] as (keyof CriarPedidoPropostaInput)[]).forEach(set)
 
   // Booleanos: default false quando não informados na criação.

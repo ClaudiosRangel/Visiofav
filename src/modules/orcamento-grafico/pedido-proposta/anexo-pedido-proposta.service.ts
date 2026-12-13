@@ -15,7 +15,10 @@ const TAMANHO_MAX = 10 * 1024 * 1024 // 10MB
 export class AnexoPropostaError extends PedidoPropostaError {}
 
 /** GERAL (legado/imagens do pedido) | MOCKUP | ARTE (arquivos do estágio na Pré-Impressão). */
-export type CategoriaAnexo = 'GERAL' | 'MOCKUP' | 'ARTE'
+export type CategoriaAnexo = 'GERAL' | 'MOCKUP' | 'ARTE' | 'AUDIO_EXPLICACAO'
+
+/** Áudios de explicação da arte (gravados pelo representante): só nesta categoria, até 3. */
+export const LIMITE_AUDIOS_EXPLICACAO = 3
 
 /** Garante que o pedido pai existe e pertence à empresa. Retorna o id. */
 async function garantirPedidoDaEmpresa(empresaId: string, pedidoId: string): Promise<string> {
@@ -61,8 +64,13 @@ export async function adicionarAnexo(
 
   const mime = resolverMime(file.nome, file.mime)
   file = { ...file, mime }
+  const ehAudioExplicacao = categoria === 'AUDIO_EXPLICACAO'
+  const ehAudio = mime.startsWith('audio/') || mime === 'video/webm' || mime === 'video/mp4'
+  if (ehAudioExplicacao !== ehAudio) {
+    throw new PedidoPropostaError(400, ehAudioExplicacao ? 'Envie um arquivo de áudio.' : 'Apenas imagens ou arquivos PDF são aceitos.', 'MIME_INVALIDO')
+  }
   const ehPdf = mime === 'application/pdf' && file.buffer.subarray(0, 4).toString() === '%PDF'
-  if (!mime.startsWith('image/') && !ehPdf) {
+  if (!ehAudioExplicacao && !mime.startsWith('image/') && !ehPdf) {
     throw new PedidoPropostaError(400, 'Apenas imagens ou arquivos PDF são aceitos.', 'MIME_INVALIDO')
   }
   // SVG pode conter script (abre inline na API); fora por segurança.
@@ -80,8 +88,9 @@ export async function adicionarAnexo(
   const total = await prisma.anexoPedidoProposta.count({
     where: { pedidoPropostaId: pedidoId, empresaId, categoria },
   })
-  if (total >= LIMITE_ANEXOS) {
-    throw new PedidoPropostaError(409, `Limite de ${LIMITE_ANEXOS} imagens atingido.`, 'LIMITE_ANEXOS')
+  const limite = ehAudioExplicacao ? LIMITE_AUDIOS_EXPLICACAO : LIMITE_ANEXOS
+  if (total >= limite) {
+    throw new PedidoPropostaError(409, `Limite de ${limite} ${ehAudioExplicacao ? 'áudios' : 'imagens'} atingido.`, 'LIMITE_ANEXOS')
   }
 
   const criado = await prisma.anexoPedidoProposta.create({

@@ -4953,6 +4953,8 @@ model PedidoProposta {
   entregaEndereco       String?   @map("entrega_endereco") @db.Text
   /// Alteracao na impressao (somente em repeticao)
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
+  /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
+  explicacaoArte        String?   @map("explicacao_arte") @db.Text
   /// Forma de acondicionamento (cadastro de acabamentos com acondicionamento=true)
   acondicionamento      String?   @db.VarChar(120)
   /// Telefone do cliente (obrigatorio - alinhamento reuniao 24/11/2026)
@@ -7754,6 +7756,8 @@ model SolicitacaoOrcamentoRep {
   entregaEndereco       String?   @map("entrega_endereco") @db.Text
   /// Alteracao na impressao (somente em repeticao)
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
+  /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
+  explicacaoArte        String?   @map("explicacao_arte") @db.Text
   /// Forma de acondicionamento (cadastro de acabamentos com acondicionamento=true)
   acondicionamento      String?   @db.VarChar(120)
 }
@@ -8817,10 +8821,29 @@ model MensagemPedidoRep {
   editadaEm     DateTime? @map("editada_em")
   /// Reação de cada lado: { "REPRESENTANTE"?: "AMEI"|"JOIA"|"BELEZA", "COMERCIAL"?: ... }
   reacoes       Json?
+  anexos        AnexoMensagemRep[]
 
   @@index([empresaId, solicitacaoId, criadoEm])
   @@index([empresaId, autorTipo, lidaEm])
   @@map("mensagem_pedido_rep")
+}
+
+/// Imagem ou áudio anexado a uma mensagem do chat (BYTEA; nunca vai em listagem).
+model AnexoMensagemRep {
+  id          String   @id @default(uuid())
+  empresaId   String   @map("empresa_id")
+  mensagemId  String   @map("mensagem_id")
+  nome        String   @db.VarChar(255)
+  tipo        String   @db.VarChar(100)
+  tamanho     Int
+  duracaoSeg  Int?     @map("duracao_seg")
+  dados       Bytes
+  criadoEm    DateTime @default(now()) @map("criado_em")
+
+  mensagem MensagemPedidoRep @relation(fields: [mensagemId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, mensagemId])
+  @@map("anexo_mensagem_rep")
 }
 
 // Cenário de simulação da programação (Visão Geral da Programação → Simular → Salvar).
