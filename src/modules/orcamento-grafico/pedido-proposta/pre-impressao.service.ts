@@ -148,6 +148,8 @@ export interface ResumoPedidoBoard {
   operacao: string
   orcamentoNumero: number | null
   etapaCalculo: string | null
+  /** O que o representante pediu (texto livre), para a pré-impressão ver de cara. */
+  notasRepresentante: Array<{ rotulo: string; texto: string }>
 }
 
 /** Lista pedidos em EM_PRE_IMPRESSAO com resumo do board. empresaId explícito. */
@@ -161,6 +163,7 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
     acabamentos: true, acabamentosSelecionados: true, siglaAcabado: true, dataEntrega: true,
     orcamentoGraficoId: true,
     exigeAmostra: true, exigeProva: true, situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true,
+    observacoes: true, discriminacao: true, explicacaoArte: true,
   } as const
   const emPreImpressao = await prisma.pedidoProposta.findMany({
     where: { empresaId, statusMacro: 'EM_PRE_IMPRESSAO' },
@@ -218,7 +221,14 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
   })
   const orcIds = pedidos.map((p) => p.orcamentoGraficoId).filter((v): v is string => !!v)
   const orcs = orcIds.length
-    ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: orcIds } }, select: { id: true, numero: true, etapaCalculo: true } })
+    ? await prisma.orcamentoGrafico.findMany({
+        where: { empresaId, id: { in: orcIds } },
+        select: {
+          id: true, numero: true, etapaCalculo: true,
+          // Nome do produto quando o pedido não tem: a descrição do 1º item do orçamento.
+          itens: { orderBy: { sequencia: 'asc' }, take: 1, select: { descricao: true } },
+        },
+      })
     : []
   const orcPorId = new Map(orcs.map((o) => [o.id, o]))
   return pedidos.map((p) => {
@@ -233,7 +243,10 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
       pedidoId: p.id,
       numero: p.numero,
       clienteNome: p.clienteNome,
-      produtoNome: p.produtoNome || p.tipoEmbalagem,
+      produtoNome:
+        p.produtoNome?.trim() ||
+        (p.orcamentoGraficoId ? orcPorId.get(p.orcamentoGraficoId)?.itens?.[0]?.descricao?.trim() : null) ||
+        p.tipoEmbalagem,
       caminho,
       concluidas,
       totalRelevantes: relevantes.length,
@@ -253,8 +266,37 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
       operacao: operacaoDoPedido(p as never),
       orcamentoNumero: p.orcamentoGraficoId ? (orcPorId.get(p.orcamentoGraficoId)?.numero ?? null) : null,
       etapaCalculo: p.orcamentoGraficoId ? (orcPorId.get(p.orcamentoGraficoId)?.etapaCalculo ?? null) : null,
+      notasRepresentante: notasDoRepresentante(p),
     }
   })
+}
+
+/**
+ * O que o representante escreveu para a pré-impressão (observações, discriminação, explicação da arte,
+ * alteração de impressão), sem as linhas técnicas que o sistema grava (vínculo com a solicitação). Puro.
+ */
+export function notasDoRepresentante(p: {
+  observacoes?: string | null
+  discriminacao?: string | null
+  explicacaoArte?: string | null
+  alteracaoImpressao?: string | null
+}): Array<{ rotulo: string; texto: string }> {
+  const limpar = (t: string | null | undefined) =>
+    String(t ?? '')
+      .split(/\r?\n/)
+      .filter((l) => !/solicita[cç][aã]o do portal|^origem:/i.test(l.trim()))
+      .join('\n')
+      .trim()
+  const saida: Array<{ rotulo: string; texto: string }> = []
+  const add = (rotulo: string, t: string | null | undefined) => {
+    const texto = limpar(t)
+    if (texto && !saida.some((s) => s.texto === texto)) saida.push({ rotulo, texto: texto.slice(0, 2000) })
+  }
+  add('Observações', p.observacoes)
+  add('Discriminação', p.discriminacao)
+  add('Explicação da arte', p.explicacaoArte)
+  add('Alteração na impressão', p.alteracaoImpressao)
+  return saida
 }
 
 // ── Pré-cálculo (auxiliar da fase de pré-impressão) ──────────────────────────

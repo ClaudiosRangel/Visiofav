@@ -141,6 +141,8 @@ export function juntarImpressaoDoItem(gerada: ImpressaoEntrada[] | null, digitad
   const base: ImpressaoEntrada = { ...g0 }
   const a0 = (antiga[0] ?? {}) as unknown as Record<string, unknown>
   for (const k of IMPRESSAO_DO_EDITOR) if (a0[k] != null) (base as unknown as Record<string, unknown>)[k] = a0[k]
+  // Máquina escolhida no Editor fica quando o item não tem máquina (antes ela sumia ao recalcular o item).
+  if (!base.maquinaId && typeof a0.maquinaId === 'string' && a0.maquinaId) base.maquinaId = a0.maquinaId
   return [base, ...antiga.slice(1)]
 }
 

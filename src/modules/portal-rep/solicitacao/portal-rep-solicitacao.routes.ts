@@ -257,7 +257,9 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
     try {
       const resultado = await aprovarSolicitacaoRep(id, body.aprovadoPor, request.portalRepUser)
       return reply.status(201).send({
-        message: `Orçamento aprovado. Pedido #${resultado.pedido.numero} gerado.`,
+        message: resultado.pedido
+          ? `Orçamento aprovado. Pedido #${resultado.pedido.numero} gerado.`
+          : (resultado as { message?: string }).message ?? 'Aprovação registrada.',
         ...resultado,
       })
     } catch (err: any) {

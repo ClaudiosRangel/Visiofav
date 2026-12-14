@@ -134,6 +134,13 @@ const SOLICITACAO_SELECT = {
   status: true,
   criadoEm: true,
   atualizadoEm: true,
+  // Tiragens pedidas (ex.: "10000, 15000, 25000") e situação da proposta/aprovação.
+  tiragensTexto: true,
+  propostaLiberadaEm: true,
+  aprovadaClienteEm: true,
+  aprovadaClientePor: true,
+  convertidaPedidoEm: true,
+  motivoRecusa: true,
 } as const
 
 // ─── Criar Solicitação ──────────────────────────────────────────────────────────
@@ -632,7 +639,7 @@ export async function aprovarSolicitacaoRep(
 
   const solicitacao = await prisma.solicitacaoOrcamentoRep.findFirst({
     where: { id, empresaId, vendedorId },
-    select: { id: true, status: true, orcamentoGraficoId: true },
+    select: { id: true, status: true, orcamentoGraficoId: true, propostaLiberadaEm: true },
   })
 
   if (!solicitacao) {
@@ -645,12 +652,22 @@ export async function aprovarSolicitacaoRep(
       code: 'TRANSICAO_INVALIDA',
     }
   }
-  if (!solicitacao.orcamentoGraficoId) {
+  // Orçamento da solicitação: o vínculo direto ou, no fluxo Pedido/Proposta, o orçamento do pedido.
+  let orcamentoId = solicitacao.orcamentoGraficoId
+  if (!orcamentoId) {
+    const ped = await prisma.pedidoProposta.findFirst({
+      where: { empresaId, observacoes: { contains: solicitacao.id }, orcamentoGraficoId: { not: null } },
+      orderBy: { criadoEm: 'desc' },
+      select: { orcamentoGraficoId: true },
+    })
+    orcamentoId = ped?.orcamentoGraficoId ?? null
+  }
+  if (!orcamentoId) {
     throw { statusCode: 400, message: 'Solicitação não possui orçamento gráfico vinculado.' }
   }
 
-  const orcamento = await prisma.orcamentoGrafico.findFirst({
-    where: { id: solicitacao.orcamentoGraficoId, empresaId },
+  const orcamentoBruto = await prisma.orcamentoGrafico.findFirst({
+    where: { id: orcamentoId, empresaId },
     select: {
       id: true,
       status: true,
@@ -661,10 +678,50 @@ export async function aprovarSolicitacaoRep(
       quantidade: true,
       produtoId: true,
       pedidoVendaId: true,
+      pedidoPropostaId: true,
+      valorTotalConsolidado: true,
+      numero: true,
     },
   })
-  if (!orcamento) {
+  if (!orcamentoBruto) {
     throw { statusCode: 404, message: 'Orçamento gráfico vinculado não encontrado.' }
+  }
+  // Orçamento com vários itens: o valor está no total consolidado (o do cabeçalho fica vazio).
+  const orcamento = {
+    ...orcamentoBruto,
+    precoVenda: orcamentoBruto.precoVenda ?? orcamentoBruto.valorTotalConsolidado,
+  }
+
+  // Fluxo Pedido/Proposta: o pedido de venda nasce lá (Concluir Comercial). Aqui só registra a
+  // resposta do cliente, marca o orçamento como aprovado e avisa o Comercial.
+  if (orcamento.pedidoPropostaId) {
+    if (orcamento.status === 'RECUSADO') {
+      throw { statusCode: 400, message: 'Este orçamento foi recusado.', code: 'ORCAMENTO_RECUSADO' }
+    }
+    const agora = new Date()
+    if (orcamento.status !== 'APROVADO') {
+      await prisma.orcamentoGrafico.updateMany({
+        where: { id: orcamento.id, empresaId },
+        data: { status: 'APROVADO', aprovadoEm: agora },
+      })
+    }
+    const atualizadaPP = await prisma.solicitacaoOrcamentoRep.update({
+      where: { id: solicitacao.id },
+      data: {
+        status: 'CONVERTIDA',
+        convertidaPedidoEm: agora,
+        aprovadaClientePor: aprovadoPor.trim(),
+        aprovadaClienteEm: agora,
+      },
+      select: SOLICITACAO_SELECT,
+    })
+    try {
+      const { enviarDoRepresentante } = await import('../acompanhamento/mensagens.service')
+      await enviarDoRepresentante(empresaId, vendedorId, solicitacao.id, `O cliente APROVOU a proposta (aprovado por ${aprovadoPor.trim()}).`)
+    } catch (e) {
+      console.error('[portal-rep] aviso de aprovação ao comercial falhou (ignorado):', (e as Error)?.message)
+    }
+    return { solicitacao: atualizadaPP, pedido: null, message: 'Aprovação do cliente registrada. O Comercial foi avisado.' }
   }
   // Se o orçamento já foi APROVADO e já gerou pedido, evita duplicar.
   if (orcamento.status === 'APROVADO' && orcamento.pedidoVendaId) {
@@ -676,7 +733,9 @@ export async function aprovarSolicitacaoRep(
   }
   // Aceita ENVIADO (fluxo normal) OU APROVADO-sem-pedido (aprovado internamente
   // antes, mas sem pedido gerado — a aprovação do rep então gera o pedido).
-  if (orcamento.status !== 'ENVIADO' && orcamento.status !== 'APROVADO') {
+  // Proposta liberada ao representante pelo Comercial também vale como "enviado".
+  const enviado = orcamento.status === 'ENVIADO' || (orcamento.status === 'RASCUNHO' && !!solicitacao.propostaLiberadaEm)
+  if (!enviado && orcamento.status !== 'APROVADO') {
     throw {
       statusCode: 400,
       message: `O orçamento gráfico precisa estar ENVIADO para ser aprovado. Status atual: ${orcamento.status}`,

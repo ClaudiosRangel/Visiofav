@@ -503,10 +503,15 @@ export function fatorOperacaoDigitado(
 }
 
 /** Valores que o cálculo usou em cada atividade (mostrados na janela "Detalhes..." do Editor). */
-function atividadesCalculadas(params: ParamsOrcamento, resultado: ResultadoOrcamento) {
+function atividadesCalculadas(
+  params: ParamsOrcamento,
+  resultado: ResultadoOrcamento,
+  montagem?: { linhas?: number | null; colunas?: number | null },
+) {
   const aprov = Number(resultado.encaixe?.aproveitamento ?? params.aproveitamentoManual ?? 0)
-  const lin = Number((params as unknown as { montagemLinhas?: unknown }).montagemLinhas ?? 0)
-  const col = Number((params as unknown as { montagemColunas?: unknown }).montagemColunas ?? 0)
+  const lin = Number(montagem?.linhas ?? (params as unknown as { montagemLinhas?: unknown }).montagemLinhas ?? 0)
+  const col = Number(montagem?.colunas ?? (params as unknown as { montagemColunas?: unknown }).montagemColunas ?? 0)
+  // Mostra a montagem como digitada (ex.: 3x3) quando ela dá as mesmas peças por folha.
   const repFolha = lin > 0 && col > 0 && lin * col === aprov ? `${lin}x${col}` : aprov > 0 ? `${aprov}x1` : null
   return ((params.acabamentos ?? []) as unknown as Array<Record<string, unknown>>)
     .filter((a) => a.naturezaCusto === 'HORA_MAQUINA' && typeof a.acabamentoId === 'string')
@@ -807,7 +812,10 @@ export async function calcularFolhas(
     aplicarImpressaoDigitada(params, imp)
     let resultado = rotularImpressaoComMaquina(calcularPlano(params), params)
     ;(resultado as unknown as Record<string, unknown>).impressaoCalculada = imprime ? impressaoCalculada(params, resultado) : null
-    ;(resultado as unknown as Record<string, unknown>).atividadesCalculadas = atividadesCalculadas(params, resultado)
+    ;(resultado as unknown as Record<string, unknown>).atividadesCalculadas = atividadesCalculadas(params, resultado, {
+      linhas: inputBase.montagemLinhas,
+      colunas: inputBase.montagemColunas,
+    })
     if (!imprime) resultado = semImpressao(resultado)
     resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
     resultado = somarMateriaisDoTipoDePlano(resultado, params, comProduto, base, materiaisPlano, jaNoItem)

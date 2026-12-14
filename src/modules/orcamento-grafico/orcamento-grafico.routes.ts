@@ -42,6 +42,7 @@ import {
   ItemOrcamentoError,
   montarParamsDoItem,
   montarParamsDoPlano,
+  resolverMargemBase,
   type ItemOrcamentoInput,
   type PlanoCalculoInput,
 } from './orcamento-grafico-item.service'
@@ -751,13 +752,16 @@ async function preservarEngenhariaDoItem(body: ItemOrcamentoBody, itemId: string
         aproveitamento_manual: unknown
         acondicionamento: unknown
         conteudo_volume: unknown
+        maquina_id: string | null
       }>
     >(
-      `SELECT formato_corte_largura_mm, formato_corte_altura_mm, aproveitamento_manual, acondicionamento, conteudo_volume FROM item_orcamento_grafico WHERE id = $1`,
+      `SELECT formato_corte_largura_mm, formato_corte_altura_mm, aproveitamento_manual, acondicionamento, conteudo_volume, maquina_id FROM item_orcamento_grafico WHERE id = $1`,
       itemId,
     )
     const p = rows[0]
     if (!p) return
+    // Máquina gravada (ex.: escolhida no Editor) vale quando a tela não reenvia a máquina.
+    if (body.maquinaId === undefined && p.maquina_id) body.maquinaId = p.maquina_id
     // Acondicionamento/conteúdo por volume (entram no custo das caixas): ausentes no body = mantém os gravados.
     if (body.acondicionamento === undefined && Array.isArray(p.acondicionamento)) {
       body.acondicionamento = p.acondicionamento as ItemOrcamentoBody['acondicionamento']
@@ -1002,7 +1006,8 @@ function dadosPersistenciaItem(body: ItemOrcamentoBody, resultado: ResultadoOrca
     gramatura: body.gramatura,
     numCores: body.numCores,
     cores: (body.cores ?? undefined) as any,
-    maquinaId: body.maquinaId ?? null,
+    // Ausente não altera (a máquina escolhida no Editor fica gravada); null limpa.
+    ...(body.maquinaId !== undefined ? { maquinaId: body.maquinaId } : {}),
     matrizQuantidade: body.matriz?.quantidade ?? null,
     matrizPrecoUnitario: body.matriz?.precoUnitario ?? null,
     tintaModo: body.tinta?.modo ?? null,
@@ -3830,16 +3835,47 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       },
     } as const
 
-    const [data, total] = await Promise.all([
+    const [lista, total] = await Promise.all([
       prisma.orcamentoGrafico.findMany({
         where,
-        select: listSelect,
+        select: {
+          ...listSelect,
+          valorTotalConsolidado: true,
+          pedidoPropostaId: true,
+          // Nome do produto na lista: descrição do 1º item (quando já tem item).
+          itens: { orderBy: { sequencia: 'asc' }, take: 1, select: { descricao: true, quantidade: true } },
+        },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
         orderBy: { criadoEm: 'desc' },
       }),
       prisma.orcamentoGrafico.count({ where }),
     ])
+
+    // Sem item ainda: o produto vem do pedido da solicitação (o que o representante pediu).
+    const semItem = lista.filter((o) => !o.itens?.[0]?.descricao?.trim() && o.pedidoPropostaId).map((o) => o.pedidoPropostaId as string)
+    const produtoDoPedido = new Map<string, string>()
+    if (semItem.length > 0) {
+      try {
+        const peds = await prisma.pedidoProposta.findMany({
+          where: { empresaId: user.empresaId, id: { in: semItem } },
+          select: { id: true, produtoNome: true },
+        })
+        for (const p of peds) {
+          const nome = (p.produtoNome ?? '').trim()
+          if (nome) produtoDoPedido.set(p.id, nome)
+        }
+      } catch {
+        /* sem o nome do pedido: a lista mostra o tipo de embalagem */
+      }
+    }
+    const data = lista.map(({ itens, ...o }) => ({
+      ...o,
+      produtoNome: itens?.[0]?.descricao?.trim() || (o.pedidoPropostaId ? produtoDoPedido.get(o.pedidoPropostaId) : undefined) || null,
+      // Orçamento com itens: a quantidade da lista é a do item (o cabeçalho guarda 0).
+      quantidade: Number(o.quantidade) > 0 ? o.quantidade : (itens?.[0]?.quantidade ?? o.quantidade),
+      precoVenda: o.precoVenda ?? o.valorTotalConsolidado ?? null,
+    }))
 
     return { data, total, page: query.page, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) }
   })
@@ -4592,7 +4628,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { orcamentoGraficoId: id, empresaId: user.empresaId, status: 'EM_ORCAMENTO' },
       data: {
         status: 'PRECIFICADA',
-        precoVenda: (atualizado as any).precoVenda ?? null,
+        // Orçamento com vários itens: o preço está no total consolidado (o do cabeçalho fica vazio).
+        precoVenda:
+          (atualizado as any).precoVenda ??
+          (await prisma.orcamentoGrafico.findFirst({ where: { id, empresaId: user.empresaId }, select: { valorTotalConsolidado: true } }))
+            ?.valorTotalConsolidado ??
+          null,
         precoUnitario: (atualizado as any).precoUnitario ?? null,
         precificadaEm: new Date(),
         precificadaPorId: user.id,
@@ -6259,12 +6300,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     }
     if (!maquina) return reply.status(404).send({ message: 'Nenhuma máquina de impressão encontrada. Cadastre um Centro de Produção do tipo Impressão.' })
 
-    // Buscar tabela de margem
-    let margem = { impostos: 15, comissao: 5, despAdm: 5, markup: 30 }
-    if (body.tabelaMargemId) {
-      const tabela = await prisma.tabelaMargem.findFirst({ where: { id: body.tabelaMargemId, empresaId: user.empresaId } })
-      if (tabela) margem = { impostos: Number(tabela.impostos), comissao: Number(tabela.comissao), despAdm: Number(tabela.despAdm), markup: Number(tabela.markup) }
-    }
+    // Margem: mesma regra do cálculo do item (tabela da empresa + impostos da tributação).
+    const margem = await resolverMargemBase(user.empresaId, body.tabelaMargemId ?? null, null)
 
     // Buscar perdas
     const perdasParam = await prisma.parametroPerda.findMany({ where: { empresaId: user.empresaId } })
@@ -6319,9 +6356,11 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
       return {
         quantidade,
+        custoProducao: Number(resultado.custoProducao ?? resultado.custoTotal ?? 0),
         custoTotal: resultado.custoTotal,
         precoVenda: resultado.precoVenda,
         precoUnitario: resultado.precoUnitario,
+        cevPerc: Number(resultado.cevPerc ?? 0),
       }
     })
 
@@ -7318,6 +7357,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       custoTotal: number
       precoVenda: number
       precoUnitario: number
+      cevPerc: number
     }> = []
     try {
       for (const quantidade of body.quantidades) {
@@ -7328,6 +7368,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
           custoTotal: resultado.custoTotal,
           precoVenda: resultado.precoVenda,
           precoUnitario: resultado.precoUnitario,
+          cevPerc: Number(resultado.cevPerc ?? 0),
         })
       }
     } catch (err) {

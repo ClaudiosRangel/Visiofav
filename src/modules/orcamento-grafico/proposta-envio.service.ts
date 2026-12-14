@@ -284,6 +284,23 @@ export async function liberarPropostaAoRepresentante(args: {
       where: { id: v.solicitacaoId, empresaId },
       data: { quemEnviaProposta: 'REPRESENTANTE', propostaLiberadaEm: agora } as never,
     })
+    // Proposta liberada = preço disponível para o representante (pode registrar a aprovação/recusa do
+    // cliente). Só avança quem ainda está em orçamento; aprovada/recusada/cancelada não volta.
+    await prisma.solicitacaoOrcamentoRep.updateMany({
+      where: { id: v.solicitacaoId, empresaId, status: { in: ['PENDENTE', 'EM_ORCAMENTO'] } },
+      data: {
+        status: 'PRECIFICADA',
+        precificadaEm: agora,
+        precificadaPorId: args.usuario.id,
+        ...(pdf.valorTotal != null && pdf.valorTotal > 0 ? { precoVenda: pdf.valorTotal } : {}),
+      },
+    })
+    if (pdf.valorTotal != null && pdf.valorTotal > 0) {
+      await prisma.solicitacaoOrcamentoRep.updateMany({
+        where: { id: v.solicitacaoId, empresaId, status: 'PRECIFICADA' },
+        data: { precoVenda: pdf.valorTotal },
+      })
+    }
   }
   if (v.pedidoPropostaId) {
     await prisma.pedidoProposta.updateMany({ where: { id: v.pedidoPropostaId, empresaId }, data: { quemEnviaProposta: 'REPRESENTANTE' } })
