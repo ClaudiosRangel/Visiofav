@@ -6482,6 +6482,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarComissoes()
   await migrarClienteComplementar()
   await migrarAlmoxarifado()
+  await migrarMetaEmpresa()
 }
 
 /**
@@ -7579,4 +7580,30 @@ async function migrarAlmoxarifado() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "almox_requisicao_item" ADD CONSTRAINT "almox_requisicao_item_requisicao_id_fkey" FOREIGN KEY ("requisicao_id") REFERENCES "almox_requisicao"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
   } catch { /* FK já existe */ }
   console.log('✅ Almoxarifado: local, saldo, camada PEPS, movimento, requisição')
+}
+
+
+/**
+ * Gerencial Executivo - meta mensal da empresa (faturamento, margem, conversao, prazo, desvio).
+ * ADITIVO e idempotente (tabela nova apenas). Spec: .kiro/specs/gerencial-executivo.
+ */
+async function migrarMetaEmpresa() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "meta_empresa" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "periodo" VARCHAR(7) NOT NULL,
+    "meta_faturamento" DECIMAL(14,2) NOT NULL,
+    "margem_minima_perc" DECIMAL(5,2),
+    "conversao_alvo_perc" DECIMAL(5,2),
+    "entrega_no_prazo_perc" DECIMAL(5,2),
+    "limite_desvio_perc" DECIMAL(5,2),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "meta_empresa_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "meta_empresa_empresa_id_periodo_key" ON "meta_empresa"("empresa_id","periodo")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "meta_empresa" ADD CONSTRAINT "meta_empresa_empresa_id_fkey" FOREIGN KEY ("empresa_id") REFERENCES "empresa"("id") ON DELETE RESTRICT ON UPDATE CASCADE`)
+  } catch { /* FK ja existe */ }
+  console.log('OK Gerencial: meta_empresa')
 }

@@ -1,7 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify'
 import { prisma } from '../lib/prisma'
 
-export type Modulo = 'COMPRAS' | 'VENDAS' | 'FINANCEIRO' | 'WMS' | 'CTE' | 'FISCAL' | 'PCP'
+export type Modulo = 'COMPRAS' | 'VENDAS' | 'FINANCEIRO' | 'WMS' | 'CTE' | 'FISCAL' | 'PCP' | 'GERENCIAL'
 
 /**
  * Middleware Fastify que valida se o usuário autenticado possui acesso
@@ -40,11 +40,13 @@ export function moduloGuard(modulo: Modulo) {
       return reply.status(403).send({ message: 'Sem acesso à empresa' })
     }
 
-    if (vinculo.modulos === '*') {
+    const modulosAutorizados = vinculo.modulos.split(',').map((m) => m.trim())
+
+    // O curinga "*" concede todos os modulos, EXCETO o GERENCIAL (dados executivos):
+    // esse precisa estar listado explicitamente para o usuario (ex.: "*,GERENCIAL").
+    if (modulosAutorizados.includes('*') && modulo !== 'GERENCIAL') {
       return
     }
-
-    const modulosAutorizados = vinculo.modulos.split(',').map((m) => m.trim())
 
     // FISCAL e CTE são o mesmo módulo (a tela de Usuários grava FISCAL; as rotas
     // históricas usam CTE). Qualquer um dos dois concede acesso ao Fiscal.

@@ -122,6 +122,7 @@ model Empresa {
   regrasAprovacao       RegraAprovacao[]
   solicitacoesAprovacao SolicitacaoAprovacao[]
   metasVendedor         MetaVendedor[]
+  metasEmpresa          MetaEmpresa[]
   regrasBonificacao     RegraBonificacao[]
   vendasEncomenda       VendaEncomenda[]
   remessasConsignacao   RemessaConsignacao[]
@@ -9067,4 +9068,21 @@ model DadosProgramacaoOp {
 
   @@unique([empresaId, orcamentoItemId])
   @@map("dados_programacao_op")
+}
+// Gerencial Executivo - meta mensal da empresa (spec gerencial-executivo)
+model MetaEmpresa {
+  id                 String   @id @default(uuid())
+  empresaId          String   @map("empresa_id")
+  empresa            Empresa  @relation(fields: [empresaId], references: [id])
+  periodo            String   @db.VarChar(7) // "2026-12"
+  metaFaturamento    Decimal  @map("meta_faturamento") @db.Decimal(14, 2)
+  margemMinimaPerc   Decimal? @map("margem_minima_perc") @db.Decimal(5, 2)
+  conversaoAlvoPerc  Decimal? @map("conversao_alvo_perc") @db.Decimal(5, 2)
+  entregaNoPrazoPerc Decimal? @map("entrega_no_prazo_perc") @db.Decimal(5, 2)
+  limiteDesvioPerc   Decimal? @map("limite_desvio_perc") @db.Decimal(5, 2)
+  criadoEm           DateTime @default(now()) @map("criado_em")
+  atualizadoEm       DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, periodo])
+  @@map("meta_empresa")
 }

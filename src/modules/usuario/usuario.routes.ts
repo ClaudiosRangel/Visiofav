@@ -336,7 +336,8 @@ export async function usuarioRoutes(app: FastifyInstance) {
       'ORCAMENTO_GRAFICO', 'PORTAL_REPRESENTANTE',
     ]
     const allSelected = modulos.length > 0 && ALL_MODULES.every((m) => modulos.includes(m))
-    const modulosStr = allSelected ? '*' : modulos.join(',')
+    // GERENCIAL nunca entra no curinga: quando marcado junto com todos, grava "*,GERENCIAL".
+    const modulosStr = allSelected ? (modulos.includes('GERENCIAL') ? '*,GERENCIAL' : '*') : modulos.join(',')
 
     await prisma.usuarioEmpresa.update({
       where: {

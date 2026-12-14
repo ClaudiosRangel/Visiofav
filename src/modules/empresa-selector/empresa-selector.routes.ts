@@ -230,10 +230,15 @@ export async function empresaSelectorRoutes(app: FastifyInstance) {
       return reply.status(403).send({ message: 'Sem acesso à empresa' })
     }
 
-    const modulos =
-      vinculo.modulos === '*'
-        ? [...ALL_MODULOS]
-        : vinculo.modulos.split(',').map((m) => m.trim()).filter(Boolean)
+    // "*" expande para todos os modulos exceto GERENCIAL (que exige concessao explicita,
+    // ex.: "*,GERENCIAL"). Itens listados alem do curinga sao mantidos.
+    const listados = vinculo.modulos.split(',').map((m) => m.trim()).filter(Boolean)
+    const base = listados.includes('*')
+      ? [...new Set<string>([...ALL_MODULOS, ...listados.filter((m) => m !== '*')])]
+      : listados
+    // SUPER_ADMIN sempre ve o Gerencial (mesmo bypass do moduloGuard).
+    const perfil = (request.user as { perfil?: string }).perfil
+    const modulos = perfil === 'SUPER_ADMIN' && !base.includes('GERENCIAL') ? [...base, 'GERENCIAL'] : base
 
     return { modulos }
   })

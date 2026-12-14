@@ -232,6 +232,7 @@ import { adminPcpRoutes } from './modules/pcp/admin-pcp.routes'
 import { analiseProducaoRoutes } from './modules/pcp/analise-producao/analise-producao.routes'
 import { mapaCustoRoutes } from './modules/pcp/mapa-custo/mapa-custo.routes'
 import { analiseGerencialRoutes } from './modules/pcp/analise-gerencial/analise-gerencial.routes'
+import { gerencialRoutes } from './modules/gerencial/gerencial.routes'
 import { firebaseAuthAdapter } from './middleware/firebase-auth-adapter'
 import { ordemProducaoRoutes } from './modules/ordem-producao/ordem-producao.routes'
 import { variacoesEntregaRoutes } from './modules/ordem-producao/variacoes-entrega.routes'
@@ -601,6 +602,7 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   // moduloGuard PCP) → GET/POST /api/pcp/alteracoes-op-pendentes...
   await app.register(alteracaoOpPendenteRoutes, { prefix: '/api/pcp' })
   await app.register(analiseGerencialRoutes, { prefix: '/api/pcp' })
+  await app.register(gerencialRoutes, { prefix: '/api/gerencial' })
   // Histórico/correção de leituras de contador (perfil PCP/supervisor) —
   // spec checkout-contagem-por-contador, tasks 4.1–4.3.
   await app.register(contadorPcpRoutes, { prefix: '/api/pcp' })
