@@ -19,6 +19,13 @@ import {
 import type { ParamsOrcamento, ResultadoOrcamento } from '../orcamento-grafico-calculo.service'
 import { calcularPlano } from '../plano-calculo.service'
 import { papelPorSuporteEGramatura } from '../papel-do-plano'
+import {
+  chapasDeMatriz,
+  coresDaMaquinaPeloNome,
+  entradasDaImpressao,
+  formatoAbertoDaPeca,
+  type CorParaChapas,
+} from '../custos-complementares'
 import { areaImpressaDoItem, naturezaDoMaterial, unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
 import { consumosDosMateriaisDoPlano, idsDeMateriaisDosAcabamentos, type CadastroMaterialPlano } from './materiais-do-plano'
 import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
@@ -123,6 +130,31 @@ async function aproveitamentoManualDoItem(empresaId: string, itemId: string): Pr
   }
 }
 
+/**
+ * Entradas da impressão do plano único: cores + vernizes feitos na própria máquina (atividade de verniz
+ * sem centro próprio) ÷ unidades da máquina. Máquina com fator de operação no cadastro mantém o cadastro
+ * (retorna 1). Falha de leitura = 1. Multi-tenant por `empresaId`.
+ */
+async function entradasDoPlanoUnico(empresaId: string, maquinaId: string | null, nCores: number, acabamentosRicos: unknown): Promise<number> {
+  if (!maquinaId || !(nCores > 0)) return 1
+  try {
+    const maq = await prisma.centroProducao.findFirst({
+      where: { id: maquinaId, empresaId },
+      select: { descricao: true, fatorOperacaoImpressao: true },
+    })
+    if (!maq || Number(maq.fatorOperacaoImpressao ?? 0) > 0) return 1
+    const ids = idsDeAcabamentos(acabamentosRicos)
+    const vernizes = ids.length
+      ? await prisma.acabamentoGrafico.count({
+          where: { empresaId, id: { in: ids }, centroProducaoId: null, nome: { startsWith: 'Verniz', mode: 'insensitive' } },
+        })
+      : 0
+    return entradasDaImpressao(nCores, vernizes, coresDaMaquinaPeloNome(maq.descricao))
+  } catch {
+    return 1
+  }
+}
+
 /** Tipos de Plano do item + atividades do produto (item de vários planos). */
 export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ tipos: TipoPlanoEntrada[]; atividadesProduto: string[] }> {
   const item = await prisma.itemOrcamentoGrafico.findFirst({
@@ -133,6 +165,7 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
       tipoPlanoId: true, processoImpressao: true, coberturaTintaTexto: true, resultadoCalculo: true,
       formatoAbertoLarguraMm: true, formatoAbertoAlturaMm: true,
       montagemLinhas: true, montagemColunas: true,
+      numCores: true, medidas: true, abaColaMm: true, abaFechamentoMm: true,
     },
   })
   // aproveitamento_manual não está no client tipado: lido por SQL (isolado por empresa).
@@ -170,8 +203,21 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
         altura: num(item.formatoCorteAlturaMm),
       }))?.id ??
       null
-    const abertoL = num(item.formatoAbertoLarguraMm) ?? num(planif?.larguraMm)
-    const abertoA = num(item.formatoAbertoAlturaMm) ?? num(planif?.alturaMm)
+    // Formato (A): o digitado no item; senão a peça aberta pelas medidas (como no sistema de referência);
+    // senão a planificação do cálculo.
+    const med = (item.medidas ?? {}) as Record<string, unknown>
+    const peca = formatoAbertoDaPeca({
+      L: num(med.L ?? med.largura),
+      A: num(med.A ?? med.altura),
+      P: num(med.P),
+      abaColaMm: num(item.abaColaMm),
+      abaFechamentoMm: num(item.abaFechamentoMm),
+    })
+    const abertoL = num(item.formatoAbertoLarguraMm) ?? peca?.largura ?? num(planif?.larguraMm)
+    const abertoA = num(item.formatoAbertoAlturaMm) ?? peca?.altura ?? num(planif?.alturaMm)
+    // Cores impressas: as do item (a Escala gravada como uma linha vale 4); entradas pela máquina.
+    const nCores = (num(item.numCores) ?? 0) > 0 ? Number(item.numCores) : chapasDeMatriz(cores as CorParaChapas[]) || cores.length
+    const entradas = await entradasDoPlanoUnico(empresaId, item.maquinaId, nCores, item.acabamentosRicos)
     return {
       atividadesProduto: [],
       tipos: [
@@ -194,12 +240,13 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
           capa: { suporteId: papelDoItem, gramatura: num(item.gramatura) },
           impressao: cores.length > 0
             ? {
-                cores: `${cores.length}x0`,
+                cores: `${nCores}x0`,
                 processoImpressao: item.processoImpressao ?? null,
                 coberturaTinta: item.coberturaTintaTexto ?? null,
                 maquinaId: item.maquinaId,
                 numCores: cores.length,
                 tintas: cores,
+                ...(entradas > 1 ? { entradas } : {}),
               }
             : null,
           // Microondulado do item de plano único (combo "Microondulado" da tela do item).

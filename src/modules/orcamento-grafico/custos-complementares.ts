@@ -62,6 +62,48 @@ export function areaImpressaPecaMm2(m: {
   return P * (2 * L + 2 * A + aba) + 2 * (L * (A + fec) + 2 * A * (A / 2 + fec))
 }
 
+/**
+ * Formato aberto da peça (Formato (A) do plano), o retângulo que contém a planificação:
+ *  - peça plana: L × A;
+ *  - cartucho: (2L + 2A + aba de cola) × (P + 2 × (A + aba de fechamento)).
+ * Conferido no cálculo 15308 (280 × 1 × 560, abas 1/1 → 563 × 564). Sem medidas → null.
+ */
+export function formatoAbertoDaPeca(m: {
+  L?: number | null
+  A?: number | null
+  P?: number | null
+  abaColaMm?: number | null
+  abaFechamentoMm?: number | null
+}): { largura: number; altura: number } | null {
+  const L = Number(m.L)
+  const A = Number(m.A)
+  if (!(L > 0) || !(A > 0)) return null
+  const P = Number(m.P)
+  if (!(P > 0)) return { largura: L, altura: A }
+  const aba = Number(m.abaColaMm) > 0 ? Number(m.abaColaMm) : 0
+  const fec = Number(m.abaFechamentoMm) > 0 ? Number(m.abaFechamentoMm) : 0
+  return { largura: 2 * L + 2 * A + aba, altura: P + 2 * (A + fec) }
+}
+
+/** Nº de cores (unidades) da máquina pelo nome do cadastro ("Heidelberg SM 2cores" → 2). Sem número → null. */
+export function coresDaMaquinaPeloNome(descricao: string | null | undefined): number | null {
+  const m = /(\d+)\s*cores?\b/i.exec(String(descricao ?? ''))
+  const n = m ? Number(m[1]) : 0
+  return n > 0 ? n : null
+}
+
+/**
+ * Entradas (passadas) da folha na máquina, como no sistema de referência: cores impressas mais o
+ * verniz feito na própria máquina, divididas pelas unidades da máquina, arredondando para cima
+ * (4 cores + verniz numa máquina de 2 cores = 3 entradas). Sem nº de cores da máquina → 1.
+ */
+export function entradasDaImpressao(cores: number, vernizesNaMaquina: number, coresMaquina: number | null | undefined): number {
+  const total = Math.max(0, Math.round(cores)) + Math.max(0, Math.round(vernizesNaMaquina))
+  const unidades = Number(coresMaquina)
+  if (!(unidades > 0) || total <= 0) return 1
+  return Math.max(1, Math.ceil(total / unidades))
+}
+
 /** Nome normalizado para casar acondicionamento × material do cadastro. */
 export function normalizarNome(s: string | null | undefined): string {
   return (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()

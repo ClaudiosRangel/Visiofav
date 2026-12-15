@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { creditoIpiDoSuporte, custoBaseDoPreco, encargoFinanceiroDaProducao } from './margem-base'
 import { formarLinhaTiragem } from './hierarquia/tiragens-item-puro'
-import { areaImpressaPecaMm2 } from './custos-complementares'
+import { areaImpressaPecaMm2, coresDaMaquinaPeloNome, entradasDaImpressao, formatoAbertoDaPeca } from './custos-complementares'
 import { calcularConsumoTinta } from './consumo-tinta'
 import { aplicarPapelAvulsoDigitado } from './papel-avulso'
 
@@ -65,6 +65,16 @@ describe('pré-cálculo 15388 — tinta Escala 50% pela área da peça (280 x 1 
     })
     expect(r.consumoTotalKg).toBeCloseTo(20.967, 2)
     expect(r.custo).toBeCloseTo(922.57, 1)
+  })
+  it('Formato (A) da peça aberta 563 × 564 e 3 entradas na SM 2 cores (4 cores + verniz)', () => {
+    expect(formatoAbertoDaPeca({ L: 280, A: 1, P: 560, abaColaMm: 1, abaFechamentoMm: 1 })).toEqual({ largura: 563, altura: 564 })
+    expect(formatoAbertoDaPeca({ L: 300, A: 200 })).toEqual({ largura: 300, altura: 200 })
+    expect(coresDaMaquinaPeloNome('Heidelberg SM 2cores')).toBe(2)
+    expect(coresDaMaquinaPeloNome('KBA Rapida 75 6 cores')).toBe(6)
+    expect(coresDaMaquinaPeloNome('Roland')).toBeNull()
+    expect(entradasDaImpressao(4, 1, 2)).toBe(3)
+    expect(entradasDaImpressao(5, 0, 6)).toBe(1)
+    expect(entradasDaImpressao(4, 1, null)).toBe(1)
   })
   it('papel digitado sem cadastro vira papel avulso com o preço manual', () => {
     const body: Parameters<typeof aplicarPapelAvulsoDigitado>[0] = { papelDescricao: 'Stora Trambrite HS New 245', precoKg: 8.549 }
