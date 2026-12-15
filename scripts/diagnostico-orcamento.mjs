@@ -57,6 +57,22 @@ await q('suportesItem', `SELECT * FROM suporte_grafico WHERE empresa_id=$1 AND i
 // Papéis provisórios (NC) criados recentemente: mostra se o "avulso" virou cadastro.
 await q('papeisProvisorios', `SELECT id, descricao, gramatura, preco_unitario, suporte_id, provisorio, criado_em FROM preco_materia_prima WHERE empresa_id=$1 AND provisorio = true ORDER BY criado_em DESC LIMIT 30`, [EMPRESA])
 
+// Centros de produção citados (máquina do item/folhas e centros escolhidos nas atividades) + atividades.
+const centroIds = new Set()
+const acabIds = new Set()
+for (const r of Array.isArray(out.itens) ? out.itens : []) {
+  if (r.maquina_id) centroIds.add(r.maquina_id)
+  for (const a of Array.isArray(r.acabamentos_ricos) ? r.acabamentos_ricos : []) if (a?.acabamentoId) acabIds.add(a.acabamentoId)
+}
+for (const f of Array.isArray(out.folhas) ? out.folhas : []) for (const i of Array.isArray(f.impressao) ? f.impressao : []) if (i?.maquinaId) centroIds.add(i.maquinaId)
+for (const a of Array.isArray(out.atividadesFolha) ? out.atividadesFolha : []) {
+  if (a.detalhes?.centroProducaoId) centroIds.add(a.detalhes.centroProducaoId)
+  if (a.acabamento_id) acabIds.add(a.acabamento_id)
+}
+await q('acabamentos', `SELECT id, codigo, nome, natureza_custo, centro_producao_id, producao_hora, custo_hora, unidade_base FROM acabamento_grafico WHERE empresa_id=$1 AND id = ANY($2)`, [EMPRESA, [...acabIds]])
+for (const a of Array.isArray(out.acabamentos) ? out.acabamentos : []) if (a.centro_producao_id) centroIds.add(a.centro_producao_id)
+await q('centros', `SELECT id, codigo, descricao, custo_hora, velocidade, unidade_velocidade, producao_por_tiragem, preco_matriz, status FROM centro_producao WHERE empresa_id=$1 AND id = ANY($2)`, [EMPRESA, [...centroIds]])
+
 await q('tabelasMargem', `SELECT * FROM tabela_margem WHERE empresa_id=$1`, [EMPRESA])
 await q('tributacoes', `SELECT * FROM tributacao_grafica WHERE empresa_id=$1`, [EMPRESA])
 await q('parametrosOrc', `SELECT chave, valor FROM parametro WHERE empresa_id=$1 AND chave LIKE 'orc.%'`, [EMPRESA])

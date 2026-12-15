@@ -816,6 +816,14 @@ export async function calcularFolhas(
       linhas: inputBase.montagemLinhas,
       colunas: inputBase.montagemColunas,
     })
+    // Itens fixos que o motor somou no MD (chapas, caixas, itens diversos): a lista para a estrutura de
+    // custo e o relatório (antes só o item sem Planos do Cálculo mostrava; aqui o valor entrava sem linha).
+    if (params.itensDiversos && params.itensDiversos.length > 0) {
+      ;(resultado as unknown as Record<string, unknown>).itensDiversosDetalhe = params.itensDiversos.map((i) => ({
+        descricao: i.descricao,
+        valor: Math.round(Number(i.valor) * 100) / 100,
+      }))
+    }
     if (!imprime) resultado = semImpressao(resultado)
     resultado = somarMateriaisDasAtividades(resultado, params, daFolha, materiaisCadastro)
     resultado = somarMateriaisDoTipoDePlano(resultado, params, comProduto, base, materiaisPlano, jaNoItem)
