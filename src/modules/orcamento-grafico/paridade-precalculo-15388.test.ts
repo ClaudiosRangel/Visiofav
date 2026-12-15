@@ -109,6 +109,24 @@ describe('pré-cálculo 15388 — tinta Escala 50% pela área da peça (280 x 1 
     expect(semDescricao.precoKgManual).toBeUndefined()
   })
 })
+describe('pré-cálculo 15821 — tinta do plano Cartão pelo Formato (A) 501 × 304', () => {
+  it('Preto 15%: 0,20 kg + 0,49 kg = R$ 14,32 em 10.000 (tiragem × área da peça do plano)', () => {
+    const r = calcularConsumoTinta({
+      coefSuporte: 1.5,
+      fatorProcesso: 0.5,
+      areaM2: (10000 * 501 * 304) / 1_000_000,
+      lados: 1,
+      cobertura: 0.15,
+      densidade: 1,
+      cores: 1,
+      ocorrencias: 1,
+      precoKg: 20.9,
+      partidaConsumoKg: 0.2,
+    })
+    expect(r.consumoTotalKg).toBeCloseTo(0.685, 2)
+    expect(r.custo).toBeCloseTo(14.32, 1)
+  })
+})
 describe('pré-cálculo 15821 (cartão + micro, 10.000 un)', () => {
   it('crédito de IPI dos dois suportes 157,32 e custo base 9.590,33', () => {
     const credito = creditoIpiDoSuporte(2652.4 + 2748.9, 3)

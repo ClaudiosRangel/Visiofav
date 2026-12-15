@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
-import { aparaCalculada, chapasDaImpressao, consumoDoMaterial } from './atividade-plano'
+import { aparaCalculada, avisoDeApara, chapasDaImpressao, consumoDoMaterial } from './atividade-plano'
+
+describe('avisoDeApara (como no sistema de referência)', () => {
+  it('plano Cartão 559 x 715 numa folha 1000 x 585 → apara 31,7% acima de 25% dá aviso', () => {
+    const apara = aparaCalculada(559, 715, 1, 1000, 585)
+    expect(apara).toBe(31.68)
+    expect(avisoDeApara('Cartão', apara)).toBe(
+      'O volume de apara (31,7%) do plano Cartão é superior a 25%. Verifique a possibilidade de alterar o formato original ou usar um formato especial de papel.',
+    )
+  })
+  it('apara 10,72% (cálculo 15821, 3 × 501 x 304 em 575 x 890) não dá aviso; limite configurável', () => {
+    const apara = aparaCalculada(501, 304, 3, 575, 890)
+    expect(apara).toBe(10.72)
+    expect(avisoDeApara('Cartão', apara)).toBeNull()
+    expect(avisoDeApara('Cartão', apara, 10)).not.toBeNull()
+    expect(avisoDeApara('Cartão', null)).toBeNull()
+  })
+})
 
 describe('aparaCalculada', () => {
   it('1 − área útil × peças ÷ área da folha', () => {

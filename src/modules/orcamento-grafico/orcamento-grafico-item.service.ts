@@ -175,6 +175,8 @@ export interface ItemOrcamentoInput {
   conteudoVolume?: number | null
   /** true no cálculo de um plano de item com vários planos (medidas do produto ≠ peça do plano). */
   ignorarAreaPecaTinta?: boolean
+  /** Área da peça do plano (mm², Formato (A) do plano) para a tinta: tiragem × área da peça. Vale sobre as medidas. */
+  areaPecaTintaMm2?: number | null
   /** Abas do produto (mm) — entram na área impressa da peça (consumo de tinta). */
   abaColaMm?: number | null
   abaFechamentoMm?: number | null
@@ -1106,14 +1108,18 @@ export function rotularImpressaoComMaquina(resultado: ResultadoOrcamento, params
 function ajustarTinta(params: ParamsOrcamento, input: ItemOrcamentoInput): void {
   if (!(Number(params.coefTintaSuporte) > 0)) return
   // Plano de item com vários planos: as medidas são do produto inteiro, não da peça do plano.
+  // Peça do plano informada (Formato (A) do plano no Editor) vale sobre as medidas do produto.
   const m = (input.ignorarAreaPecaTinta ? {} : input.medidas ?? {}) as Record<string, number>
-  const areaPeca = areaImpressaPecaMm2({
-    L: m.L ?? m.largura,
-    A: m.A ?? m.altura,
-    P: m.P,
-    abaColaMm: input.abaColaMm,
-    abaFechamentoMm: input.abaFechamentoMm,
-  })
+  const areaPeca =
+    Number(input.areaPecaTintaMm2) > 0
+      ? Number(input.areaPecaTintaMm2)
+      : areaImpressaPecaMm2({
+          L: m.L ?? m.largura,
+          A: m.A ?? m.altura,
+          P: m.P,
+          abaColaMm: input.abaColaMm,
+          abaFechamentoMm: input.abaFechamentoMm,
+        })
   // O motor usa a área das folhas brutas; para valer a área da peça sem mexer no motor, o
   // coeficiente do suporte é escalado pela razão (área da peça × tiragem) ÷ (área das folhas).
   // As folhas brutas são as mesmas que o motor vai calcular (aproveitamento informado + quebra).
@@ -1304,6 +1310,12 @@ export interface PlanoCalculoInput {
    * do produto, então a tinta usa a área da peça pelas medidas do item (tiragem × área aberta).
    */
   usarAreaPecaDoItem?: boolean
+  /**
+   * Formato (A) do plano (peça aberta, mm) do item de vários planos: a tinta usa tiragem × essa área,
+   * como no sistema de referência (cálculo 15821: Cartão 501 × 304, Preto 15% → 0,49 kg em 10.000).
+   */
+  formatoPecaLarguraMm?: number | null
+  formatoPecaAlturaMm?: number | null
 }
 
 /**
@@ -1365,6 +1377,10 @@ export async function montarParamsDoPlano(
     // A área de tinta pela peça usa as medidas do produto; num plano elas não são a peça do plano
     // (exceto no plano implícito do item de plano único, em que a peça é o próprio produto).
     ignorarAreaPecaTinta: plano.usarAreaPecaDoItem !== true,
+    areaPecaTintaMm2:
+      plano.usarAreaPecaDoItem !== true && Number(plano.formatoPecaLarguraMm) > 0 && Number(plano.formatoPecaAlturaMm) > 0
+        ? Number(plano.formatoPecaLarguraMm) * Number(plano.formatoPecaAlturaMm)
+        : null,
   }
 
   // `suporteProducaoId` do plano é deliberadamente IGNORADO aqui: o custo do

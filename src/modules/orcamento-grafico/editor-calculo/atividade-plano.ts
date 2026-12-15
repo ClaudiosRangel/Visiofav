@@ -30,6 +30,21 @@ export function aparaCalculada(
   return r2((1 - util / folha) * 100)
 }
 
+/** Limite padrão de apara (%) acima do qual o plano recebe aviso (parâmetro `orc.limiteAparaPerc`). */
+export const LIMITE_APARA_PADRAO = 25
+
+/**
+ * Aviso de apara alta, como no sistema de referência: apara do plano acima do limite → texto do aviso;
+ * senão null. Ex.: "O volume de apara (31,7%) do plano Cartão é superior a 25%. ...".
+ */
+export function avisoDeApara(nomePlano: string, apara: number | null | undefined, limite: number = LIMITE_APARA_PADRAO): string | null {
+  const a = Number(apara)
+  const l = Number(limite) > 0 ? Number(limite) : LIMITE_APARA_PADRAO
+  if (!Number.isFinite(a) || !(a > l)) return null
+  const pct = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+  return `O volume de apara (${pct(a)}%) do plano ${nomePlano} é superior a ${pct(l)}%. Verifique a possibilidade de alterar o formato original ou usar um formato especial de papel.`
+}
+
 /**
  * Chapas da impressão = quantidade × jogos. Quantidade vazia = número de cores (a Escala conta 4);
  * jogos vazio = 1. Retorna 0 sem cores e sem quantidade informada.

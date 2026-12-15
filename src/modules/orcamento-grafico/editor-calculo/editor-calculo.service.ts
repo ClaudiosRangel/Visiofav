@@ -24,7 +24,7 @@ import { chapasDeMatriz, formatoAbertoDaPeca, type CorParaChapas } from '../cust
 import { areaImpressaDoItem, naturezaDoMaterial, unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
 import { consumosDosMateriaisDoPlano, idsDeMateriaisDosAcabamentos, type CadastroMaterialPlano } from './materiais-do-plano'
 import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
-import { aparaCalculada, consumoDoMaterial, type UnidadeMaterial } from './atividade-plano'
+import { aparaCalculada, avisoDeApara, consumoDoMaterial, LIMITE_APARA_PADRAO, type UnidadeMaterial } from './atividade-plano'
 import {
   CAMPOS_GERADOS,
   classeDaAtividade,
@@ -826,6 +826,9 @@ export async function calcularFolhas(
       maquinaId: imp?.maquinaId ?? null,
       // Plano único (sem planos e uma só capa): a peça é o produto → tinta pela área da peça × tiragem.
       usarAreaPecaDoItem: planos.length === 0 && f.planoId === null && f.papel === 'CAPA' && capasSemPlano === 1,
+      // Item de vários planos: a peça do plano é o Formato (A) da folha (tinta = tiragem × área da peça).
+      formatoPecaLarguraMm: num(f.formatoLarguraMm),
+      formatoPecaAlturaMm: num(f.formatoAlturaMm),
       acabamentosRicos: acabamentosDaFolha(base, comProduto, {
         quantidade: input.quantidade,
         aproveitamento: (num(input.aproveitamentoManual) ?? 0) > 0 ? Number(input.aproveitamentoManual) : null,
@@ -934,6 +937,23 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
   const suportes = suporteIds.length
     ? new Map((await prisma.precoMateriaPrima.findMany({ where: { empresaId, id: { in: suporteIds } }, select: { id: true, descricao: true } })).map((p) => [p.id, p.descricao]))
     : new Map<string, string>()
+  // Limite de apara para o aviso (parâmetro da empresa; padrão 25%).
+  let limiteApara = LIMITE_APARA_PADRAO
+  try {
+    const p = await prisma.parametro.findFirst({ where: { empresaId, chave: 'orc.limiteAparaPerc' }, select: { valor: true } })
+    const v = Number(String(p?.valor ?? '').replace(',', '.'))
+    if (Number.isFinite(v) && v > 0) limiteApara = v
+  } catch {
+    /* segue com o padrão */
+  }
+  const aparaDaFolha = (f: (typeof folhas)[number]) =>
+    aparaCalculada(
+      f.formatoLarguraMm,
+      f.formatoAlturaMm,
+      f.aproveitamento ?? (f.resultadoCalculo as { encaixe?: { aproveitamento?: unknown } } | null)?.encaixe?.aproveitamento,
+      f.formatoFolhaLarguraMm,
+      f.formatoFolhaAlturaMm,
+    )
   return {
     item: {
       id: item.id,
@@ -973,14 +993,9 @@ export async function montarVisaoEditor(empresaId: string, orcamentoId: string, 
       quebraFixa: num(f.quebraFixa),
       quebraVariavel: num(f.quebraVariavel),
       apara: num(f.apara),
-      // Apara informativa: 1 − (formato A × peças por folha) ÷ formato C.
-      aparaCalculada: aparaCalculada(
-        f.formatoLarguraMm,
-        f.formatoAlturaMm,
-        f.aproveitamento ?? (f.resultadoCalculo as { encaixe?: { aproveitamento?: unknown } } | null)?.encaixe?.aproveitamento,
-        f.formatoFolhaLarguraMm,
-        f.formatoFolhaAlturaMm,
-      ),
+      // Apara informativa: 1 − (formato A × peças por folha) ÷ formato C; aviso acima do limite (padrão 25%).
+      aparaCalculada: aparaDaFolha(f),
+      avisoApara: f.papel === 'MICRO' ? null : avisoDeApara(f.nome, aparaDaFolha(f), limiteApara),
       custoTotal: num(f.custoTotal),
       // O que a impressão do plano usou (tiragem, produção/hora da faixa, acerto e produção em minutos).
       impressaoCalculada: (f.resultadoCalculo as { impressaoCalculada?: unknown } | null)?.impressaoCalculada ?? null,
