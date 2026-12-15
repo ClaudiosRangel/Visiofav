@@ -8,11 +8,11 @@ const EMPRESA = '75848e24-742e-461d-b913-1642c5b83ae9'
 const NOME = 'ICMS + IPI'
 const apply = process.argv.includes('--apply')
 
-if (!process.env.DATABASE_URL) {
+if (!(process.env.DATABASE_URL || process.env.DATABASE_URL_PROD)) {
   console.error('Defina DATABASE_URL no ambiente.')
   process.exit(1)
 }
-const c = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL || process.env.DATABASE_URL_PROD, ssl: { rejectUnauthorized: false } })
 await c.connect()
 const antes = await c.query(
   `SELECT id, nome, aliquota_imposto, pis_cofins_percent, flag_cred_ipi FROM tributacao_grafica WHERE empresa_id=$1 AND nome=$2`,

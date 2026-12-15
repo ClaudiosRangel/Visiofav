@@ -1256,6 +1256,11 @@ export interface PlanoCalculoInput {
   // Montagem do plano (linhas × colunas) → aproveitamento EXATO (poses/folha).
   montagemLinhas?: number | null
   montagemColunas?: number | null
+  /**
+   * Plano implícito do item de plano único (folha do Editor sem plano próprio): a peça do plano é a
+   * do produto, então a tinta usa a área da peça pelas medidas do item (tiragem × área aberta).
+   */
+  usarAreaPecaDoItem?: boolean
 }
 
 /**
@@ -1314,8 +1319,9 @@ export async function montarParamsDoPlano(
     formatoCorteLarguraMm: plano.formatoLarguraMm ?? itemBase.formatoCorteLarguraMm,
     formatoCorteAlturaMm: plano.formatoAlturaMm ?? itemBase.formatoCorteAlturaMm,
 
-    // A área de tinta pela peça usa as medidas do produto; num plano elas não são a peça do plano.
-    ignorarAreaPecaTinta: true,
+    // A área de tinta pela peça usa as medidas do produto; num plano elas não são a peça do plano
+    // (exceto no plano implícito do item de plano único, em que a peça é o próprio produto).
+    ignorarAreaPecaTinta: plano.usarAreaPecaDoItem !== true,
   }
 
   // `suporteProducaoId` do plano é deliberadamente IGNORADO aqui: o custo do

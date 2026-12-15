@@ -11,7 +11,7 @@ if (NUMEROS.length === 0) {
   console.error('Informe o(s) número(s) do orçamento. Ex.: node scripts/diagnostico-orcamento.mjs 44')
   process.exit(1)
 }
-const url = process.env.DATABASE_URL
+const url = process.env.DATABASE_URL || process.env.DATABASE_URL_PROD
 if (!url) {
   console.error('Defina DATABASE_URL no ambiente.')
   process.exit(1)

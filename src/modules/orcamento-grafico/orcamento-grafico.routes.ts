@@ -28,6 +28,7 @@ async function bloqueioFormatoDoOrcamento(
   return erros.length ? erros.join(' ') : null
 }
 import { atualizarReformaDoOrcamento } from './reforma-tributaria-orcamento.service'
+import { aplicarPapelAvulsoDigitado } from './papel-avulso'
 import { exigirEtapasConcluidasParaLiberarPedidoVenda } from './fluxo-operacao/fluxo-pedido.service'
 import { FluxoOperacaoError } from './fluxo-operacao/fluxo-operacao.motor'
 import {
@@ -634,6 +635,8 @@ type ItemOrcamentoBody = z.infer<typeof itemOrcamentoBodySchema>
  * aqui — são apenas persistidos nas colunas do item pela rota.
  */
 function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemOrcamentoInput {
+  aplicarPapelAvulsoDigitado(body)
+  if (Number(body.precoKgManual ?? 0) > 0 && !(Number(body.precoKgPapel ?? 0) > 0)) body.precoKgPapel = body.precoKgManual!
   return {
     orcamentoId,
     tipoEmbalagemId: body.tipoEmbalagemId,
@@ -802,6 +805,7 @@ async function preservarEngenhariaDoItem(body: ItemOrcamentoBody, itemId: string
       /* coluna ainda não criada: segue pelo cadastro */
     }
   }
+  aplicarPapelAvulsoDigitado(body)
   if (body.precoKgManual != null && body.precoKgManual > 0) {
     body.precoKgPapel = body.precoKgManual
     body.precoKg = body.precoKgManual
@@ -6523,6 +6527,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       },
       { timeout: 30000, maxWait: 10000 },
     )
+    // Preço do papel digitado (inclui papel avulso) gravado no item: vale nos recálculos e no Editor.
+    await gravarPrecoPapelManual(item.id, user.empresaId, body)
 
     await reconsolidarOrcamento(id, user.empresaId)
 

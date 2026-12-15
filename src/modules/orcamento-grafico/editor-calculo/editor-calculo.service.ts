@@ -759,6 +759,7 @@ export async function calcularFolhas(
   const jaNoItem = materiaisPlano.size > 0 ? await materiaisJaCobradosNoItem(empresaId, itemId) : new Set<string>()
 
   const produto = atividades.filter((a) => a.folhaId === null)
+  const capasSemPlano = folhas.filter((x) => x.planoId === null && x.papel === 'CAPA').length
   const saida: FolhaCalculada[] = []
   for (const f of folhas) {
     const opcoes = (f.opcoes ?? {}) as OpcoesFolha
@@ -803,6 +804,8 @@ export async function calcularFolhas(
       numCores: tintas.length,
       cores: tintas,
       maquinaId: imp?.maquinaId ?? null,
+      // Plano único (sem planos e uma só capa): a peça é o produto → tinta pela área da peça × tiragem.
+      usarAreaPecaDoItem: planos.length === 0 && f.planoId === null && f.papel === 'CAPA' && capasSemPlano === 1,
       acabamentosRicos: acabamentosDaFolha(base, comProduto, {
         quantidade: input.quantidade,
         aproveitamento: (num(input.aproveitamentoManual) ?? 0) > 0 ? Number(input.aproveitamentoManual) : null,

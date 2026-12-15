@@ -8,6 +8,9 @@
 import { describe, expect, it } from 'vitest'
 import { creditoIpiDoSuporte, custoBaseDoPreco, encargoFinanceiroDaProducao } from './margem-base'
 import { formarLinhaTiragem } from './hierarquia/tiragens-item-puro'
+import { areaImpressaPecaMm2 } from './custos-complementares'
+import { calcularConsumoTinta } from './consumo-tinta'
+import { aplicarPapelAvulsoDigitado } from './papel-avulso'
 
 describe('pré-cálculo 15388 (60.000 un)', () => {
   const md = 23960.41
@@ -45,6 +48,36 @@ describe('pré-cálculo 15388 (60.000 un)', () => {
   })
 })
 
+describe('pré-cálculo 15388 — tinta Escala 50% pela área da peça (280 x 1 x 560, abas 1)', () => {
+  it('0,80 kg de partida + 20,17 kg = R$ 922,57 (tiragem × área aberta, não a folha)', () => {
+    const areaPeca = areaImpressaPecaMm2({ L: 280, A: 1, P: 560, abaColaMm: 1, abaFechamentoMm: 1 })!
+    const r = calcularConsumoTinta({
+      coefSuporte: 1.5,
+      fatorProcesso: 0.5,
+      areaM2: (60000 * areaPeca) / 1_000_000,
+      lados: 1,
+      cobertura: 0.5,
+      densidade: 1,
+      cores: 4,
+      ocorrencias: 1,
+      precoKg: 44,
+      partidaConsumoKg: 0.2,
+    })
+    expect(r.consumoTotalKg).toBeCloseTo(20.967, 2)
+    expect(r.custo).toBeCloseTo(922.57, 1)
+  })
+  it('papel digitado sem cadastro vira papel avulso com o preço manual', () => {
+    const body: Parameters<typeof aplicarPapelAvulsoDigitado>[0] = { papelDescricao: 'Stora Trambrite HS New 245', precoKg: 8.549 }
+    aplicarPapelAvulsoDigitado(body)
+    expect(body.precoKgManual).toBe(8.549)
+    const cadastrado: Parameters<typeof aplicarPapelAvulsoDigitado>[0] = { papelId: 'x', papelDescricao: 'P', precoKg: 8.549 }
+    aplicarPapelAvulsoDigitado(cadastrado)
+    expect(cadastrado.precoKgManual).toBeUndefined()
+    const semDescricao: Parameters<typeof aplicarPapelAvulsoDigitado>[0] = { precoKg: 4.5 }
+    aplicarPapelAvulsoDigitado(semDescricao)
+    expect(semDescricao.precoKgManual).toBeUndefined()
+  })
+})
 describe('pré-cálculo 15821 (cartão + micro, 10.000 un)', () => {
   it('crédito de IPI dos dois suportes 157,32 e custo base 9.590,33', () => {
     const credito = creditoIpiDoSuporte(2652.4 + 2748.9, 3)
