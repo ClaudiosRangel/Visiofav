@@ -30,7 +30,14 @@ import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
 import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
 import { chapasDaImpressao } from './editor-calculo/atividade-plano'
 import { percentualComissaoDoOrcamento } from '../comissao-agentes/comissao-agentes.service'
-import { margemComTributacao, type MargemBase } from './margem-base'
+import {
+  COEF_TINTA_PAPEL_AVULSO,
+  CREDITO_IPI_SUPORTE_PADRAO,
+  creditoIpiDoSuporte,
+  encargoFinanceiroDaProducao,
+  margemComTributacao,
+  type MargemBase,
+} from './margem-base'
 import { folhasPorHoraDeMetros, lerFaixas, producaoPorFaixa } from './producao-maquina'
 import {
   calcularOrcamentoGrafico,
@@ -195,6 +202,8 @@ export interface ItemOrcamentoInput {
   tributacao?: string | null
   /** Preço do papel digitado no item (R$/kg). Vale sobre o cadastro na folha da capa do Editor. */
   precoKgPapelManual?: number | null
+  /** Papel avulso: descrição e preço digitados, sem papel do cadastro (como o "não cadastrado" da referência). */
+  papelAvulso?: boolean
 
   /**
    * Override de margem por orçamento (B9 Fase 2 — Fechamento editável). Quando
@@ -517,27 +526,94 @@ export async function resolverMargemBase(
   } catch {
     tabela = null
   }
-  let tributacao: { aliquotaImposto: unknown; pisCofinsPercent: unknown } | null = null
-  try {
-    const nome = tributacaoNome?.trim()
-    if (nome) {
-      tributacao = await prisma.tributacaoGrafica.findFirst({
-        where: { empresaId, ativo: true, nome: { equals: nome, mode: 'insensitive' } },
-        select: { aliquotaImposto: true, pisCofinsPercent: true },
-      })
-    }
-    if (!tributacao) {
-      const ativas = await prisma.tributacaoGrafica.findMany({
-        where: { empresaId, ativo: true },
-        select: { aliquotaImposto: true, pisCofinsPercent: true },
-        take: 2,
-      })
-      if (Array.isArray(ativas) && ativas.length === 1) tributacao = ativas[0]
-    }
-  } catch {
-    tributacao = null
-  }
+  const tributacao = await resolverTributacaoDoItem(empresaId, tributacaoNome)
   return margemComTributacao(tabela, tributacao)
+}
+
+export interface TributacaoDoItem {
+  aliquotaImposto: unknown
+  pisCofinsPercent: unknown
+  flagCredIpi: boolean
+}
+
+/**
+ * Tributação do item: a informada (por nome) ou, se a empresa tiver UMA tributação ativa, essa.
+ * Falha de leitura (ex.: mock sem o model) = sem tributação. Multi-tenant.
+ */
+export async function resolverTributacaoDoItem(empresaId: string, tributacaoNome: string | null): Promise<TributacaoDoItem | null> {
+  try {
+    const select = { aliquotaImposto: true, pisCofinsPercent: true, flagCredIpi: true } as const
+    const nome = tributacaoNome?.trim()
+    let t = nome
+      ? await prisma.tributacaoGrafica.findFirst({ where: { empresaId, ativo: true, nome: { equals: nome, mode: 'insensitive' } }, select })
+      : null
+    if (!t) {
+      const ativas = await prisma.tributacaoGrafica.findMany({ where: { empresaId, ativo: true }, select, take: 2 })
+      if (Array.isArray(ativas) && ativas.length === 1) t = ativas[0]
+    }
+    return t ? { aliquotaImposto: t.aliquotaImposto, pisCofinsPercent: t.pisCofinsPercent, flagCredIpi: t.flagCredIpi === true } : null
+  } catch {
+    return null
+  }
+}
+
+/** Lê um parâmetro numérico `orc.*` da empresa. Ausente/ilegível = null. */
+async function parametroNumerico(empresaId: string, chave: string): Promise<number | null> {
+  try {
+    const p = await prisma.parametro.findFirst({ where: { empresaId, chave }, select: { valor: true } })
+    if (!p) return null
+    const v = Number(String(p.valor).replace(',', '.'))
+    return Number.isFinite(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Crédito de IPI do suporte e encargo financeiro da produção, como no sistema de referência:
+ *  - encargo (%) = juros bancários ao mês × prazo médio de produção (dias) ÷ 30, sobre o custo líquido
+ *    dos créditos (parâmetros `orc.jurosBancariosMes` e `orc.prazoMedioProducaoDias`);
+ *  - crédito de IPI = custo do suporte × alíquota ÷ (100 + alíquota) (o IPI vem "por dentro" do preço),
+ *    só quando a tributação do item credita IPI; alíquota do papel no cadastro, senão
+ *    `orc.creditoIpiSuportePerc` (padrão 3).
+ * O motor faz custoTotal = CProd − créditos + CProd × encargo; para dar (CProd − crédito) × (1 + encargo)
+ * o crédito vai ao motor como crédito × (1 + encargo). O crédito real fica para exibição.
+ * Valores já informados no input (créditos/encargo) prevalecem. Não lança erro.
+ */
+async function aplicarCustosFinanceirosNoParams(
+  empresaId: string,
+  params: ParamsOrcamento,
+  input: ItemOrcamentoInput,
+): Promise<void> {
+  try {
+    let enc = 0
+    if (input.encargoFinanceiroPerc === undefined) {
+      const juros = await parametroNumerico(empresaId, 'orc.jurosBancariosMes')
+      const dias = await parametroNumerico(empresaId, 'orc.prazoMedioProducaoDias')
+      enc = encargoFinanceiroDaProducao(juros, dias)
+      if (enc > 0) params.encargoFinanceiroPerc = enc
+    } else {
+      enc = Number(input.encargoFinanceiroPerc) || 0
+    }
+    if (input.creditosFiscais !== undefined) return
+    const trib = await resolverTributacaoDoItem(empresaId, input.tributacao ?? null)
+    if (!trib?.flagCredIpi) return
+    let aliq: number | null = null
+    if (input.papelId) {
+      const papel = await prisma.precoMateriaPrima.findFirst({ where: { id: input.papelId, empresaId }, select: { creditoIpiPerc: true } })
+      if (papel?.creditoIpiPerc != null) aliq = Number(papel.creditoIpiPerc)
+    }
+    if (aliq == null) aliq = (await parametroNumerico(empresaId, 'orc.creditoIpiSuportePerc')) ?? CREDITO_IPI_SUPORTE_PADRAO
+    if (!(aliq > 0)) return
+    // Pré-cálculo para saber o custo do suporte (o motor é puro: mesmo resultado no cálculo real).
+    const custoSuporte = Number(calcularOrcamentoGrafico({ ...params, creditosFiscais: 0 }).papel?.custo ?? 0)
+    const credito = creditoIpiDoSuporte(custoSuporte, aliq)
+    if (!(credito > 0)) return
+    params.creditosFiscais = Math.round(credito * (1 + enc / 100) * 100) / 100
+    CREDITO_IPI_DOS_PARAMS.set(params, { valor: credito, aliquota: aliq })
+  } catch {
+    /* sem créditos/encargo: segue o cálculo */
+  }
 }
 
 // ============================================================================
@@ -705,9 +781,12 @@ export async function montarParamsDoItem(
     ? input.cores.map((c) => ({ ...c, coberturaPercent: 0 }))
     : input.cores
 
+  // Papel avulso (não cadastrado): consumo de tinta de cartão (fator padrão do sistema de referência).
   const coefTintaSuporte = tintaConsumoDireto
     ? undefined
-    : await resolverCoefTintaSuporte(empresaId, input.papelId)
+    : !input.papelId && input.papelAvulso
+      ? COEF_TINTA_PAPEL_AVULSO
+      : await resolverCoefTintaSuporte(empresaId, input.papelId)
 
   const acabamentosRicosResolvidos = await montarAcabamentosRicos(empresaId, input.acabamentosRicos)
 
@@ -901,6 +980,8 @@ export async function montarParamsDoItem(
 
   await ajustarProducaoDasMaquinas(empresaId, params, maquina)
   ajustarTinta(params, input)
+  // Crédito de IPI do suporte + encargo financeiro (por último: dependem do papel/folhas já montados).
+  await aplicarCustosFinanceirosNoParams(empresaId, params, input)
 
   const nomeMaquina = String((maquina as { descricao?: unknown }).descricao ?? '').trim()
   if (nomeMaquina) NOME_MAQUINA_DOS_PARAMS.set(params, nomeMaquina)
@@ -912,6 +993,8 @@ export async function montarParamsDoItem(
 const NOME_MAQUINA_DOS_PARAMS = new WeakMap<ParamsOrcamento, string>()
 /** Params calculados sem máquina escolhida (usou a 1ª de impressão só para dar um custo provisório). */
 const MAQUINA_PROVISORIA = new WeakSet<ParamsOrcamento>()
+/** Crédito de IPI real do suporte (o params leva crédito × (1 + encargo) para o motor). Só exibição. */
+const CREDITO_IPI_DOS_PARAMS = new WeakMap<ParamsOrcamento, { valor: number; aliquota: number }>()
 
 /** Aviso exibido quando o item foi calculado sem máquina de impressão escolhida. */
 export function avisoMaquinaProvisoria(nome: string): string {
@@ -964,6 +1047,10 @@ export function detalharParaRelatorio(resultado: ResultadoOrcamento, params: Par
     cev: params.cev ? { ...params.cev } : null,
     creditosFiscais: Number(params.creditosFiscais) || 0,
     encargoFinanceiroPerc: Number(params.encargoFinanceiroPerc) || 0,
+    // Crédito de IPI do suporte como no pré-cálculo (o valor de `creditosFiscais` inclui o encargo).
+    ...(CREDITO_IPI_DOS_PARAMS.get(params)
+      ? { creditoIpi: CREDITO_IPI_DOS_PARAMS.get(params)!.valor, aliquotaCreditoIpi: CREDITO_IPI_DOS_PARAMS.get(params)!.aliquota }
+      : {}),
   }
   return r
 }
@@ -1198,12 +1285,16 @@ export async function montarParamsDoPlano(
   const papel = await resolverPapelDoPlano(empresaId, plano.suporteId, plano.gramatura)
   const precoDoSuporte = papel && papel.precoKg > 0 && !(Number(plano.precoKgPapel) > 0) ? papel.precoKg : undefined
   const gramaturaDoSuporte = papel?.gramatura ?? undefined
+  const avulsoNoPlano = plano.suporteId === null && Number(plano.precoKgPapel) > 0
   const inputDoPlano: ItemOrcamentoInput = {
     ...itemBase,
 
     // ── Suporte/papel ORÇADO do plano (precedência sobre o do item) ──
     // `suporteId` do plano = papel do plano no cadastro de PrecoMateriaPrima.
-    papelId: papel?.id ?? plano.suporteId ?? itemBase.papelId,
+    // Plano sem suporte do cadastro e com preço próprio (avulso / não cadastrado): não herda o papel
+    // do item (senão o crédito e a tinta sairiam do papel do item).
+    papelId: avulsoNoPlano ? null : (papel?.id ?? plano.suporteId ?? itemBase.papelId),
+    papelAvulso: avulsoNoPlano || (!papel && !plano.suporteId && itemBase.papelAvulso === true),
     gramatura: gramaturaDoSuporte ?? plano.gramatura ?? itemBase.gramatura,
     // Preço do papel: o informado no plano, senão o do suporte do plano, senão o do item.
     precoKgPapel: plano.precoKgPapel ?? precoDoSuporte ?? itemBase.precoKgPapel ?? itemBase.precoKg,

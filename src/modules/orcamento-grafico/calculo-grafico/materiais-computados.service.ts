@@ -109,18 +109,23 @@ export function aplicarMateriaisComputadosAoResultado<T extends ResultadoComCust
 
   const custoTotalAtual = Number(resultado.custoTotal ?? resultado.custoProducao ?? 0)
   const precoAtual = Number(resultado.precoVenda ?? 0)
+  // Encargo financeiro do cálculo (% sobre o custo): o material somado também paga o encargo.
+  const enc = Number(
+    (resultado as unknown as { precificacao?: { encargoFinanceiroPerc?: unknown } }).precificacao?.encargoFinanceiroPerc ?? 0,
+  )
+  const deltaTotal = delta * (1 + (Number.isFinite(enc) && enc > 0 ? enc / 100 : 0))
 
   // Preço recalcula proporcional ao custo (gross-up linear). Só propaga quando há
   // base > 0 para derivar o fator vigente (margem/CEV) sem reabrir a fórmula.
   if (precoAtual > 0 && custoTotalAtual > 0) {
     ;(resultado as ResultadoComCusto).precoVenda = arred2(
-      precoAtual * ((custoTotalAtual + delta) / custoTotalAtual),
+      precoAtual * ((custoTotalAtual + deltaTotal) / custoTotalAtual),
     )
   }
 
   ;(resultado as ResultadoComCusto).materialDireto = arred2(Number(resultado.materialDireto ?? 0) + delta)
   ;(resultado as ResultadoComCusto).custoProducao = arred2(Number(resultado.custoProducao ?? 0) + delta)
-  ;(resultado as ResultadoComCusto).custoTotal = arred2(custoTotalAtual + delta)
+  ;(resultado as ResultadoComCusto).custoTotal = arred2(custoTotalAtual + deltaTotal)
 
   return resultado
 }

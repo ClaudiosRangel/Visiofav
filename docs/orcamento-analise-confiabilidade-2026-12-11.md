@@ -64,6 +64,25 @@ base restaurada (cálculo 15660 ≈ orç. 49; o 15759 não existe na base restau
     (schema + migrate-prod). Vale sobre o cadastro no item, na prévia e na folha da capa do Editor.
 - Dados a preencher no orç. 49: conteúdo por volume (caixas), máquina de impressão, gramatura 255.
 
+## Papel avulso, crédito de IPI e encargo financeiro (rodada de 14/12/2026)
+
+Referência: pré-cálculos impressos 15388 (orç. 5409, 60.000 un) e 15821 (orç. 5715, cartão + micro).
+
+- **Crédito de IPI do suporte**: custo do suporte × 3 ÷ 103 (IPI "por dentro"). 15388: 21.380,71 →
+  622,74; 15821: 5.401,30 → 157,32. Na base restaurada, todos os 805 suportes de cálculos recentes têm
+  crédito de 3% (`CalculoSTC.AliqCredIpi`) e a tributação "ICMS + IPI" tem `FLAGCREDIPI = -1`. No Vizor a
+  tributação estava com crédito desligado e o crédito nunca era calculado.
+- **Encargo financeiro (C.Finan)**: 2% a.m. × 2 dias de produção ÷ 30 = 0,13% sobre (C.Prod − créditos).
+- **Custo base do preço** = (C.Prod − crédito) × (1 + encargo). Preço = base ÷ (1 − (CEV + margem)/100).
+- **CM** = margem R$ + custo de transformação.
+- **Papel avulso** (no legado, `CalculoPlanos.supNcNome/supNcCusto`): descrição, gramatura e preço digitados
+  só no orçamento, sem cadastro. Fator de tinta de cartão 1,5.
+
+Implementado: `margem-base.ts` (`encargoFinanceiroDaProducao`, `creditoIpiDoSuporte`, `custoBaseDoPreco`),
+`montarParamsDoItem` aplica crédito + encargo (crédito vai ao motor × (1 + encargo) para dar a fórmula
+exata sem mexer no motor), papel avulso no item e no plano, CM das tiragens, faixas 10/20/30 no Fechamento.
+Teste `paridade-precalculo-15388.test.ts` reproduz 29.294,18 / 39.437,52 / 53.968,68 / 21,31%.
+
 ## Restrições
 - Não alterar o corpo de `calcularOrcamentoGrafico` (teste de hash).
 - `empresaId` explícito; schema + `migrate-prod.ts` no mesmo commit.

@@ -659,6 +659,8 @@ function montarInputDoItem(body: ItemOrcamentoBody, orcamentoId?: string): ItemO
     tabelaMargemId: body.tabelaMargemId ?? null,
     tributacao: body.tributacao ?? null,
     precoKgPapelManual: body.precoKgManual ?? null,
+    // Papel avulso: sem papel/suporte do cadastro, com descrição e preço digitados.
+    papelAvulso: papelAvulsoDoItem({ papelId: body.papelId, suporteId: body.suporteId, precoKgManual: body.precoKgManual }),
     // Req 10 (Task 19) — matriz entra no MD como custo fixo (via itensDiversos no service).
     matriz: body.matriz ?? undefined,
     // Acondicionamento + conteúdo por volume → custo das caixas no MD (paridade).
@@ -1189,6 +1191,7 @@ type ItemPersistidoBase = {
   abaFechamentoMm?: unknown
   tributacao?: string | null
   precoKgPapelManual?: unknown
+  suporteId?: string | null
 }
 
 const numOuUndef = (v: unknown): number | undefined =>
@@ -1260,7 +1263,13 @@ function reconstruirInputBaseDoItem(
     abaFechamentoMm: numOuUndef(item.abaFechamentoMm) ?? null,
     tributacao: item.tributacao ?? null,
     precoKgPapelManual: Number(item.precoKgPapelManual ?? 0) > 0 ? Number(item.precoKgPapelManual) : null,
+    papelAvulso: papelAvulsoDoItem({ papelId: item.papelId, suporteId: item.suporteId ?? null, precoKgManual: item.precoKgPapelManual }),
   }
+}
+
+/** Papel avulso = sem papel e sem suporte do cadastro, com preço digitado. Puro. */
+function papelAvulsoDoItem(i: { papelId?: string | null; suporteId?: string | null; precoKgManual?: unknown }): boolean {
+  return !i.papelId && !i.suporteId && Number(i.precoKgManual ?? 0) > 0
 }
 
 /** Traduz o body do plano no `PlanoCalculoInput` consumido por `montarParamsDoPlano`. */
@@ -7423,6 +7432,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         abaFechamentoMm: true,
         tributacao: true,
         precoKgPapelManual: true,
+        suporteId: true,
       },
     })
   }

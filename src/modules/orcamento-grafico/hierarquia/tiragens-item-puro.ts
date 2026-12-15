@@ -159,7 +159,9 @@ export function formarLinhaTiragem(
   }
 
   const cevValor = r2(valorTotal * (cev / 100))
-  const cmValor = r2(valorTotal - (bruto.materialDireto + cevValor))
+  // Contribuição marginal como no pré-cálculo: margem em R$ + custo de transformação
+  // (= valor − CEV − custo base + transformação).
+  const cmValor = r2(valorTotal - cevValor - custoTotal + bruto.custoTransformacao)
   const cmPerc = valorTotal > 0 ? r2((cmValor / valorTotal) * 100) : 0
 
   return {

@@ -64,6 +64,8 @@ export function agregarResultadoDosPlanos(
   const papelPorPlano: Json[] = []
   const materiaisComp: Json[] = []
   const diversos: Json[] = []
+  let creditoIpi = 0
+  let creditosFiscais = 0
 
   for (const p of comResultado) {
     const r = p.resultado as Json
@@ -77,6 +79,9 @@ export function agregarResultadoDosPlanos(
     }
     for (const m of lista(r.materiaisComputados)) materiaisComp.push({ ...m, nome: prefixo(p, m.nome) })
     for (const d of lista(r.itensDiversosDetalhe)) diversos.push({ ...d, descricao: prefixo(p, d.descricao) })
+    const prec = obj(r.precificacao)
+    creditoIpi += n(prec.creditoIpi)
+    creditosFiscais += n(prec.creditosFiscais)
     const tin = obj(r.tinta)
     tinta += n(tin.custoTotal)
     for (const c of lista(tin.detalhePorCor)) detalheCor.push({ ...c, cor: prefixo(p, c.cor) })
@@ -109,8 +114,20 @@ export function agregarResultadoDosPlanos(
   const cevValor = r2(preco * (cevPerc / 100))
   const cm = r2(preco - (md + cevValor))
 
+  // Composição do preço (CEV, margem, encargo) é a mesma em todos os planos; créditos somam.
+  const precPrimeiro = obj(primeiro.precificacao)
+  const precificacao =
+    Object.keys(precPrimeiro).length > 0
+      ? {
+          ...precPrimeiro,
+          creditosFiscais: r2(creditosFiscais),
+          ...(creditoIpi > 0 ? { creditoIpi: r2(creditoIpi) } : {}),
+        }
+      : null
+
   return {
     agregadoDosPlanos: true,
+    ...(precificacao ? { precificacao } : {}),
     planos: comResultado.map((p) => ({ sequencia: p.sequencia, nome: p.nome, custoProducao: r2(n((p.resultado as Json).custoProducao)) })),
     planificacao: primeiro.planificacao ?? null,
     encaixe: primeiro.encaixe ?? null,

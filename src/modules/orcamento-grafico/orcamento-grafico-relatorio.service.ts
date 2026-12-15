@@ -360,8 +360,10 @@ export function composicaoCevDoResultado(r: ResultadoOrcamento, jurosPrazoPerc =
 /** Créditos fiscais e encargo financeiro (%) gravados no cálculo do item. */
 export function creditosDoResultado(r: ResultadoOrcamento): { creditoIpi?: number; encargoFinanceiroPerc?: number } {
   const p = (r as unknown as { precificacao?: PrecificacaoGravada }).precificacao
+  const real = (p as { creditoIpi?: number } | undefined)?.creditoIpi
   return {
-    creditoIpi: p?.creditosFiscais ? r2(p.creditosFiscais) : undefined,
+    // Crédito do suporte (real); o `creditosFiscais` gravado já inclui o encargo sobre o crédito.
+    creditoIpi: real ? r2(real) : p?.creditosFiscais ? r2(p.creditosFiscais) : undefined,
     encargoFinanceiroPerc: p?.encargoFinanceiroPerc ? p.encargoFinanceiroPerc : undefined,
   }
 }
