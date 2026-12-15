@@ -38,6 +38,9 @@ const centroProducaoBodySchema = z.object({
   // impressão offset = cores × acertoPorCorMin + tempoSetupMin. Opcionais.
   acertoPorCorMin: z.number().min(0).optional().nullable(),
   tempoSetupMin: z.number().min(0).optional().nullable(),
+  // Impressão: acerto por passada de cor e da passada só de verniz (min). Opcionais.
+  acertoPorEntradaMin: z.number().min(0).optional().nullable(),
+  acertoEntradaVernizMin: z.number().min(0).optional().nullable(),
   // Quando false, o centro não aparece no painel de Programação. Default true
   // para preservar o comportamento atual de centros já cadastrados.
   disponivelProgramacao: z.boolean().optional(),
@@ -228,6 +231,8 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         formatoMaxAlturaMm: body.formatoMaxAlturaMm || null,
         acertoPorCorMin: body.acertoPorCorMin ?? undefined,
         tempoSetupMin: body.tempoSetupMin ?? undefined,
+        acertoPorEntradaMin: body.acertoPorEntradaMin || null,
+        acertoEntradaVernizMin: body.acertoEntradaVernizMin || null,
         disponivelProgramacao: body.disponivelProgramacao ?? true,
         ...( { disponivelQuadroProducao: body.disponivelQuadroProducao ?? true } as any ),
         permiteProducaoSimultanea: body.permiteProducaoSimultanea ?? false,
@@ -302,6 +307,10 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         formatoMaxAlturaMm: body.formatoMaxAlturaMm === undefined ? centro.formatoMaxAlturaMm : body.formatoMaxAlturaMm || null,
         acertoPorCorMin: body.acertoPorCorMin ?? null,
         tempoSetupMin: body.tempoSetupMin ?? null,
+        // Ausente no body = mantém o cadastrado (telas antigas não mandam estes campos).
+        acertoPorEntradaMin: body.acertoPorEntradaMin === undefined ? centro.acertoPorEntradaMin : body.acertoPorEntradaMin || null,
+        acertoEntradaVernizMin:
+          body.acertoEntradaVernizMin === undefined ? centro.acertoEntradaVernizMin : body.acertoEntradaVernizMin || null,
         disponivelProgramacao: body.disponivelProgramacao ?? centro.disponivelProgramacao,
         ...( { disponivelQuadroProducao: body.disponivelQuadroProducao ?? (centro as any).disponivelQuadroProducao ?? true } as any ),
         permiteProducaoSimultanea: body.permiteProducaoSimultanea ?? centro.permiteProducaoSimultanea,

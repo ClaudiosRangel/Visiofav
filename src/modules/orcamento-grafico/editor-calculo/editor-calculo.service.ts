@@ -15,17 +15,12 @@ import {
   type CorInput,
   type ItemOrcamentoInput,
   type PlanoCalculoInput,
+  fatorOperacaoDasPassadas,
 } from '../orcamento-grafico-item.service'
 import type { ParamsOrcamento, ResultadoOrcamento } from '../orcamento-grafico-calculo.service'
 import { calcularPlano } from '../plano-calculo.service'
 import { papelPorSuporteEGramatura } from '../papel-do-plano'
-import {
-  chapasDeMatriz,
-  coresDaMaquinaPeloNome,
-  entradasDaImpressao,
-  formatoAbertoDaPeca,
-  type CorParaChapas,
-} from '../custos-complementares'
+import { chapasDeMatriz, formatoAbertoDaPeca, type CorParaChapas } from '../custos-complementares'
 import { areaImpressaDoItem, naturezaDoMaterial, unidadeDoMaterial } from '../cadastros-graficos/recalculo-selecoes.service'
 import { consumosDosMateriaisDoPlano, idsDeMateriaisDosAcabamentos, type CadastroMaterialPlano } from './materiais-do-plano'
 import { aplicarMateriaisComputadosAoResultado, somarMateriaisComputados } from '../calculo-grafico/materiais-computados.service'
@@ -130,31 +125,6 @@ async function aproveitamentoManualDoItem(empresaId: string, itemId: string): Pr
   }
 }
 
-/**
- * Entradas da impressão do plano único: cores + vernizes feitos na própria máquina (atividade de verniz
- * sem centro próprio) ÷ unidades da máquina. Máquina com fator de operação no cadastro mantém o cadastro
- * (retorna 1). Falha de leitura = 1. Multi-tenant por `empresaId`.
- */
-async function entradasDoPlanoUnico(empresaId: string, maquinaId: string | null, nCores: number, acabamentosRicos: unknown): Promise<number> {
-  if (!maquinaId || !(nCores > 0)) return 1
-  try {
-    const maq = await prisma.centroProducao.findFirst({
-      where: { id: maquinaId, empresaId },
-      select: { descricao: true, fatorOperacaoImpressao: true },
-    })
-    if (!maq || Number(maq.fatorOperacaoImpressao ?? 0) > 0) return 1
-    const ids = idsDeAcabamentos(acabamentosRicos)
-    const vernizes = ids.length
-      ? await prisma.acabamentoGrafico.count({
-          where: { empresaId, id: { in: ids }, centroProducaoId: null, nome: { startsWith: 'Verniz', mode: 'insensitive' } },
-        })
-      : 0
-    return entradasDaImpressao(nCores, vernizes, coresDaMaquinaPeloNome(maq.descricao))
-  } catch {
-    return 1
-  }
-}
-
 /** Tipos de Plano do item + atividades do produto (item de vários planos). */
 export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ tipos: TipoPlanoEntrada[]; atividadesProduto: string[] }> {
   const item = await prisma.itemOrcamentoGrafico.findFirst({
@@ -215,9 +185,9 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     })
     const abertoL = num(item.formatoAbertoLarguraMm) ?? peca?.largura ?? num(planif?.larguraMm)
     const abertoA = num(item.formatoAbertoAlturaMm) ?? peca?.altura ?? num(planif?.alturaMm)
-    // Cores impressas: as do item (a Escala gravada como uma linha vale 4); entradas pela máquina.
+    // Cores impressas: as do item (a Escala gravada como uma linha vale 4). As entradas o cálculo deriva
+    // da máquina (cadastro com acerto por entrada) e aparecem em "impressaoCalculada".
     const nCores = (num(item.numCores) ?? 0) > 0 ? Number(item.numCores) : chapasDeMatriz(cores as CorParaChapas[]) || cores.length
-    const entradas = await entradasDoPlanoUnico(empresaId, item.maquinaId, nCores, item.acabamentosRicos)
     return {
       atividadesProduto: [],
       tipos: [
@@ -246,7 +216,6 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
                 maquinaId: item.maquinaId,
                 numCores: cores.length,
                 tintas: cores,
-                ...(entradas > 1 ? { entradas } : {}),
               }
             : null,
           // Microondulado do item de plano único (combo "Microondulado" da tela do item).
@@ -493,7 +462,10 @@ export function aplicarImpressaoDigitada(params: ParamsOrcamento, imp: Impressao
   const ph = num(imp.producaoHora)
   if (ph != null && ph > 0) m.velocidade = ph
   const ent = num(imp.entradas)
-  if (ent != null && ent > 1) m.fatorOperacao = (Number(m.fatorOperacao) > 0 ? Number(m.fatorOperacao) : 1) * ent
+  // Entradas digitadas: substituem as passadas calculadas; sobre um fator de operação do cadastro, multiplicam.
+  if (ent != null && ent > 1) {
+    m.fatorOperacao = fatorOperacaoDasPassadas(params) ? ent : (Number(m.fatorOperacao) > 0 ? Number(m.fatorOperacao) : 1) * ent
+  }
   const acerto = num(imp.tempoAcertoMin)
   if (acerto != null && acerto >= 0) {
     // Mesmo nº de cores que o motor usa no acerto (numCoresImpressao, senão as cores do plano).
@@ -511,7 +483,8 @@ function impressaoCalculada(params: ParamsOrcamento, resultado: ResultadoOrcamen
     tiragem: params.quantidade,
     folhas: num(resultado.encaixe?.folhasNecessarias),
     producaoHora: num(m.velocidade),
-    entradas: 1,
+    // Passadas que o cálculo usou (máquina com acerto por entrada: cores + verniz ÷ unidades da máquina).
+    entradas: Number.isInteger(Number(m.fatorOperacao)) && Number(m.fatorOperacao) > 1 ? Number(m.fatorOperacao) : 1,
     tempoAcertoMin: etapa ? Math.round(Number(etapa.setupMin) * 100) / 100 : null,
     tempoProducaoMin: etapa ? Math.round(Number(etapa.operacaoMin) * 100) / 100 : null,
   }

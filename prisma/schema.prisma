@@ -3154,6 +3154,11 @@ model CentroProducao {
   tempoSetupMin       Decimal? @map("tempo_setup_min") @db.Decimal(8, 2) // acerto fixo/1Âº acerto (min)
   /// Impressão: troca de chapas por cor a cada jogo a mais (min). Ex.: Heidelberg CD 5 cores = 16.
   tempoTrocaJogoPorCorMin Decimal? @map("tempo_troca_jogo_por_cor_min") @db.Decimal(8, 2)
+  /// Impressão: acerto por passada (entrada) de cor na máquina (min). Ex.: Heidelberg SM 2 cores = 70.
+  /// Cadastrado = o orçamento calcula as entradas (cores + verniz ÷ unidades da máquina). Vazio = legado.
+  acertoPorEntradaMin     Decimal? @map("acerto_por_entrada_min") @db.Decimal(8, 2)
+  /// Impressão: acerto da passada só de verniz (min). Vazio = igual ao acerto por entrada.
+  acertoEntradaVernizMin  Decimal? @map("acerto_entrada_verniz_min") @db.Decimal(8, 2)
   // Fator de folhas-equivalentes na OPERAÃ‡ÃƒO de impressÃ£o (paridade Calcgraf):
   // a impressÃ£o offset reimprime a folha (passagens/retiro) â†’ folhas-equiv >
   // folhas puras. Multiplica as folhas no tempo variÃ¡vel (nÃ£o no acerto).

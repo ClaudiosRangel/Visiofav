@@ -8,7 +8,14 @@
 import { describe, expect, it } from 'vitest'
 import { creditoIpiDoSuporte, custoBaseDoPreco, encargoFinanceiroDaProducao } from './margem-base'
 import { formarLinhaTiragem } from './hierarquia/tiragens-item-puro'
-import { areaImpressaPecaMm2, coresDaMaquinaPeloNome, entradasDaImpressao, formatoAbertoDaPeca } from './custos-complementares'
+import {
+  acertoDasPassadasMin,
+  areaImpressaPecaMm2,
+  coresDaMaquinaPeloNome,
+  entradasDaImpressao,
+  formatoAbertoDaPeca,
+  passadasDaImpressao,
+} from './custos-complementares'
 import { calcularConsumoTinta } from './consumo-tinta'
 import { aplicarPapelAvulsoDigitado } from './papel-avulso'
 
@@ -75,6 +82,20 @@ describe('pré-cálculo 15388 — tinta Escala 50% pela área da peça (280 x 1 
     expect(entradasDaImpressao(4, 1, 2)).toBe(3)
     expect(entradasDaImpressao(5, 0, 6)).toBe(1)
     expect(entradasDaImpressao(4, 1, null)).toBe(1)
+  })
+  it('acerto da SM 2 cores (10 por cor, 70 por entrada, 35 só verniz) bate os cálculos da base de referência', () => {
+    const sm = { acertoPorCorMin: 10, acertoPorEntradaMin: 70, acertoEntradaVernizMin: 35 }
+    // acerto total = cores × acerto por cor (motor) + acerto das passadas
+    const total = (cores: number, vernizes: number) => cores * 10 + acertoDasPassadasMin(sm, passadasDaImpressao(cores, vernizes, 2))
+    expect(passadasDaImpressao(4, 1, 2)).toEqual({ entradas: 3, entradasCor: 2, vernizEmPassadaDeCor: 0, passadasSoVerniz: 1 })
+    expect(total(4, 1)).toBe(215) // 15308: 03:35
+    expect(total(4, 0)).toBe(180) // 14660: 03:00
+    expect(total(5, 0)).toBe(260) // 15161 / 15437: 04:20
+    expect(total(5, 1)).toBe(270) // 14939 / 14941 / 15457: 04:30
+    // impressão 15308: (215 min + 20.000 folhas × 3 entradas ÷ 6.000/h) × R$ 155 = R$ 2.105,42
+    expect(Math.round((215 / 60 + (20000 * 3) / 6000) * 155 * 100) / 100).toBe(2105.42)
+    // máquina sem acerto por entrada: nada muda
+    expect(acertoDasPassadasMin({ acertoPorCorMin: 25 }, passadasDaImpressao(4, 1, 5))).toBe(0)
   })
   it('papel digitado sem cadastro vira papel avulso com o preço manual', () => {
     const body: Parameters<typeof aplicarPapelAvulsoDigitado>[0] = { papelDescricao: 'Stora Trambrite HS New 245', precoKg: 8.549 }

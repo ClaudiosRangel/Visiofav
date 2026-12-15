@@ -27,7 +27,16 @@
 import { prisma } from '../../lib/prisma'
 import { resolverPapelDoPlano } from './papel-do-plano'
 import { aplicarJurosNaMargem, jurosDoPrazoDoOrcamento } from './juros-prazo'
-import { areaImpressaPecaMm2, chapasDeMatriz, normalizarNome, quantidadeVolumes } from './custos-complementares'
+import {
+  acertoDasPassadasMin,
+  areaImpressaPecaMm2,
+  chapasDeMatriz,
+  coresDaMaquinaPeloNome,
+  normalizarNome,
+  passadasDaImpressao,
+  quantidadeVolumes,
+  type PassadasImpressao,
+} from './custos-complementares'
 import { chapasDaImpressao } from './editor-calculo/atividade-plano'
 import { percentualComissaoDoOrcamento } from '../comissao-agentes/comissao-agentes.service'
 import {
@@ -760,6 +769,7 @@ export async function montarParamsDoItem(
       ? Number((maquina as { fatorOperacaoImpressao?: unknown }).fatorOperacaoImpressao)
       : undefined
   const partidaConsumoTintaKg = await resolverPartidaConsumoTinta(empresaId)
+  const passadas = fatorOperacaoImpressao === undefined ? await passadasDoItem(empresaId, maquina, input) : null
 
   // ── Req 11 (Task 19): tinta por COBERTURA vs CONSUMO_DIRETO ────────────────
   // No modo CONSUMO_DIRETO o consumo de tinta é INFORMADO (consumoKg × precoKg),
@@ -876,7 +886,11 @@ export async function montarParamsDoItem(
       pinca: Number(maquina.pincaMm) || 10,
       // setup: usa o cadastrado (tempoSetupMin) quando houver; senão 30 (legado). Cada jogo de chapa a mais
       // soma a troca de chapas: (jogos − 1) × nº de cores × tempo de troca por cor da máquina.
-      setupMinutos: (tempoSetupMin ?? 30) + acertoTrocaDeJogoMin(maquina, input),
+      // Máquina com acerto por entrada: soma o acerto das passadas (cor e só verniz); o setup vazio vale 0.
+      setupMinutos:
+        (tempoSetupMin ?? (passadas ? 0 : 30)) +
+        acertoTrocaDeJogoMin(maquina, input) +
+        (passadas ? acertoDasPassadasMin(maquina, passadas) : 0),
       acertoPorCorMin,
       // Nº de cores preservado SEMPRE do input (mesmo no CONSUMO_DIRETO, onde a
       // cobertura das cores é zerada) — alimenta o acerto por cor / CT.
@@ -884,7 +898,7 @@ export async function montarParamsDoItem(
       // referência: 5x0 = Escala + Metálica = 5 acertos (cálculo 15654: KBA 02h15 de acerto).
       numCoresImpressao: chapasDeMatriz(input.cores) || input.cores.length || undefined,
       // Fator de folhas-equivalentes na operação de impressão (paridade Calcgraf).
-      fatorOperacao: fatorOperacaoImpressao,
+      fatorOperacao: fatorOperacaoImpressao ?? (passadas && passadas.entradas > 1 ? passadas.entradas : undefined),
     },
     cores: coresParaMotor,
     // Combina acabamentos LEGADOS com os RICOS (resolvidos do cadastro).
@@ -986,11 +1000,18 @@ export async function montarParamsDoItem(
   const nomeMaquina = String((maquina as { descricao?: unknown }).descricao ?? '').trim()
   if (nomeMaquina) NOME_MAQUINA_DOS_PARAMS.set(params, nomeMaquina)
   if (maquinaProvisoria) MAQUINA_PROVISORIA.add(params)
+  if (passadas && passadas.entradas > 1) FATOR_DAS_PASSADAS.add(params)
   return params
 }
 
 /** Nome da máquina de impressão usada em cada params montado (só exibição; fora do motor). */
 const NOME_MAQUINA_DOS_PARAMS = new WeakMap<ParamsOrcamento, string>()
+/** Params cujo fator de operação da impressão veio das passadas calculadas (não do cadastro da máquina). */
+const FATOR_DAS_PASSADAS = new WeakSet<ParamsOrcamento>()
+/** O fator de operação da impressão destes params são as passadas calculadas? (entradas digitadas o substituem). */
+export function fatorOperacaoDasPassadas(params: ParamsOrcamento): boolean {
+  return FATOR_DAS_PASSADAS.has(params)
+}
 /** Params calculados sem máquina escolhida (usou a 1ª de impressão só para dar um custo provisório). */
 const MAQUINA_PROVISORIA = new WeakSet<ParamsOrcamento>()
 /** Crédito de IPI real do suporte (o params leva crédito × (1 + encargo) para o motor). Só exibição. */
@@ -1147,6 +1168,28 @@ export function acertoTrocaDeJogoMin(
   if (!(troca > 0) || !(jogos > 1)) return 0
   const cores = chapasDeMatriz(input.cores as never) || input.cores.length
   return (jogos - 1) * cores * troca
+}
+
+/**
+ * Passadas da impressão (cores + verniz feito na máquina ÷ unidades da máquina), só para máquina com
+ * acerto por entrada cadastrado (as demais seguem o cálculo de antes). Verniz na máquina = atividade de
+ * verniz sem centro próprio. Falha de leitura = null. Multi-tenant por `empresaId`.
+ */
+async function passadasDoItem(empresaId: string, maquina: any, input: ItemOrcamentoInput): Promise<PassadasImpressao | null> {
+  if (!maquina || !(Number(maquina.acertoPorEntradaMin ?? 0) > 0)) return null
+  const cores = chapasDeMatriz(input.cores as never) || (input.cores?.length ?? 0)
+  if (!(cores > 0)) return null
+  try {
+    const ids = [...new Set((input.acabamentosRicos ?? []).map((a) => a?.acabamentoId).filter((x): x is string => !!x))]
+    const vernizes = ids.length
+      ? await prisma.acabamentoGrafico.count({
+          where: { empresaId, id: { in: ids }, centroProducaoId: null, nome: { startsWith: 'Verniz', mode: 'insensitive' } },
+        })
+      : 0
+    return passadasDaImpressao(cores, vernizes, coresDaMaquinaPeloNome(String(maquina.descricao ?? '')))
+  } catch {
+    return null
+  }
 }
 
 async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcamento, maquina: any): Promise<void> {

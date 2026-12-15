@@ -98,10 +98,53 @@ export function coresDaMaquinaPeloNome(descricao: string | null | undefined): nu
  * (4 cores + verniz numa máquina de 2 cores = 3 entradas). Sem nº de cores da máquina → 1.
  */
 export function entradasDaImpressao(cores: number, vernizesNaMaquina: number, coresMaquina: number | null | undefined): number {
-  const total = Math.max(0, Math.round(cores)) + Math.max(0, Math.round(vernizesNaMaquina))
-  const unidades = Number(coresMaquina)
-  if (!(unidades > 0) || total <= 0) return 1
-  return Math.max(1, Math.ceil(total / unidades))
+  return passadasDaImpressao(cores, vernizesNaMaquina, coresMaquina).entradas
+}
+
+export interface PassadasImpressao {
+  /** Total de entradas (passadas) da folha na máquina. */
+  entradas: number
+  /** Passadas que levam cor. */
+  entradasCor: number
+  /** Vernizes que vão junto com cor (ocupam unidade livre numa passada de cor). */
+  vernizEmPassadaDeCor: number
+  /** Passadas só de verniz. */
+  passadasSoVerniz: number
+}
+
+/**
+ * Passadas da folha na máquina: as cores ocupam ceil(cores ÷ unidades) passadas; o verniz feito na
+ * máquina usa a unidade que sobrar nessas passadas e, sem sobra, uma passada só dele.
+ * 4 cores + 1 verniz na SM 2 cores → 2 passadas de cor + 1 só de verniz (cálculo 15308).
+ */
+export function passadasDaImpressao(cores: number, vernizes: number, coresMaquina: number | null | undefined): PassadasImpressao {
+  const c = Math.max(0, Math.round(cores))
+  const v = Math.max(0, Math.round(vernizes))
+  const k = Number(coresMaquina)
+  if (!(k > 0) || c + v <= 0) return { entradas: 1, entradasCor: c > 0 ? 1 : 0, vernizEmPassadaDeCor: c > 0 ? v : 0, passadasSoVerniz: c > 0 ? 0 : v > 0 ? 1 : 0 }
+  const entradasCor = Math.ceil(c / k)
+  const sobra = entradasCor * k - c
+  const vernizEmPassadaDeCor = Math.min(v, sobra)
+  const passadasSoVerniz = Math.ceil((v - vernizEmPassadaDeCor) / k)
+  return { entradas: Math.max(1, entradasCor + passadasSoVerniz), entradasCor, vernizEmPassadaDeCor, passadasSoVerniz }
+}
+
+/**
+ * Acerto da impressão que depende das passadas (cadastro da máquina, opcional): o verniz que vai numa
+ * passada de cor conta como mais uma unidade (acerto por cor), cada passada de cor soma o acerto por
+ * entrada e cada passada só de verniz soma o acerto de entrada de verniz. O acerto por chapa das cores
+ * o motor já conta (cores × acerto por cor). Máquina sem acerto por entrada cadastrado → 0.
+ * SM 2 cores (10 / 70 / 35), 4 cores + verniz: 0 × 10 + 2 × 70 + 1 × 35 = 175 (+ 4 × 10 do motor = 215).
+ */
+export function acertoDasPassadasMin(
+  maquina: { acertoPorCorMin?: unknown; acertoPorEntradaMin?: unknown; acertoEntradaVernizMin?: unknown },
+  p: PassadasImpressao,
+): number {
+  const porEntrada = Number(maquina.acertoPorEntradaMin ?? 0)
+  if (!(porEntrada > 0)) return 0
+  const porCor = Number(maquina.acertoPorCorMin ?? 0) > 0 ? Number(maquina.acertoPorCorMin) : 0
+  const verniz = Number(maquina.acertoEntradaVernizMin ?? 0) > 0 ? Number(maquina.acertoEntradaVernizMin) : porEntrada
+  return p.vernizEmPassadaDeCor * porCor + p.entradasCor * porEntrada + p.passadasSoVerniz * verniz
 }
 
 /** Nome normalizado para casar acondicionamento × material do cadastro. */
