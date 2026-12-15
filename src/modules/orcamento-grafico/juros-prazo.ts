@@ -12,14 +12,18 @@ import { prisma } from '../../lib/prisma'
 
 export const JUROS_MES_PADRAO = 2
 
+const r2 = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100
 const r4 = (x: number) => Math.round((x + Number.EPSILON) * 10000) / 10000
 
-/** Juros (%) para o prazo: taxa ao mês × dias ÷ 30. Dias ou taxa inválidos → 0. */
+/**
+ * Juros (%) para o prazo: taxa ao mês × dias ÷ 30, em 2 casas, como no pré-cálculo de referência
+ * (7 dias a 2% = 0,47%, e o CEV de 15,72% forma o preço). Dias ou taxa inválidos → 0.
+ */
 export function jurosPrazoPerc(diasPrazo: number | null | undefined, taxaMesPerc: number | null | undefined): number {
   const dias = Number(diasPrazo)
   const taxa = Number(taxaMesPerc)
   if (!Number.isFinite(dias) || !Number.isFinite(taxa) || dias <= 0 || taxa <= 0) return 0
-  return r4((taxa * dias) / 30)
+  return r2((taxa * dias) / 30)
 }
 
 /** Soma os juros na margem/CEV que o motor usa (sem mudar a fórmula do preço). */

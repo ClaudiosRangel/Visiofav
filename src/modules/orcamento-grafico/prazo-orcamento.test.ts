@@ -16,7 +16,9 @@ import { contextoDePrecoDeParams, formarLinhaTiragem } from './hierarquia/tirage
 describe('juros pelo prazo (igual ao sistema de referência)', () => {
   it('taxa ao mês × dias ÷ 30: 2% e 90 dias = 6%', () => {
     expect(jurosPrazoPerc(90, 2)).toBe(6)
-    expect(jurosPrazoPerc(28, 2)).toBeCloseTo(1.8667, 4)
+    // Duas casas, como o pré-cálculo de referência (7 dias a 2% = 0,47%).
+    expect(jurosPrazoPerc(28, 2)).toBe(1.87)
+    expect(jurosPrazoPerc(7, 2)).toBe(0.47)
   })
 
   it('à vista, sem prazo ou taxa zero: sem juros', () => {
