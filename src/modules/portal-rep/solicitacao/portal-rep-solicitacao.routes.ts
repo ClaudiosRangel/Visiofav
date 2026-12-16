@@ -17,6 +17,7 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
+import { AlteracaoError, alteracoesDaSolicitacaoRep, cancelarAlteracaoRep } from './alteracao-solicitacao.service'
 import { cancelarSolicitacaoRep } from './portal-rep-solicitacao-cancelamento.service'
 import { editarSolicitacao } from './portal-rep-solicitacao-edicao.service'
 import { adicionarAnexo } from '../../orcamento-grafico/pedido-proposta/anexo-pedido-proposta.service'
@@ -194,6 +195,30 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
       const response: Record<string, unknown> = { message: err.message || 'Erro interno' }
       if (err.code) response.code = err.code
       return reply.status(statusCode).send(response)
+    }
+  })
+
+  // GET /:id/alteracoes — alterações pedidas por mim e a resposta do Comercial
+  app.get('/:id/alteracoes', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { id } = idParamSchema.parse(request.params)
+    try {
+      const u = request.portalRepUser
+      return reply.status(200).send(await alteracoesDaSolicitacaoRep(u.empresaId, u.vendedorId, id))
+    } catch (err: any) {
+      if (err instanceof AlteracaoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+      return reply.status(err.statusCode || 500).send({ message: err.message || 'Erro interno' })
+    }
+  })
+
+  // POST /alteracoes/:alteracaoId/cancelar — desisto de uma alteração ainda pendente
+  app.post('/alteracoes/:alteracaoId/cancelar', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { alteracaoId } = z.object({ alteracaoId: z.string().uuid() }).parse(request.params)
+    try {
+      const u = request.portalRepUser
+      return reply.status(200).send(await cancelarAlteracaoRep(u.empresaId, u.vendedorId, u.representanteId, alteracaoId))
+    } catch (err: any) {
+      if (err instanceof AlteracaoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+      return reply.status(err.statusCode || 500).send({ message: err.message || 'Erro interno' })
     }
   })
 

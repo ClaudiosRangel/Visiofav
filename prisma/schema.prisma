@@ -8846,6 +8846,51 @@ model MensagemPedidoRep {
 }
 
 /// Imagem ou áudio anexado a uma mensagem do chat (BYTEA; nunca vai em listagem).
+/// Alteração pedida pelo representante depois que o orçamento começou: o Comercial aceita ou recusa.
+model AlteracaoSolicitacaoRep {
+  id              String    @id @default(uuid())
+  empresaId       String    @map("empresa_id")
+  solicitacaoId   String    @map("solicitacao_id")
+  pedidoPropostaId String?  @map("pedido_proposta_id")
+  representanteId String    @map("representante_id")
+  /// PENDENTE | ACEITA | RECUSADA | CANCELADA
+  status          String    @default("PENDENTE") @db.VarChar(12)
+  /// [{ campo, rotulo, antes, depois }]
+  alteracoes      Json
+  /// Valores a gravar se aceita: { campo: valor }
+  valores         Json
+  motivoRecusa    String?   @map("motivo_recusa") @db.Text
+  decididoPorId   String?   @map("decidido_por_id")
+  decididoPorNome String?   @map("decidido_por_nome") @db.VarChar(160)
+  decididoEm      DateTime? @map("decidido_em")
+  criadoEm        DateTime  @default(now()) @map("criado_em")
+
+  logs LogAlteracaoSolicitacaoRep[]
+
+  @@index([empresaId, status, criadoEm])
+  @@index([empresaId, solicitacaoId])
+  @@map("alteracao_solicitacao_rep")
+}
+
+/// Trilha de tudo que acontece com uma alteração (criada, aceita, recusada, cancelada).
+model LogAlteracaoSolicitacaoRep {
+  id          String   @id @default(uuid())
+  empresaId   String   @map("empresa_id")
+  alteracaoId String   @map("alteracao_id")
+  evento      String   @db.VarChar(20)
+  /// REPRESENTANTE | COMERCIAL | SISTEMA
+  ator        String   @db.VarChar(14)
+  atorId      String?  @map("ator_id")
+  atorNome    String?  @map("ator_nome") @db.VarChar(160)
+  detalhes    String?  @db.Text
+  criadoEm    DateTime @default(now()) @map("criado_em")
+
+  alteracao AlteracaoSolicitacaoRep @relation(fields: [alteracaoId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, alteracaoId, criadoEm])
+  @@map("log_alteracao_solicitacao_rep")
+}
+
 model AnexoMensagemRep {
   id          String   @id @default(uuid())
   empresaId   String   @map("empresa_id")

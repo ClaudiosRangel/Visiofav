@@ -215,6 +215,7 @@ import { permissoesComercialRoutes } from './modules/orcamento-grafico/permissoe
 import { fluxoOperacaoRoutes } from './modules/orcamento-grafico/fluxo-operacao/fluxo-operacao.routes'
 import { catalogoItensComercialRoutes } from './modules/orcamento-grafico/pedido-proposta/catalogo-itens-comercial.routes'
 import { erpMensagensRepRoutes } from './modules/portal-rep/acompanhamento/mensagens.routes'
+import { erpAlteracoesRepRoutes } from './modules/portal-rep/solicitacao/alteracao-solicitacao.routes'
 import { propostaPublicaRoutes } from './modules/portal-rep/solicitacao/portal-rep-proposta.routes'
 import { dadosOpRoutes } from './modules/pcp/dados-op/dados-op.routes'
 import { pedidoPropostaRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-proposta.routes'
@@ -583,6 +584,7 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   await app.register(fluxoOperacaoRoutes, { prefix: '/api/orcamento-grafico/comercial' })
   await app.register(catalogoItensComercialRoutes, { prefix: '/api/orcamento-grafico/comercial' })
   await app.register(erpMensagensRepRoutes, { prefix: '/api/orcamento-grafico' })
+  await app.register(erpAlteracoesRepRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(dadosOpRoutes, { prefix: '/api/pcp/dados-op' })
   await app.register(pedidoPropostaRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(pedidoStatusRoutes, { prefix: '/api/orcamento-grafico' })

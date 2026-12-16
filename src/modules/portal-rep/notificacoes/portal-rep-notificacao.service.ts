@@ -20,6 +20,7 @@ export type TipoNotificacaoRep =
   | 'PEDIDO_ATUALIZADO'
   | 'COMISSAO_CREDITADA'
   | 'CLIENTE_APROVADO'
+  | 'ALTERACAO_RESPONDIDA'
   | 'GERAL'
 
 export interface CriarNotificacaoInput {

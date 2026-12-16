@@ -7393,6 +7393,41 @@ async function migrarCatalogoComercialItens() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "entregas_programadas" JSONB`)
     await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "alteracoes_rep" JSONB`)
   }
+  // Alterações do representante que dependem de aceite do Comercial, com trilha de logs (aditivo).
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "alteracao_solicitacao_rep" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "solicitacao_id" TEXT NOT NULL,
+    "pedido_proposta_id" TEXT,
+    "representante_id" TEXT NOT NULL,
+    "status" VARCHAR(12) NOT NULL DEFAULT 'PENDENTE',
+    "alteracoes" JSONB NOT NULL,
+    "valores" JSONB NOT NULL,
+    "motivo_recusa" TEXT,
+    "decidido_por_id" TEXT,
+    "decidido_por_nome" VARCHAR(160),
+    "decidido_em" TIMESTAMP(3),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "alteracao_solicitacao_rep_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "alteracao_solicitacao_rep_empresa_id_status_criado_em_idx" ON "alteracao_solicitacao_rep"("empresa_id","status","criado_em")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "alteracao_solicitacao_rep_empresa_id_solicitacao_id_idx" ON "alteracao_solicitacao_rep"("empresa_id","solicitacao_id")`)
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "log_alteracao_solicitacao_rep" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "alteracao_id" TEXT NOT NULL,
+    "evento" VARCHAR(20) NOT NULL,
+    "ator" VARCHAR(14) NOT NULL,
+    "ator_id" TEXT,
+    "ator_nome" VARCHAR(160),
+    "detalhes" TEXT,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "log_alteracao_solicitacao_rep_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "log_alteracao_solicitacao_rep_empresa_id_alteracao_id_criado_em_idx" ON "log_alteracao_solicitacao_rep"("empresa_id","alteracao_id","criado_em")`)
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "log_alteracao_solicitacao_rep" ADD CONSTRAINT "log_alteracao_solicitacao_rep_alteracao_id_fkey" FOREIGN KEY ("alteracao_id") REFERENCES "alteracao_solicitacao_rep"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* FK já existe */ }
   // Chat: imagem/áudio anexado à mensagem (aditivo).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "anexo_mensagem_rep" (
     "id" TEXT NOT NULL,
