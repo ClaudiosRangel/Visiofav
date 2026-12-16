@@ -72,6 +72,13 @@ describe('valores digitados na janela da atividade mudam o custo', () => {
     expect(fatorOperacaoDigitado({ repeticoes: '2x1' }, 'FOLHA', ctx)).toBe(2)
     expect(fatorOperacaoDigitado({ repeticoes: '2x1' }, 'PRODUTO', ctx)).toBe(0.5)
   })
+  it('atividade por produto com a montagem da folha copiada (3x1 numa folha de 3 peças) não muda o custo', () => {
+    const ctx3 = { quantidade: 60000, aproveitamento: 3 }
+    expect(fatorOperacaoDigitado({ repeticoes: '3x1' }, 'PRODUTO', ctx3)).toBe(1)
+    expect(fatorOperacaoDigitado({ repeticoes: '3x1' }, 'FOLHA', ctx3)).toBe(1)
+    // outra repetição digitada continua valendo
+    expect(fatorOperacaoDigitado({ repeticoes: '2x1' }, 'PRODUTO', ctx3)).toBe(0.5)
+  })
   it('lê "AxB"', () => {
     expect(pecasDaRepeticao('2x2')).toBe(4)
     expect(pecasDaRepeticao('4 × 1')).toBe(4)

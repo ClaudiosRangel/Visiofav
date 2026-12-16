@@ -516,8 +516,13 @@ export function fatorOperacaoDigitado(
   if (tiragem != null && tiragem > 0 && ctx.quantidade > 0) f *= tiragem / ctx.quantidade
   const rep = pecasDaRepeticao(d.repeticoes)
   if (rep != null) {
-    if (unidadeBase === 'PRODUTO') f /= rep
-    else if (ctx.aproveitamento && ctx.aproveitamento > 0) f *= ctx.aproveitamento / rep
+    if (unidadeBase === 'PRODUTO') {
+      // Atividade por produto com a montagem da FOLHA digitada (ex.: 3x1 numa folha de 3 peças): é o valor
+      // da folha copiado para uma atividade que cobra por peça; dividiria o tempo por 3 (Bobst 68 do 15388:
+      // 0:51 em vez de 2:33). Esse caso não altera o custo.
+      const ehMontagemDaFolha = !!ctx.aproveitamento && ctx.aproveitamento > 1 && rep === ctx.aproveitamento
+      if (!ehMontagemDaFolha) f /= rep
+    } else if (ctx.aproveitamento && ctx.aproveitamento > 0) f *= ctx.aproveitamento / rep
   }
   return f
 }
