@@ -8443,7 +8443,19 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     // Nome do papel (linha SUPORTE): papel do cadastro do item; nos planos, o suporte do plano é o
     // papel do cadastro (PrecoMateriaPrima). Isolado por empresa.
-    const papelIds = Array.from(new Set([item.papelId, ...item.planos.map((p) => p.suporteId)].filter((x): x is string => !!x)))
+    // Planos do Cálculo (folhas do Editor): item calculado pelo Editor tem o resultado por folha (Cartão,
+    // Cartão (M)…), que é o que o relatório deve mostrar. Item sem folhas segue pelos planos de antes.
+    const folhasRel = await prisma.folhaCalculoGrafico
+      .findMany({
+        where: { itemId, empresaId },
+        orderBy: { sequencia: 'asc' },
+        select: { sequencia: true, nome: true, papel: true, suporteId: true, gramatura: true, resultadoCalculo: true },
+      })
+      .catch(() => [] as Array<{ sequencia: number; nome: string; papel: string; suporteId: string | null; gramatura: unknown; resultadoCalculo: unknown }>)
+    const folhasComResultado = folhasRel.filter((f) => f.resultadoCalculo && typeof f.resultadoCalculo === 'object')
+    const papelIds = Array.from(
+      new Set([item.papelId, ...item.planos.map((p) => p.suporteId), ...folhasRel.map((f) => f.suporteId)].filter((x): x is string => !!x)),
+    )
     const papeis = papelIds.length
       ? await prisma.precoMateriaPrima.findMany({ where: { id: { in: papelIds }, empresaId }, select: { id: true, descricao: true } })
       : []
@@ -8560,7 +8572,23 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         : undefined,
       incluidoPor: criador?.nome || undefined,
       // Planos do item (layout fiel por plano) com nomes de suporte p/ troca.
-      planos: planosComResultado.length
+      planos: folhasComResultado.length
+        ? folhasComResultado.map((f, i) => {
+            const desc = f.suporteId ? papelPorId.get(f.suporteId) ?? null : null
+            const gram = Number(f.gramatura ?? 0)
+            const nomePapel = desc ? (gram > 0 && !desc.includes(String(gram)) ? `${desc} ${String(gram).replace('.', ',')}` : desc) : null
+            return {
+              sequencia: i + 1,
+              nome: f.papel === 'MICRO' ? `${f.nome} (M)` : f.nome,
+              resultadoCalculo: f.resultadoCalculo as any,
+              suporteInfo: { nome: nomePapel, doCadastro: !!desc },
+              suporteOrcadoId: f.suporteId,
+              suporteProducaoId: null,
+              suporteOrcadoNome: null,
+              suporteProducaoNome: null,
+            }
+          })
+        : planosComResultado.length
         ? planosComResultado.map((p) => ({
             sequencia: p.sequencia,
             nome: p.nome,

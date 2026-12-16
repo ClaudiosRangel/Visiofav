@@ -617,7 +617,10 @@ function somarMateriaisDasAtividades(
   cadastro: Map<string, MaterialCadastro>,
 ): ResultadoOrcamento {
   if (cadastro.size === 0) return resultado
-  const folhas = Number((resultado.papel as { folhasBrutas?: unknown } | undefined)?.folhasBrutas ?? 0)
+  // O resultado já passou pelo detalhamento do relatório: o papel traz `folhas` (não mais `folhasBrutas`).
+  // Sem este fallback a área saía 0 e o material (verniz, cola) não era cobrado.
+  const papelRes = resultado.papel as { folhasBrutas?: unknown; folhas?: unknown } | undefined
+  const folhas = Number(papelRes?.folhasBrutas ?? papelRes?.folhas ?? 0)
   const folhaM2 = (Number(params.maquinaImpressao.formatoLargura) / 1000) * (Number(params.maquinaImpressao.formatoAltura) / 1000)
   const consumos: Array<{ materialAcabamentoId: string; nome: string; computarCusto: true; quantidade: number; valorUnitario: number }> = []
   for (const a of atividades) {
