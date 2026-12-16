@@ -17,6 +17,7 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
+import { editarSolicitacao } from './portal-rep-solicitacao-edicao.service'
 import { adicionarAnexo } from '../../orcamento-grafico/pedido-proposta/anexo-pedido-proposta.service'
 import { listarLinks } from '../../orcamento-grafico/pedido-proposta/aprovacao-arte.service'
 import {
@@ -108,6 +109,28 @@ const listarSolicitacoesQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).optional(),
 })
 
+const edicaoSchema = z.object({
+  quantidade: z.number().positive().optional(),
+  tiragensTexto: z.string().max(200).nullable().optional(),
+  tipoEmbalagem: z.string().min(1).max(100).optional(),
+  produtoNome: z.string().max(200).nullable().optional(),
+  medidasTexto: z.string().max(200).nullable().optional(),
+  cartao: z.string().max(300).nullable().optional(),
+  gramaturaTexto: z.string().max(100).nullable().optional(),
+  variacoesArte: z.string().max(200).nullable().optional(),
+  acabamentos: z.string().max(2000).nullable().optional(),
+  acondicionamento: z.string().max(120).nullable().optional(),
+  quantidadePorVolume: z.string().max(100).nullable().optional(),
+  dataEntrega: z.string().max(10).nullable().optional(),
+  entregaMesmoEndereco: z.boolean().optional(),
+  entregaEndereco: z.string().max(500).nullable().optional(),
+  alteracaoImpressao: z.string().max(2000).nullable().optional(),
+  explicacaoArte: z.string().max(4000).nullable().optional(),
+  discriminacao: z.string().max(4000).nullable().optional(),
+  quemEnviaProposta: z.enum(['REPRESENTANTE', 'EMPRESA']).nullable().optional(),
+  observacoes: z.string().max(4000).nullable().optional(),
+}).strict()
+
 const idParamSchema = z.object({
   id: z.string().uuid('ID deve ser um UUID válido'),
 })
@@ -163,6 +186,24 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
     try {
       const solicitacao = await obterSolicitacao(id, request.portalRepUser)
       return reply.status(200).send(solicitacao)
+    } catch (err: any) {
+      const statusCode = err.statusCode || 500
+      const response: Record<string, unknown> = { message: err.message || 'Erro interno' }
+      if (err.code) response.code = err.code
+      return reply.status(statusCode).send(response)
+    }
+  })
+
+  // PATCH /:id — o representante altera a própria solicitação (avisa o Comercial)
+  app.patch('/:id', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { id } = idParamSchema.parse(request.params)
+    const parsed = edicaoSchema.safeParse(request.body)
+    if (!parsed.success) {
+      return reply.status(400).send({ message: 'Dados inválidos.', code: 'DADOS_INVALIDOS' })
+    }
+    try {
+      const r = await editarSolicitacao(id, parsed.data, request.portalRepUser, request.ip)
+      return reply.status(200).send(r)
     } catch (err: any) {
       const statusCode = err.statusCode || 500
       const response: Record<string, unknown> = { message: err.message || 'Erro interno' }

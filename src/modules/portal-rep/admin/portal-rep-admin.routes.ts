@@ -32,6 +32,7 @@ import {
   listarAprovacoesPendentes,
   transicionarSolicitacao,
 } from './portal-rep-admin.service'
+import { ConviteError, enviarConvite } from './convite-representante.service'
 import { criarOrcamentoGraficoDeSolicitacao } from '../../orcamento-grafico/solicitacao-para-orcamento.service'
 
 // ─── Schemas Zod ────────────────────────────────────────────────────────────────
@@ -258,6 +259,31 @@ export async function portalRepAdminRoutes(app: FastifyInstance) {
       const response: Record<string, unknown> = { message: err.message || 'Erro interno' }
       if (err.code) response.code = err.code
       return reply.status(statusCode).send(response)
+    }
+  })
+
+  // ─── POST /representantes/:id/convite — envia o convite (e-mail ou WhatsApp) com nova senha provisória ───
+  app.post('/representantes/:id/convite', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) return reply.status(400).send({ message: 'Empresa não selecionada' })
+    if (!(await verificarPerfilAdmin(user.id))) {
+      return reply.status(403).send({ message: 'Apenas administradores podem enviar convites' })
+    }
+    const parsed = z.object({
+      canal: z.enum(['EMAIL', 'WHATSAPP']),
+      telefone: z.string().max(30).optional().nullable(),
+    }).safeParse(request.body)
+    if (!parsed.success) return reply.status(400).send({ message: 'Dados inválidos.', code: 'DADOS_INVALIDOS' })
+    try {
+      const { id } = idParamSchema.parse(request.params)
+      const r = await enviarConvite(user.empresaId, id, parsed.data.canal, parsed.data.telefone)
+      return reply.status(200).send(r)
+    } catch (err: any) {
+      if (err instanceof ConviteError) {
+        return reply.status(err.statusCode).send({ message: err.message, code: err.code, ...(err.extra ?? {}) })
+      }
+      const statusCode = err.statusCode || 500
+      return reply.status(statusCode).send({ message: err.message || 'Erro interno' })
     }
   })
 

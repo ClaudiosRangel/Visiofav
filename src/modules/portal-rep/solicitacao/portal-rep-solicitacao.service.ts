@@ -136,6 +136,13 @@ const SOLICITACAO_SELECT = {
   atualizadoEm: true,
   // Tiragens pedidas (ex.: "10000, 15000, 25000") e situação da proposta/aprovação.
   tiragensTexto: true,
+  // Campos usados na edição pelo representante.
+  alteracaoImpressao: true,
+  explicacaoArte: true,
+  acondicionamento: true,
+  entregaMesmoEndereco: true,
+  entregaEndereco: true,
+  orcamentoGraficoId: true,
   propostaLiberadaEm: true,
   aprovadaClienteEm: true,
   aprovadaClientePor: true,
