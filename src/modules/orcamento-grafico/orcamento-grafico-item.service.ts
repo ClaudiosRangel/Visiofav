@@ -1259,13 +1259,13 @@ function aplicarTempoMinimoDaImpressao(params: ParamsOrcamento, maquina: any): v
   const minimo = Number(maquina?.tempoMinimoProducaoMin ?? 0)
   if (!(minimo > 0) || !(params.cores?.length > 0)) return
   try {
-    // Folhas que o motor imprime (com a quebra): `folhasBrutas` do papel; `folhas` só existe depois do relatório.
-    const papel = calcularOrcamentoGrafico({ ...params, creditosFiscais: 0 }).papel as unknown as {
-      folhasBrutas?: number
-      folhas?: number
-      folhasNecessarias?: number
-    }
-    const folhas = Number(papel?.folhasBrutas ?? papel?.folhas ?? papel?.folhasNecessarias ?? 0)
+    // Folhas que o motor imprime: o resultado bruto traz só peso e custo no papel, então repete a conta do
+    // motor: folhas necessárias do encaixe + perda fixa, vezes (1 + perda %), arredondado para cima.
+    const bruto = calcularOrcamentoGrafico({ ...params, creditosFiscais: 0 })
+    const necessarias = Number(bruto.encaixe?.folhasNecessarias ?? 0)
+    const folhas = Math.ceil(
+      (necessarias + Number(params.perdas?.impressaoFixaFolhas ?? 0)) * (1 + Number(params.perdas?.impressaoPercent ?? 0) / 100),
+    )
     const m = params.maquinaImpressao as unknown as { velocidade: number; fatorOperacao?: number }
     const fator = Number(m.fatorOperacao) > 0 ? Number(m.fatorOperacao) : 1
     const ph = producaoComTempoMinimo(folhas * fator, Number(m.velocidade), minimo)
