@@ -26,7 +26,7 @@ export class ConviteError extends Error {
 }
 
 export function urlPortal(): string {
-  return (process.env.PORTAL_REP_URL || 'https://representante.vizorerp.com.br/portal-rep').replace(/\/+$/, '')
+  return (process.env.PORTAL_REP_URL || 'https://representante.vizorerp.com.br/portal-rep/login').replace(/\/+$/, '')
 }
 
 /** Logo pública da empresa: arquivo estático /logos/<cnpj>.png do front (fundo claro). */
