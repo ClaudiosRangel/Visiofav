@@ -3159,6 +3159,9 @@ model CentroProducao {
   acertoPorEntradaMin     Decimal? @map("acerto_por_entrada_min") @db.Decimal(8, 2)
   /// Impressão: acerto da passada só de verniz (min). Vazio = igual ao acerto por entrada.
   acertoEntradaVernizMin  Decimal? @map("acerto_entrada_verniz_min") @db.Decimal(8, 2)
+  /// Orçamento: tempo mínimo de produção (min) — a produção (sem o acerto) nunca fica abaixo dele.
+  /// Ex.: Heidelberg CD 5 cores, AFT70 e Bobst S = 60. Vazio = sem mínimo.
+  tempoMinimoProducaoMin  Decimal? @map("tempo_minimo_producao_min") @db.Decimal(8, 2)
   // Fator de folhas-equivalentes na OPERAÃ‡ÃƒO de impressÃ£o (paridade Calcgraf):
   // a impressÃ£o offset reimprime a folha (passagens/retiro) â†’ folhas-equiv >
   // folhas puras. Multiplica as folhas no tempo variÃ¡vel (nÃ£o no acerto).

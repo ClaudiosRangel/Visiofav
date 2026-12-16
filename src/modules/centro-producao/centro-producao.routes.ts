@@ -41,6 +41,8 @@ const centroProducaoBodySchema = z.object({
   // Impressão: acerto por passada de cor e da passada só de verniz (min). Opcionais.
   acertoPorEntradaMin: z.number().min(0).optional().nullable(),
   acertoEntradaVernizMin: z.number().min(0).optional().nullable(),
+  // Orçamento: tempo mínimo de produção (min). Opcional.
+  tempoMinimoProducaoMin: z.number().min(0).optional().nullable(),
   // Quando false, o centro não aparece no painel de Programação. Default true
   // para preservar o comportamento atual de centros já cadastrados.
   disponivelProgramacao: z.boolean().optional(),
@@ -233,6 +235,7 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         tempoSetupMin: body.tempoSetupMin ?? undefined,
         acertoPorEntradaMin: body.acertoPorEntradaMin || null,
         acertoEntradaVernizMin: body.acertoEntradaVernizMin || null,
+        tempoMinimoProducaoMin: body.tempoMinimoProducaoMin || null,
         disponivelProgramacao: body.disponivelProgramacao ?? true,
         ...( { disponivelQuadroProducao: body.disponivelQuadroProducao ?? true } as any ),
         permiteProducaoSimultanea: body.permiteProducaoSimultanea ?? false,
@@ -311,6 +314,8 @@ export async function centroProducaoRoutes(app: FastifyInstance) {
         acertoPorEntradaMin: body.acertoPorEntradaMin === undefined ? centro.acertoPorEntradaMin : body.acertoPorEntradaMin || null,
         acertoEntradaVernizMin:
           body.acertoEntradaVernizMin === undefined ? centro.acertoEntradaVernizMin : body.acertoEntradaVernizMin || null,
+        tempoMinimoProducaoMin:
+          body.tempoMinimoProducaoMin === undefined ? centro.tempoMinimoProducaoMin : body.tempoMinimoProducaoMin || null,
         disponivelProgramacao: body.disponivelProgramacao ?? centro.disponivelProgramacao,
         ...( { disponivelQuadroProducao: body.disponivelQuadroProducao ?? (centro as any).disponivelQuadroProducao ?? true } as any ),
         permiteProducaoSimultanea: body.permiteProducaoSimultanea ?? centro.permiteProducaoSimultanea,

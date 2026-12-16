@@ -147,6 +147,20 @@ export function acertoDasPassadasMin(
   return p.vernizEmPassadaDeCor * porCor + p.entradasCor * porEntrada + p.passadasSoVerniz * verniz
 }
 
+/**
+ * Produção por hora que respeita o tempo mínimo de produção do centro (sistema de referência: "Tempo
+ * mínimo (minutos)"): se `unidades ÷ produção` der menos que o mínimo, a produção vira `unidades ÷ mínimo`.
+ * Sem mínimo, sem unidades ou já acima do mínimo → null (não mexe).
+ * Ex.: CD 5 cores, 3.334 folhas a 5.500/h = 36 min < 60 → 3.334/h (1:00, cálculo 15821).
+ */
+export function producaoComTempoMinimo(unidades: number | null | undefined, producaoHora: number, tempoMinimoMin: number): number | null {
+  const u = Number(unidades)
+  if (!(tempoMinimoMin > 0) || !(u > 0) || !(producaoHora > 0)) return null
+  const minutos = (u / producaoHora) * 60
+  if (minutos >= tempoMinimoMin) return null
+  return (u * 60) / tempoMinimoMin
+}
+
 /** Nome normalizado para casar acondicionamento × material do cadastro. */
 export function normalizarNome(s: string | null | undefined): string {
   return (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()

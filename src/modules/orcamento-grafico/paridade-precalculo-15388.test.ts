@@ -15,6 +15,7 @@ import {
   entradasDaImpressao,
   formatoAbertoDaPeca,
   passadasDaImpressao,
+  producaoComTempoMinimo,
 } from './custos-complementares'
 import { calcularConsumoTinta } from './consumo-tinta'
 import { aplicarPapelAvulsoDigitado } from './papel-avulso'
@@ -125,6 +126,18 @@ describe('pré-cálculo 15821 — tinta do plano Cartão pelo Formato (A) 501 ×
     })
     expect(r.consumoTotalKg).toBeCloseTo(0.685, 2)
     expect(r.custo).toBeCloseTo(14.32, 1)
+  })
+})
+describe('pré-cálculo 15821 — tempo mínimo de produção (60 min)', () => {
+  it('CD 5 cores: 3.334 folhas a 5.500/h = 36 min vira 1:00 → 25 + 60 min × 440 = R$ 623,33', () => {
+    const ph = producaoComTempoMinimo(3334, 5500, 60)!
+    expect(ph).toBe(3334)
+    expect(Math.round((25 / 60 + 3334 / ph) * 440 * 100) / 100).toBe(623.33)
+  })
+  it('acima do mínimo, sem mínimo ou sem unidades: não mexe', () => {
+    expect(producaoComTempoMinimo(10000, 8500, 60)).toBeNull() // AFT70 1:11
+    expect(producaoComTempoMinimo(3334, 5500, 0)).toBeNull()
+    expect(producaoComTempoMinimo(null, 5500, 60)).toBeNull()
   })
 })
 describe('pré-cálculo 15821 (cartão + micro, 10.000 un)', () => {

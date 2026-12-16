@@ -5075,6 +5075,8 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
 // Impressão: acerto por passada de cor e da passada só de verniz (ex.: Heidelberg SM 2 cores 70 / 35).
 await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "acerto_por_entrada_min" DECIMAL(8,2)`)
 await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "acerto_entrada_verniz_min" DECIMAL(8,2)`)
+// Orçamento: tempo mínimo de produção do centro (ex.: CD 5 cores, AFT70, Bobst S = 60 min).
+await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT EXISTS "tempo_minimo_producao_min" DECIMAL(8,2)`)
   try {
     await prisma.$executeRawUnsafe(`ALTER TABLE "restricao_acabamento" ADD CONSTRAINT "restricao_acab_acabamento_fk" FOREIGN KEY ("acabamento_grafico_id") REFERENCES "acabamento_grafico"("id") ON DELETE CASCADE`)
   } catch {}

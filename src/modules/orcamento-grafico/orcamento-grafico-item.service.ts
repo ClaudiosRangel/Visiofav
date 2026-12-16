@@ -34,6 +34,7 @@ import {
   coresDaMaquinaPeloNome,
   normalizarNome,
   passadasDaImpressao,
+  producaoComTempoMinimo,
   quantidadeVolumes,
   type PassadasImpressao,
 } from './custos-complementares'
@@ -996,6 +997,7 @@ export async function montarParamsDoItem(
 
   await ajustarProducaoDasMaquinas(empresaId, params, maquina)
   ajustarTinta(params, input)
+  aplicarTempoMinimoDaImpressao(params, maquina)
   // Crédito de IPI do suporte + encargo financeiro (por último: dependem do papel/folhas já montados).
   await aplicarCustosFinanceirosNoParams(empresaId, params, input)
 
@@ -1218,7 +1220,7 @@ async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcam
   }
   const centros = await prisma.centroProducao.findMany({
     where: { empresaId, id: { in: ids } },
-    select: { id: true, unidadeVelocidade: true, producaoPorTiragem: true },
+    select: { id: true, unidadeVelocidade: true, producaoPorTiragem: true, tempoMinimoProducaoMin: true },
   })
   const porId = new Map(centros.map((c) => [c.id, c]))
   for (const a of acabs) {
@@ -1239,7 +1241,36 @@ async function ajustarProducaoDasMaquinas(empresaId: string, params: ParamsOrcam
     }
   }
   aplicarFatorProducaoDasRestricoes(acabs)
+  // Tempo mínimo de produção do centro (depois da restrição): produção mais rápida que o mínimo vira o mínimo.
+  for (const a of acabs) {
+    if (a.naturezaCusto !== 'HORA_MAQUINA' || typeof a.centroProducaoId !== 'string' || a.producaoDigitada) continue
+    const c = porId.get(a.centroProducaoId)
+    const unidades = a.unidadeBase === 'PRODUTO' ? params.quantidade : folhas
+    const ph = producaoComTempoMinimo(unidades, Number(a.producaoHora), Number(c?.tempoMinimoProducaoMin ?? 0))
+    if (ph != null) a.producaoHora = ph
+  }
 }
+
+/**
+ * Tempo mínimo de produção da máquina de impressão: com as folhas que o motor vai imprimir (pré-cálculo
+ * puro, sem créditos) × entradas, a velocidade é reduzida para que a produção não fique abaixo do mínimo.
+ */
+function aplicarTempoMinimoDaImpressao(params: ParamsOrcamento, maquina: any): void {
+  const minimo = Number(maquina?.tempoMinimoProducaoMin ?? 0)
+  if (!(minimo > 0) || !(params.cores?.length > 0)) return
+  try {
+    const folhas = Number(calcularOrcamentoGrafico({ ...params, creditosFiscais: 0 }).papel?.folhas ?? 0)
+    const m = params.maquinaImpressao as unknown as { velocidade: number; fatorOperacao?: number }
+    const fator = Number(m.fatorOperacao) > 0 ? Number(m.fatorOperacao) : 1
+    const ph = producaoComTempoMinimo(folhas * fator, Number(m.velocidade), minimo)
+    // Motor: produção = folhas × entradas ÷ velocidade → velocidade = folhas × entradas × 60 ÷ mínimo.
+    if (ph != null) m.velocidade = ph
+  } catch {
+    /* segue sem o mínimo */
+  }
+}
+
+
 
 /**
  * Monta os `ParamsOrcamento` do item e calcula esse item UMA vez via o motor
