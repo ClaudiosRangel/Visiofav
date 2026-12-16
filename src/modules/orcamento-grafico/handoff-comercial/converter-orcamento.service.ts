@@ -11,6 +11,7 @@
  * Isolamento multi-tenant: `empresaId` explícito. Idempotência: orçamento já
  * CONVERTIDO não pode ser convertido de novo (evita pedido duplicado).
  */
+import { dadosEntregaDoPedido } from '../pedido-proposta/entrega-pedido'
 import { prisma } from '../../../lib/prisma'
 import { congelarComissoesDoPedido } from '../../comissao-agentes/comissao-agentes.service'
 import { mensagemPendencias, siglasDoOrcamento } from './sigla-item.service'
@@ -76,7 +77,7 @@ export async function converterOrcamentoEmPedido(
   const orcamento = await prisma.orcamentoGrafico.findFirst({
     where: { id: orcamentoId, empresaId },
     select: {
-      id: true, status: true, clienteId: true, vendedorId: true,
+      id: true, status: true, clienteId: true, vendedorId: true, pedidoPropostaId: true,
       precoVenda: true, precoUnitario: true, quantidade: true,
       valorTotalConsolidado: true, observacoes: true, reformaTributaria: true,
       produtoId: true, papelDescricao: true,
@@ -213,6 +214,9 @@ export async function converterOrcamentoEmPedido(
     produtoPorItem.push(produtoId)
   }
 
+  // Entrega informada no Pedido/Proposta: data (primeira entrega) e local seguem para o pedido de venda (Expedição).
+  const entregaPP = orcamento.pedidoPropostaId ? await dadosEntregaDoPedido(empresaId, orcamento.pedidoPropostaId) : null
+  const obsPedido = [orcamento.observacoes, entregaPP?.enderecoEntrega && !(orcamento.observacoes ?? '').includes('Local de entrega') ? `Local de entrega: ${entregaPP.enderecoEntrega}` : null].filter(Boolean).join('\n') || undefined
   // Cria pedido + itens numa transação (tudo-ou-nada).
   const resultado = await prisma.$transaction(async (tx) => {
     const ultimo = await tx.pedidoVenda.findFirst({
@@ -233,7 +237,8 @@ export async function converterOrcamentoEmPedido(
         status: 'RASCUNHO',
         origemPedido: 'ORCAMENTO_GRAFICO',
         orcamentoOrigemId: orcamentoId,
-        observacao: orcamento.observacoes ?? undefined,
+        observacao: obsPedido,
+        dataEntrega: entregaPP?.dataEntrega ? new Date(`${entregaPP.dataEntrega}T12:00:00.000Z`) : undefined,
         exigeAmostra: exige,
       } as never,
       select: { id: true, numero: true },

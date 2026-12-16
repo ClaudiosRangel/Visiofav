@@ -17,6 +17,7 @@ import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { portalRepAuth } from '../auth/portal-rep-auth.middleware'
+import { cancelarSolicitacaoRep } from './portal-rep-solicitacao-cancelamento.service'
 import { editarSolicitacao } from './portal-rep-solicitacao-edicao.service'
 import { adicionarAnexo } from '../../orcamento-grafico/pedido-proposta/anexo-pedido-proposta.service'
 import { listarLinks } from '../../orcamento-grafico/pedido-proposta/aprovacao-arte.service'
@@ -90,6 +91,7 @@ const criarSolicitacaoSchema = z.object({
   numeroMatriz: z.string().max(80).optional(),
   alteracaoImpressao: z.string().max(2000).optional(),
   explicacaoArte: z.string().max(4000).optional(),
+  entregasProgramadas: z.array(z.object({ data: z.string().max(10), quantidade: z.number().positive() })).max(24).optional(),
   entregaMesmoEndereco: z.boolean().optional(),
   entregaEndereco: z.string().max(500).optional(),
   acondicionamento: z.string().max(120).optional(),
@@ -126,6 +128,7 @@ const edicaoSchema = z.object({
   entregaEndereco: z.string().max(500).nullable().optional(),
   alteracaoImpressao: z.string().max(2000).nullable().optional(),
   explicacaoArte: z.string().max(4000).nullable().optional(),
+  entregasProgramadas: z.array(z.object({ data: z.string().max(10), quantidade: z.number().positive() })).max(24).optional(),
   discriminacao: z.string().max(4000).nullable().optional(),
   quemEnviaProposta: z.enum(['REPRESENTANTE', 'EMPRESA']).nullable().optional(),
   observacoes: z.string().max(4000).nullable().optional(),
@@ -186,6 +189,21 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
     try {
       const solicitacao = await obterSolicitacao(id, request.portalRepUser)
       return reply.status(200).send(solicitacao)
+    } catch (err: any) {
+      const statusCode = err.statusCode || 500
+      const response: Record<string, unknown> = { message: err.message || 'Erro interno' }
+      if (err.code) response.code = err.code
+      return reply.status(statusCode).send(response)
+    }
+  })
+
+  // POST /:id/cancelar — cancela com motivo (ou pede o cancelamento quando o pedido já foi gerado)
+  app.post('/:id/cancelar', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { id } = idParamSchema.parse(request.params)
+    const parsed = z.object({ motivo: z.string().max(500) }).safeParse(request.body)
+    if (!parsed.success) return reply.status(400).send({ message: 'Informe o motivo do cancelamento.', code: 'MOTIVO_OBRIGATORIO' })
+    try {
+      return reply.status(200).send(await cancelarSolicitacaoRep(id, parsed.data.motivo, request.portalRepUser, request.ip))
     } catch (err: any) {
       const statusCode = err.statusCode || 500
       const response: Record<string, unknown> = { message: err.message || 'Erro interno' }

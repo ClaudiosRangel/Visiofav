@@ -7388,6 +7388,11 @@ async function migrarCatalogoComercialItens() {
   // Explicação da arte (texto) na solicitação do portal e no Pedido/Proposta (aditivo).
   await prisma.$executeRawUnsafe(`ALTER TABLE "solicitacao_orcamento_rep" ADD COLUMN IF NOT EXISTS "explicacao_arte" TEXT`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "explicacao_arte" TEXT`)
+  // Entregas fracionadas (várias datas) e histórico de alterações do representante (aditivo).
+  for (const t of ["solicitacao_orcamento_rep", "pedido_proposta"]) {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "entregas_programadas" JSONB`)
+    await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "alteracoes_rep" JSONB`)
+  }
   // Chat: imagem/áudio anexado à mensagem (aditivo).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "anexo_mensagem_rep" (
     "id" TEXT NOT NULL,

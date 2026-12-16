@@ -6,6 +6,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { prisma } from '../../lib/prisma'
 import { obterConfigTemplate } from './template-proposta.service'
+import { programacaoEntregaDoOrcamento } from './pedido-proposta/entrega-pedido'
 import { camposPdfDosItens, montarItensProposta } from './proposta-dados.service'
 
 export class PropostaEnvioError extends Error {
@@ -49,6 +50,7 @@ export async function gerarPdfPropostaOrcamento(empresaId: string, orcamentoId: 
     montarItensProposta(empresaId, orcamentoId),
   ])
 
+  const programacaoEntrega = await programacaoEntregaDoOrcamento(empresaId, orcamentoId)
   const n = (v: unknown) => (v === null || v === undefined ? null : Number(v))
   const clienteNome = cliente?.razaoSocial ?? orc.clienteNome ?? 'Cliente não informado'
   const { gerarPropostaPdf } = await import('./orcamento-grafico-proposta-pdf.service')
@@ -75,6 +77,7 @@ export async function gerarPdfPropostaOrcamento(empresaId: string, orcamentoId: 
       observacoes: orc.observacoes,
       criadoEm: orc.criadoEm,
       vendedorNome: vend?.nome ?? null,
+      ...(programacaoEntrega ? { programacaoEntrega } : {}),
       ...(camposPdfDosItens(itens, { prazoPagamento: orc.prazoPagamento }) as object),
     },
     cliente: { nome: clienteNome, cnpj: cliente?.cpfCnpj ?? null, observacao: cliente?.observacao ?? null, email: cliente?.email ?? null },

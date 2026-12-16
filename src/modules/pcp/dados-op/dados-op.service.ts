@@ -2,6 +2,7 @@
  * Dados de programação da OP por item de orçamento (acesso ao banco).
  * empresaId EXPLÍCITO em toda query (o prismaScoped não isola SUPER_ADMIN).
  */
+import { normalizarEntregas } from '../../orcamento-grafico/pedido-proposta/entrega-pedido'
 import { prisma } from '../../../lib/prisma'
 import { calcularSaldo } from '../analise-producao/verificacao-estoque.service'
 import { operacaoDoPedido } from '../../orcamento-grafico/fluxo-operacao/fluxo-operacao.motor'
@@ -111,13 +112,17 @@ export async function obterDadosOp(empresaId: string, itemId: string): Promise<V
       select: {
         tipoPedido: true, tipoPedidoDerivado: true, exigeAmostra: true, exigeProva: true, situacaoArte: true,
         alteracaoImpressao: true, solicitaAlteracao: true, situacaoFaca: true, numeroMatriz: true,
+        dataEntrega: true, entregasProgramadas: true,
       },
     }),
     item.papelId
       ? prisma.precoMateriaPrima.findFirst({ where: { id: item.papelId, empresaId }, select: { descricao: true } })
       : Promise.resolve(null),
   ])
-  const dados = row ? linhaParaDados(row as never) : PADRAO
+  const entregasPedido = normalizarEntregas(pedido?.entregasProgramadas)
+  const dados = row
+    ? linhaParaDados(row as never)
+    : { ...PADRAO, dataEntrega: diaIso(pedido?.dataEntrega ?? null), entregas: entregasPedido }
   const faca = pedido?.situacaoFaca
   return {
     item: {

@@ -2,6 +2,7 @@ import { prisma } from '../../../lib/prisma'
 import { PortalRepUser } from '../auth/portal-rep-auth.middleware'
 import { criarPedidoProposta } from '../../orcamento-grafico/pedido-proposta/pedido-proposta.service'
 import { criarNotificacaoComercial } from '../../orcamento-grafico/handoff-comercial/notificacao-comercial.service'
+import { enderecoCompleto, normalizarEntregas, textoProgramacaoEntrega, type EntregaProgramada } from '../../orcamento-grafico/pedido-proposta/entrega-pedido'
 import { DataEntregaError, parseDataEntrega, validarDataEntregaFutura } from '../../orcamento-grafico/pedido-proposta/data-entrega'
 
 /**
@@ -69,6 +70,8 @@ export interface CriarSolicitacaoInput {
   numeroMatriz?: string
   alteracaoImpressao?: string
   explicacaoArte?: string
+  /** Entrega fracionada com várias datas. */
+  entregasProgramadas?: Array<{ data: string; quantidade: number }>
   entregaMesmoEndereco?: boolean
   entregaEndereco?: string
   acondicionamento?: string
@@ -139,6 +142,8 @@ const SOLICITACAO_SELECT = {
   // Campos usados na edição pelo representante.
   alteracaoImpressao: true,
   explicacaoArte: true,
+  entregasProgramadas: true,
+  alteracoesRep: true,
   acondicionamento: true,
   entregaMesmoEndereco: true,
   entregaEndereco: true,
@@ -164,10 +169,11 @@ const SOLICITACAO_SELECT = {
  * Registra LogAuditoriaRep na criação (Requirement 7.4).
  */
 export async function criarSolicitacao(
-  dados: CriarSolicitacaoInput,
+  dadosEntrada: CriarSolicitacaoInput,
   portalRepUser: PortalRepUser,
   ip?: string,
 ) {
+  let dados = dadosEntrada
   const { empresaId, vendedorId, representanteId } = portalRepUser
   // Data de entrega desejada: formato válido e não pode estar no passado.
   try {
@@ -177,6 +183,17 @@ export async function criarSolicitacao(
     throw e
   }
 
+  // Entrega fracionada com várias datas: cada data não pode estar no passado; a primeira vira a data de entrega.
+  const entregasProgramadas: EntregaProgramada[] = (dados.tipoEntrega || '').toUpperCase() === 'FRACIONADA'
+    ? normalizarEntregas(dados.entregasProgramadas)
+    : []
+  try {
+    for (const e of entregasProgramadas) validarDataEntregaFutura(e.data)
+  } catch (e) {
+    if (e instanceof DataEntregaError) throw { statusCode: 400, message: e.message, code: 'DATA_ENTREGA_INVALIDA' }
+    throw e
+  }
+  if (entregasProgramadas.length) dados = { ...dados, dataEntrega: entregasProgramadas[0].data }
   // Nome do cliente a gravar (congela a razão social no momento da solicitação
   // quando é cliente da carteira; caso prospect, usa o nome informado).
   let clienteNomeFinal: string | null = dados.clienteNome || null
@@ -289,7 +306,7 @@ export async function criarSolicitacao(
       matriz: dados.matriz || null,
       acabamentoManual: dados.acabamentoManual ?? null,
       quantidadePorVolume: dados.quantidadePorVolume || null,
-      quemEnviaProposta: dados.quemEnviaProposta ?? null,
+      quemEnviaProposta: 'REPRESENTANTE',
       anexo1Url: dados.anexo1Url || null,
       anexo2Url: dados.anexo2Url || null,
       discriminacao: dados.discriminacao || null,
@@ -299,6 +316,7 @@ export async function criarSolicitacao(
       entregaEndereco: dados.entregaMesmoEndereco === false ? dados.entregaEndereco || null : null,
       alteracaoImpressao: dados.alteracaoImpressao || null,
       explicacaoArte: dados.explicacaoArte?.trim() || null,
+      entregasProgramadas: entregasProgramadas.length ? entregasProgramadas : undefined,
       acondicionamento: dados.acondicionamento || null,
       status: 'PENDENTE',
     } as never,
@@ -365,10 +383,11 @@ async function espelharEmPedidoProposta(
 
   const entrega = (dados.tipoEntrega || '').toUpperCase()
   const tipoEntrega =
-    entrega === 'UNICA' || (entrega === 'FRACIONADA' && dados.entregaFracionadaDias?.trim())
+    entrega === 'UNICA' || (entrega === 'FRACIONADA' && (dados.entregaFracionadaDias?.trim() || normalizarEntregas(dados.entregasProgramadas).length))
       ? (entrega as 'UNICA' | 'FRACIONADA')
       : null
 
+  const entregasEspelho = entrega === 'FRACIONADA' ? normalizarEntregas(dados.entregasProgramadas) : []
   const exp = (dados.exportacao || '').toUpperCase()
   const exportacao = exp === 'COMUM' || exp === 'EXPORTACAO' ? (exp as 'COMUM' | 'EXPORTACAO') : null
 
@@ -448,6 +467,7 @@ async function espelharEmPedidoProposta(
     cidade: dados.cidade || null,
     tipoEntrega,
     entregaFracionadaDias: tipoEntrega === 'FRACIONADA' ? dados.entregaFracionadaDias : null,
+    entregasProgramadas: entregasEspelho.length ? entregasEspelho : null,
     prazoPagamento: prazoTexto,
     prazoPagamentoId: prazoId,
     produtoNome: dados.produtoNome || null,
@@ -472,7 +492,7 @@ async function espelharEmPedidoProposta(
     matriz: dados.matriz || null,
     acabamentoManual: dados.acabamentoManual,
     quantidadePorVolume: dados.quantidadePorVolume || null,
-    quemEnviaProposta: dados.quemEnviaProposta ?? null,
+    quemEnviaProposta: 'REPRESENTANTE',
     variacoesArte: dados.variacoesArte || null,
     exportacao,
     dataValidade: dados.dataValidade || null,
@@ -566,7 +586,21 @@ export async function obterSolicitacao(id: string, portalRepUser: PortalRepUser)
     }
   }
 
-  return solicitacao
+  // Endereços e programação de entrega já montados para a tela (cliente filtrado por empresa).
+  const cli = solicitacao.clienteId
+    ? await prisma.cliente.findFirst({
+        where: { id: solicitacao.clienteId, empresaId },
+        select: { logradouro: true, numero: true, complemento: true, bairro: true, cidade: true, uf: true, cep: true },
+      })
+    : null
+  const enderecoCliente = enderecoCompleto(cli)
+  const mesmo = solicitacao.entregaMesmoEndereco !== false
+  return {
+    ...solicitacao,
+    enderecoCliente,
+    enderecoEntregaCompleto: mesmo ? enderecoCliente : (solicitacao.entregaEndereco?.trim() || enderecoCliente),
+    programacaoEntrega: textoProgramacaoEntrega(normalizarEntregas(solicitacao.entregasProgramadas), solicitacao.dataEntrega),
+  }
 }
 
 // ─── Cancelar Solicitação ───────────────────────────────────────────────────────
@@ -607,7 +641,7 @@ export async function cancelarSolicitacao(id: string, portalRepUser: PortalRepUs
 
   const cancelada = await prisma.solicitacaoOrcamentoRep.update({
     where: { id },
-    data: { status: 'CANCELADO' },
+    data: { status: 'CANCELADA' },
     select: SOLICITACAO_SELECT,
   })
 

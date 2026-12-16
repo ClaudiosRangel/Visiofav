@@ -5720,6 +5720,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     }
     // Itens reais do orçamento (descrição, tiragens e preços): o cabeçalho antigo fica vazio em orçamento com itens.
     const propostaItens = await montarItensProposta(user.empresaId, id)
+    const programacaoEntregaProposta = await (await import('./pedido-proposta/entrega-pedido')).programacaoEntregaDoOrcamento(user.empresaId, id)
 
     const { gerarPropostaPdf } = await import('./orcamento-grafico-proposta-pdf.service')
 
@@ -5746,6 +5747,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         observacoes: orcamento.observacoes,
         criadoEm: orcamento.criadoEm,
         vendedorNome: vendedorNomeProposta,
+        ...(programacaoEntregaProposta ? { programacaoEntrega: programacaoEntregaProposta } : {}),
         ...(camposPdfDosItens(propostaItens, { prazoPagamento: (orcamento as any).prazoPagamento }) as object),
       },
       cliente: clienteData,

@@ -6,6 +6,7 @@
 import { prisma } from '../../../lib/prisma'
 import { operacaoDoPedido, ROTULO_OPERACAO } from '../fluxo-operacao/fluxo-operacao.motor'
 import { dataEntregaParaTexto } from './data-entrega'
+import { dadosEntregaDoPedido } from './entrega-pedido'
 import { PedidoPropostaError } from './pedido-proposta-estado.service'
 
 export interface ItemResumo {
@@ -42,6 +43,11 @@ export interface ResumoTecnicoPedido {
   observacoes: string | null
   /** Explicação da arte escrita pelo representante (nova arte/alteração) e áudios gravados. */
   explicacaoArte: string | null
+  /** Entregas programadas em texto, local de entrega e endereço do cliente (todos os setores). */
+  programacaoEntrega: string | null
+  enderecoEntrega: string | null
+  enderecoCliente: string | null
+  alteracoesRep: Array<{ em: string; itens: Array<{ rotulo: string; antes: string; depois: string }> }>
   audiosExplicacao: Array<{ id: string; nome: string; tipo: string }>
   orcamento: { id: string; numero: number; etapaCalculo: string | null; itens: ItemResumo[] } | null
 }
@@ -70,7 +76,7 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
       matriz: true, numeroMatriz: true, siglaAcabado: true, dataEntrega: true, exigeAmostra: true, observacoes: true,
       orcamentoGraficoId: true,
       tipoPedido: true, tipoPedidoDerivado: true, exigeProva: true, situacaoArte: true,
-      alteracaoImpressao: true, solicitaAlteracao: true, explicacaoArte: true,
+      alteracaoImpressao: true, solicitaAlteracao: true, explicacaoArte: true, alteracoesRep: true,
     },
   })
   if (!p) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
@@ -110,6 +116,7 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
     select: { id: true, nome: true, tipo: true },
     orderBy: { criadoEm: 'asc' },
   })
+  const ent = await dadosEntregaDoPedido(empresaId, p.id)
   const op = operacaoDoPedido(p as never)
   return {
     pedidoId: p.id,
@@ -134,6 +141,10 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
     exigeAmostra: p.exigeAmostra,
     observacoes: p.observacoes,
     explicacaoArte: p.explicacaoArte ?? null,
+    programacaoEntrega: ent?.programacao ?? null,
+    enderecoEntrega: ent?.enderecoEntrega ?? null,
+    enderecoCliente: ent?.enderecoCliente ?? null,
+    alteracoesRep: (Array.isArray(p.alteracoesRep) ? (p.alteracoesRep as never[]) : []).slice(-5),
     audiosExplicacao: audios,
     orcamento,
   }

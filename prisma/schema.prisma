@@ -4964,6 +4964,10 @@ model PedidoProposta {
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
   /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
   explicacaoArte        String?   @map("explicacao_arte") @db.Text
+  /// Entrega fracionada: [{ data: "AAAA-MM-DD", quantidade: n }]
+  entregasProgramadas   Json?     @map("entregas_programadas")
+  /// Histórico de alterações feitas pelo representante: [{ em, itens: [{ rotulo, antes, depois }] }]
+  alteracoesRep         Json?     @map("alteracoes_rep")
   /// Forma de acondicionamento (cadastro de acabamentos com acondicionamento=true)
   acondicionamento      String?   @db.VarChar(120)
   /// Telefone do cliente (obrigatorio - alinhamento reuniao 24/11/2026)
@@ -7767,6 +7771,10 @@ model SolicitacaoOrcamentoRep {
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
   /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
   explicacaoArte        String?   @map("explicacao_arte") @db.Text
+  /// Entrega fracionada: [{ data: "AAAA-MM-DD", quantidade: n }]
+  entregasProgramadas   Json?     @map("entregas_programadas")
+  /// Histórico de alterações feitas pelo representante: [{ em, itens: [{ rotulo, antes, depois }] }]
+  alteracoesRep         Json?     @map("alteracoes_rep")
   /// Forma de acondicionamento (cadastro de acabamentos com acondicionamento=true)
   acondicionamento      String?   @db.VarChar(120)
 }

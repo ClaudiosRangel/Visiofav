@@ -88,6 +88,8 @@ export interface CriarPedidoPropostaInput {
   entregaEndereco?: string | null
   alteracaoImpressao?: string | null
   explicacaoArte?: string | null
+  /** Entrega fracionada com várias datas: [{ data: AAAA-MM-DD, quantidade }]. */
+  entregasProgramadas?: Array<{ data: string; quantidade: number }> | null
   acondicionamento?: string | null
   /** Solicita alteracao de arte ou faca (operacao ALTERACAO do fluxo). */
   solicitaAlteracao?: boolean
@@ -118,7 +120,7 @@ function validarCampos(input: Partial<CriarPedidoPropostaInput>, criando: boolea
       throw new PedidoPropostaError(400, 'O campo Mercado é obrigatório.', 'VALIDACAO')
     }
   }
-  if (input.tipoEntrega === 'FRACIONADA' && !input.entregaFracionadaDias?.trim()) {
+  if (input.tipoEntrega === 'FRACIONADA' && !input.entregaFracionadaDias?.trim() && !(input.entregasProgramadas?.length)) {
     throw new PedidoPropostaError(
       400,
       'Informe o intervalo de dias para entrega fracionada.',
@@ -144,7 +146,7 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
     'situacaoCliente', 'situacaoFaca', 'numeroMatriz', 'situacaoArte',
     'referenciaOrigemTipo', 'referenciaOrigemNumero',
     'materiaPrimaCamadas', 'entregaMesmoEndereco', 'entregaEndereco',
-    'alteracaoImpressao', 'explicacaoArte', 'acondicionamento', 'quemEnviaProposta',
+    'alteracaoImpressao', 'explicacaoArte', 'acondicionamento', 'quemEnviaProposta', 'entregasProgramadas',
   ] as (keyof CriarPedidoPropostaInput)[]).forEach(set)
 
   // Booleanos: default false quando não informados na criação.

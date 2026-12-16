@@ -12,6 +12,7 @@
  * ler do PedidoProposta. Mantemos cópia enxuta do mapeamento para NÃO arriscar
  * o fluxo da solicitação do representante (em produção).
  */
+import { dadosEntregaDoPedido } from './entrega-pedido'
 import { prisma } from '../../../lib/prisma'
 import { PedidoPropostaError } from './pedido-proposta-estado.service'
 import { aoCriarOrcamento } from './pedido-integracoes.service'
@@ -202,8 +203,11 @@ export async function criarOrcamentoDePedidoProposta(
   if (r.alteracaoImpressao) obsPartes.push(`Alteração na impressão: ${r.alteracaoImpressao}`)
   if (r.explicacaoArte) obsPartes.push(`Explicação da arte: ${r.explicacaoArte}`)
   if (r.acondicionamento) obsPartes.push(`Acondicionamento: ${r.acondicionamento}`)
-  if (r.dataEntrega) obsPartes.push(`Data de entrega: ${formatarDataEntrega(r.dataEntrega)}`)
-  if (r.entregaMesmoEndereco === false && r.entregaEndereco) obsPartes.push(`Entrega em: ${r.entregaEndereco}`)
+  const ent = await dadosEntregaDoPedido(empresaId, rfq.id)
+  if (ent?.programacao) obsPartes.push(`${ent.entregas.length ? 'Entregas programadas' : 'Data de entrega'}: ${ent.programacao}`)
+  else if (r.dataEntrega) obsPartes.push(`Data de entrega: ${formatarDataEntrega(r.dataEntrega)}`)
+  if (ent?.enderecoEntrega) obsPartes.push(`Local de entrega: ${ent.enderecoEntrega}`)
+  else if (r.entregaMesmoEndereco === false && r.entregaEndereco) obsPartes.push(`Entrega em: ${r.entregaEndereco}`)
   if (rfq.acabamentos) obsPartes.push(`Acabamentos solicitados: ${rfq.acabamentos}`)
   if (rfq.observacoes) obsPartes.push(rfq.observacoes)
 

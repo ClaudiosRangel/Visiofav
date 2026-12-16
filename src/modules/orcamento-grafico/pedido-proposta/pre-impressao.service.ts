@@ -860,7 +860,7 @@ export async function salvarFichaRascunho(
         })
       }
     }
-  })
+  }, { timeout: 30000, maxWait: 10000 })
 
   try {
     await registrarEvento({

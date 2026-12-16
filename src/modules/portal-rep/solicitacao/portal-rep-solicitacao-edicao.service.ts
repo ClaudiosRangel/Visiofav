@@ -9,6 +9,7 @@
 import { prisma } from '../../../lib/prisma'
 import { PortalRepUser } from '../auth/portal-rep-auth.middleware'
 import { criarNotificacaoComercial } from '../../orcamento-grafico/handoff-comercial/notificacao-comercial.service'
+import { normalizarEntregas, textoProgramacaoEntrega } from '../../orcamento-grafico/pedido-proposta/entrega-pedido'
 import { DataEntregaError, parseDataEntrega, validarDataEntregaFutura } from '../../orcamento-grafico/pedido-proposta/data-entrega'
 
 export const STATUS_EDITAVEIS = ['PENDENTE', 'EM_ORCAMENTO'] as const
@@ -27,6 +28,7 @@ export const CAMPOS_EDITAVEIS: Array<{ campo: string; rotulo: string; pedido?: s
   { campo: 'acondicionamento', rotulo: 'Acondicionamento', pedido: 'acondicionamento' },
   { campo: 'quantidadePorVolume', rotulo: 'Quantidade por volume', pedido: 'quantidadePorVolume' },
   { campo: 'dataEntrega', rotulo: 'Data de entrega', pedido: 'dataEntrega' },
+  { campo: 'entregasProgramadas', rotulo: 'Entregas programadas', pedido: 'entregasProgramadas' },
   { campo: 'entregaMesmoEndereco', rotulo: 'Entrega no mesmo endereço', pedido: 'entregaMesmoEndereco' },
   { campo: 'entregaEndereco', rotulo: 'Endereço de entrega', pedido: 'entregaEndereco' },
   { campo: 'alteracaoImpressao', rotulo: 'Alteração na impressão', pedido: 'alteracaoImpressao' },
@@ -42,6 +44,7 @@ function texto(v: unknown): string {
   if (v == null) return ''
   if (v instanceof Date) return v.toISOString().slice(0, 10)
   if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
+  if (Array.isArray(v)) return textoProgramacaoEntrega(normalizarEntregas(v)) ?? ''
   return String(v).trim()
 }
 
@@ -83,6 +86,7 @@ export async function editarSolicitacao(
       cartao: true, gramaturaTexto: true, variacoesArte: true, acabamentos: true, acondicionamento: true,
       quantidadePorVolume: true, dataEntrega: true, entregaMesmoEndereco: true, entregaEndereco: true,
       alteracaoImpressao: true, explicacaoArte: true, discriminacao: true, quemEnviaProposta: true, observacoes: true,
+      entregasProgramadas: true, alteracoesRep: true,
     },
   })
   if (!sol) throw { statusCode: 404, message: 'Solicitação não encontrada' }
@@ -119,6 +123,19 @@ export async function editarSolicitacao(
     }
   }
 
+  if (novo.entregasProgramadas !== undefined) {
+    const lista = normalizarEntregas(novo.entregasProgramadas)
+    try {
+      const antigas = new Set(normalizarEntregas(sol.entregasProgramadas).map((e) => e.data))
+      for (const e of lista) if (!antigas.has(e.data)) validarDataEntregaFutura(e.data)
+    } catch (e) {
+      if (e instanceof DataEntregaError) throw { statusCode: 400, message: e.message, code: 'DATA_ENTREGA_INVALIDA' }
+      throw e
+    }
+    novo.entregasProgramadas = lista
+    // A primeira entrega é a data de entrega do pedido (usada na produção e na proposta).
+    if (lista.length) { novo.dataEntrega = lista[0].data; dataEntrega = parseDataEntrega(lista[0].data) }
+  }
   const alteracoes = calcularAlteracoes(sol as unknown as Record<string, unknown>, novo)
   if (alteracoes.length === 0) return { alterados: 0, alteracoes: [] }
 
@@ -126,8 +143,11 @@ export async function editarSolicitacao(
   const dadosSol: Record<string, unknown> = {}
   for (const a of alteracoes) {
     const v = novo[a.campo]
-    dadosSol[a.campo] = a.campo === 'dataEntrega' ? dataEntrega ?? null : (typeof v === 'string' && v.trim() === '' ? null : v)
+    dadosSol[a.campo] = a.campo === 'dataEntrega' ? dataEntrega ?? null : a.campo === 'entregasProgramadas' ? (normalizarEntregas(v).length ? normalizarEntregas(v) : null) : (typeof v === 'string' && v.trim() === '' ? null : v)
   }
+  const registro = { em: new Date().toISOString(), itens: alteracoes.map((a) => ({ rotulo: a.rotulo, antes: a.antes, depois: a.depois })) }
+  const historico = (Array.isArray(sol.alteracoesRep) ? (sol.alteracoesRep as unknown[]) : []).concat(registro).slice(-30)
+  dadosSol.alteracoesRep = historico
   await prisma.solicitacaoOrcamentoRep.updateMany({
     where: { id: sol.id, empresaId, vendedorId },
     data: dadosSol as never,
@@ -136,7 +156,7 @@ export async function editarSolicitacao(
   // Espelha no Pedido/Proposta (mesma empresa e representante; localizado pela referência gravada nas observações)
   const pedido = await prisma.pedidoProposta.findFirst({
     where: { empresaId, representanteId, observacoes: { contains: id } },
-    select: { id: true, numero: true },
+    select: { id: true, numero: true, alteracoesRep: true },
   })
   if (pedido) {
     const dadosPed: Record<string, unknown> = {}
@@ -149,6 +169,7 @@ export async function editarSolicitacao(
       const ref = `Solicitação do portal do representante: ${id}`
       dadosPed.observacoes = [texto(novo.observacoes), ref].filter(Boolean).join('\n')
     }
+    dadosPed.alteracoesRep = (Array.isArray(pedido.alteracoesRep) ? (pedido.alteracoesRep as unknown[]) : []).concat(registro).slice(-30)
     if (Object.keys(dadosPed).length) {
       await prisma.pedidoProposta.updateMany({ where: { id: pedido.id, empresaId }, data: dadosPed as never })
     }
