@@ -7797,9 +7797,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
           // Mesmos materiais do item que o recálculo do item soma no 1º plano (senão a linha da tiragem
           // ficava sem eles e divergia do total e do relatório).
           await aplicarMateriaisDoItemNaPrimeira(empresaId, itemId, calc, baseInput, quantidade)
+          // Crédito de IPI de TODOS os suportes (cada folha tem o seu): somar, não só o da última folha.
+          const ctxUltima = contextoDePrecoDeParams(calc[calc.length - 1].params!)
+          const creditosSomados = calc.reduce((s, c) => s + (Number(c.params!.creditosFiscais) || 0), 0)
           return {
             bruto: brutoDePlanos(calc.map((c) => fechamentoPlanoDoResultado(c.sequencia, c.resultado!))),
-            ctx: contextoDePrecoDeParams(calc[calc.length - 1].params!),
+            ctx: { ...ctxUltima, creditosFiscais: Math.round(creditosSomados * 100) / 100 },
             valorAncorado: null,
           }
         }
@@ -7807,6 +7810,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
         ? async (quantidade: number) => {
             const fechamentos: Array<ReturnType<typeof fechamentoPlanoDoResultado>> = []
             let paramsUltimo: Awaited<ReturnType<typeof montarParamsDoPlano>> | null = null
+            let creditosDosPlanos = 0
             for (const p of planos) {
               const aproveitamento = Number((p.resultadoCalculo as { encaixe?: { aproveitamento?: number } } | null)?.encaixe?.aproveitamento ?? 0)
               const inputPlano: ItemOrcamentoInput =
@@ -7825,11 +7829,17 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
                 acabamentosRicos: (p.acabamentosRicos ?? undefined) as PlanoCalculoInput['acabamentosRicos'],
               })
               paramsUltimo = params
+              creditosDosPlanos += Number(params.creditosFiscais) || 0
               const resCamadas = calcularPlano(params)
               await aplicarCamadasAoResultado(empresaId, p.especificacao, resCamadas, params.papel?.gramatura ?? 0)
               fechamentos.push(fechamentoPlanoDoResultado(p.sequencia, resCamadas))
             }
-            return { bruto: brutoDePlanos(fechamentos), ctx: contextoDePrecoDeParams(paramsUltimo!), valorAncorado: null }
+            // Crédito de IPI de todos os planos (cada suporte tem o seu), não só o do último.
+            return {
+              bruto: brutoDePlanos(fechamentos),
+              ctx: { ...contextoDePrecoDeParams(paramsUltimo!), creditosFiscais: Math.round(creditosDosPlanos * 100) / 100 },
+              valorAncorado: null,
+            }
           }
         : async (quantidade: number) => {
             const params = await montarParamsDoItem(empresaId, { ...baseInput, quantidade })
