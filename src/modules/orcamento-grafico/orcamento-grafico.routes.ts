@@ -3866,17 +3866,20 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     ])
 
     // Sem item ainda: o produto vem do pedido da solicitação (o que o representante pediu).
-    const semItem = lista.filter((o) => !o.itens?.[0]?.descricao?.trim() && o.pedidoPropostaId).map((o) => o.pedidoPropostaId as string)
+    // Também traz o nº e a origem do Pedido/Proposta de cada orçamento (exibidos na fila do Orçamento).
+    const idsPedido = [...new Set(lista.filter((o) => o.pedidoPropostaId).map((o) => o.pedidoPropostaId as string))]
     const produtoDoPedido = new Map<string, string>()
-    if (semItem.length > 0) {
+    const dadosPedido = new Map<string, { numero: number; origem: string }>()
+    if (idsPedido.length > 0) {
       try {
         const peds = await prisma.pedidoProposta.findMany({
-          where: { empresaId: user.empresaId, id: { in: semItem } },
-          select: { id: true, produtoNome: true },
+          where: { empresaId: user.empresaId, id: { in: idsPedido } },
+          select: { id: true, produtoNome: true, numero: true, origem: true },
         })
         for (const p of peds) {
           const nome = (p.produtoNome ?? '').trim()
           if (nome) produtoDoPedido.set(p.id, nome)
+          dadosPedido.set(p.id, { numero: p.numero, origem: p.origem })
         }
       } catch {
         /* sem o nome do pedido: a lista mostra o tipo de embalagem */
@@ -3884,6 +3887,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     }
     const data = lista.map(({ itens, ...o }) => ({
       ...o,
+      pedidoNumero: o.pedidoPropostaId ? (dadosPedido.get(o.pedidoPropostaId)?.numero ?? null) : null,
+      pedidoOrigem: o.pedidoPropostaId ? (dadosPedido.get(o.pedidoPropostaId)?.origem ?? null) : null,
       produtoNome: itens?.[0]?.descricao?.trim() || (o.pedidoPropostaId ? produtoDoPedido.get(o.pedidoPropostaId) : undefined) || null,
       // Orçamento com itens: a quantidade da lista é a do item (o cabeçalho guarda 0).
       quantidade: Number(o.quantidade) > 0 ? o.quantidade : (itens?.[0]?.quantidade ?? o.quantidade),
