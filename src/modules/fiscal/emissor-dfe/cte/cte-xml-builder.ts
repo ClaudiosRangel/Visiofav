@@ -24,7 +24,7 @@ export interface DadosCTe {
   serie: number
   /** Modelo (sempre 57) */
   modelo: number
-  /** Tipo de emissão (1=Normal, 5=Contingência FS-DA, 7=SVC-RS, 8=SVC-SP) */
+  /** Tipo de emissão (1=Normal, 2=Contingência offline, 7=SVC-RS, 8=SVC-SP). 4 (EPEC) e 5 (FS-DA) extintos na NT 2026.004. */
   tpEmis: number
   /** Ambiente (1=Produção, 2=Homologação) */
   ambiente: number
@@ -592,7 +592,7 @@ function buildVPrest(vPrest: DadosValorPrestacao): string {
   return xml
 }
 
-function buildImp(impostos: DadosImpostosCTe): string {
+export function buildImp(impostos: DadosImpostosCTe, vTPrest: number): string {
   let xml = '<imp>\n'
   xml += buildICMSCTe(impostos.icms)
   xml += `<vTotTrib>${fmtDec(impostos.vTotTrib ?? 0)}</vTotTrib>\n`
@@ -602,8 +602,11 @@ function buildImp(impostos: DadosImpostosCTe): string {
   // Reforma Tributária (NT 2025.001): IBSCBS depois de infAdFisco (e de ICMSUFFim), seguido do vTotDFe.
   if (impostos.ibsCbs) {
     xml += buildIBSCBSCTe(impostos.ibsCbs)
-    xml += `<vTotDFe>${fmtDec(impostos.vTotDFe ?? 0)}</vTotDFe>\n`
   }
+  // NT 2026.004 v1.02 (produção 14/12/2026): a SEFAZ compara vRec com vTotDFe (rej. 531). Sem a tag,
+  // o autorizador assume 0 e rejeita. Em 2026 o vTotDFe repete o vTPrest (rej. 365), então é sempre emitido,
+  // com ou sem grupo IBSCBS. Deve ser o último filho de <imp>.
+  xml += `<vTotDFe>${fmtDec(impostos.vTotDFe ?? vTPrest)}</vTotDFe>\n`
   xml += '</imp>'
   return xml
 }
@@ -871,7 +874,7 @@ export function buildCTeXml(dados: DadosCTe): string {
 
   parts.push(buildParticipante('dest', dados.destinatario))
   parts.push(buildVPrest(dados.vPrest))
-  parts.push(buildImp(dados.impostos))
+  parts.push(buildImp(dados.impostos, dados.vPrest.vTPrest))
   parts.push(buildInfCTeNorm(dados.infCTeNorm))
   // NÃO incluir infAdic — no CT-e 4.0 observações vão em <compl><xObs>
 
