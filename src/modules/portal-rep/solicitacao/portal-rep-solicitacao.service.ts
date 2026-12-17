@@ -148,6 +148,7 @@ const SOLICITACAO_SELECT = {
   entregaMesmoEndereco: true,
   entregaEndereco: true,
   orcamentoGraficoId: true,
+  pedidoVendaId: true,
   propostaLiberadaEm: true,
   aprovadaClienteEm: true,
   aprovadaClientePor: true,
@@ -502,6 +503,34 @@ async function espelharEmPedidoProposta(
   })
 }
 
+/** Números que o representante cita ao falar com o Comercial: orçamento, Pedido/Proposta e pedido de venda. */
+export async function numerosDasSolicitacoes(
+  empresaId: string,
+  representanteId: string,
+  sols: Array<{ id: string; orcamentoGraficoId?: string | null; pedidoVendaId?: string | null }>,
+): Promise<Map<string, { numeroOrcamento: number | null; numeroPedidoProposta: number | null; numeroPedidoVenda: number | null }>> {
+  const out = new Map<string, { numeroOrcamento: number | null; numeroPedidoProposta: number | null; numeroPedidoVenda: number | null }>()
+  if (!sols.length) return out
+  const orcIds = [...new Set(sols.map((s) => s.orcamentoGraficoId).filter((x): x is string => !!x))]
+  const pvIds = [...new Set(sols.map((s) => s.pedidoVendaId).filter((x): x is string => !!x))]
+  const [orcs, pvs, props] = await Promise.all([
+    orcIds.length ? prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: orcIds } }, select: { id: true, numero: true } }) : Promise.resolve([]),
+    pvIds.length ? prisma.pedidoVenda.findMany({ where: { empresaId, id: { in: pvIds } }, select: { id: true, numero: true } }) : Promise.resolve([]),
+    prisma.pedidoProposta.findMany({
+      where: { empresaId, representanteId, OR: sols.map((s) => ({ observacoes: { contains: s.id } })) },
+      select: { numero: true, observacoes: true },
+    }),
+  ])
+  for (const s of sols) {
+    out.set(s.id, {
+      numeroOrcamento: orcs.find((o) => o.id === s.orcamentoGraficoId)?.numero ?? null,
+      numeroPedidoVenda: pvs.find((p) => p.id === s.pedidoVendaId)?.numero ?? null,
+      numeroPedidoProposta: props.find((p) => (p.observacoes ?? '').includes(s.id))?.numero ?? null,
+    })
+  }
+  return out
+}
+
 // ─── Listar Solicitações ────────────────────────────────────────────────────────
 
 /**
@@ -551,8 +580,9 @@ export async function listarSolicitacoes(
     prisma.solicitacaoOrcamentoRep.count({ where }),
   ])
 
+  const numeros = await numerosDasSolicitacoes(empresaId, portalRepUser.representanteId, solicitacoes)
   return {
-    dados: solicitacoes,
+    dados: solicitacoes.map((s) => ({ ...s, ...numeros.get(s.id) })),
     total,
     page,
     limit,
@@ -595,8 +625,10 @@ export async function obterSolicitacao(id: string, portalRepUser: PortalRepUser)
     : null
   const enderecoCliente = enderecoCompleto(cli)
   const mesmo = solicitacao.entregaMesmoEndereco !== false
+  const numeros = (await numerosDasSolicitacoes(empresaId, portalRepUser.representanteId, [solicitacao])).get(solicitacao.id)
   return {
     ...solicitacao,
+    ...numeros,
     enderecoCliente,
     enderecoEntregaCompleto: mesmo ? enderecoCliente : (solicitacao.entregaEndereco?.trim() || enderecoCliente),
     programacaoEntrega: textoProgramacaoEntrega(normalizarEntregas(solicitacao.entregasProgramadas), solicitacao.dataEntrega),
