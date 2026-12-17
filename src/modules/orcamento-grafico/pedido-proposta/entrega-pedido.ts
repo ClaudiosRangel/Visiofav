@@ -63,13 +63,14 @@ export interface DadosEntregaPedido {
   entregaMesmoEndereco: boolean
   /** Local de entrega efetivo: o do cliente ou o informado pelo representante. */
   enderecoEntrega: string | null
+  numeroCompraCliente: string | null
 }
 
 /** Reúne data, entregas e endereços do Pedido/Proposta (empresaId explícito; cliente também filtrado). */
 export async function dadosEntregaDoPedido(empresaId: string, pedidoPropostaId: string): Promise<DadosEntregaPedido | null> {
   const p = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoPropostaId, empresaId },
-    select: { dataEntrega: true, entregasProgramadas: true, entregaMesmoEndereco: true, entregaEndereco: true, clienteId: true },
+    select: { numeroCompraCliente: true, dataEntrega: true, entregasProgramadas: true, entregaMesmoEndereco: true, entregaEndereco: true, clienteId: true },
   })
   if (!p) return null
   const cli = p.clienteId
@@ -88,6 +89,7 @@ export async function dadosEntregaDoPedido(empresaId: string, pedidoPropostaId: 
     enderecoCliente,
     entregaMesmoEndereco: mesmo,
     enderecoEntrega: mesmo ? enderecoCliente : (p.entregaEndereco?.trim() || enderecoCliente),
+    numeroCompraCliente: p.numeroCompraCliente?.trim() || null,
   }
 }
 

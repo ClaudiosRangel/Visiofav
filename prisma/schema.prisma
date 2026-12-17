@@ -5028,6 +5028,8 @@ model PedidoProposta {
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
   /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
   explicacaoArte        String?   @map("explicacao_arte") @db.Text
+  /// Número da compra (pedido de compra) do cliente
+  numeroCompraCliente   String?   @map("numero_compra_cliente") @db.VarChar(60)
   /// Entrega fracionada: [{ data: "AAAA-MM-DD", quantidade: n }]
   entregasProgramadas   Json?     @map("entregas_programadas")
   /// Histórico de alterações feitas pelo representante: [{ em, itens: [{ rotulo, antes, depois }] }]
@@ -7905,6 +7907,8 @@ model SolicitacaoOrcamentoRep {
   alteracaoImpressao    String?   @map("alteracao_impressao") @db.Text
   /// Explicação da arte (nova arte ou alteração), escrita pelo representante; o áudio vai como anexo AUDIO_EXPLICACAO
   explicacaoArte        String?   @map("explicacao_arte") @db.Text
+  /// Número da compra (pedido de compra) do cliente
+  numeroCompraCliente   String?   @map("numero_compra_cliente") @db.VarChar(60)
   /// Entrega fracionada: [{ data: "AAAA-MM-DD", quantidade: n }]
   entregasProgramadas   Json?     @map("entregas_programadas")
   /// Histórico de alterações feitas pelo representante: [{ em, itens: [{ rotulo, antes, depois }] }]

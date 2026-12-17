@@ -36,6 +36,7 @@ export const CAMPOS_EDITAVEIS: Array<{ campo: string; rotulo: string; pedido?: s
   { campo: 'entregaEndereco', rotulo: 'Endereço de entrega', pedido: 'entregaEndereco' },
   { campo: 'alteracaoImpressao', rotulo: 'Alteração na impressão', pedido: 'alteracaoImpressao' },
   { campo: 'explicacaoArte', rotulo: 'Explicação da arte', pedido: 'explicacaoArte' },
+  { campo: 'numeroCompraCliente', rotulo: 'Nº de compra do cliente', pedido: 'numeroCompraCliente' },
   { campo: 'discriminacao', rotulo: 'Discriminação', pedido: 'discriminacao' },
   { campo: 'quemEnviaProposta', rotulo: 'Quem envia a proposta', pedido: 'quemEnviaProposta' },
   { campo: 'observacoes', rotulo: 'Observações' },
@@ -89,7 +90,7 @@ export async function editarSolicitacao(
       cartao: true, gramaturaTexto: true, variacoesArte: true, acabamentos: true, acondicionamento: true,
       quantidadePorVolume: true, dataEntrega: true, entregaMesmoEndereco: true, entregaEndereco: true,
       alteracaoImpressao: true, explicacaoArte: true, discriminacao: true, quemEnviaProposta: true, observacoes: true,
-      entregasProgramadas: true, alteracoesRep: true,
+      entregasProgramadas: true, alteracoesRep: true, numeroCompraCliente: true,
     },
   })
   if (!sol) throw { statusCode: 404, message: 'Solicitação não encontrada' }

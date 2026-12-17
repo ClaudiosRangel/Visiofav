@@ -18,6 +18,7 @@ export interface ItemAcompanhamento {
   descricao: string | null
   quantidade: number | null
   numeroOrcamento: number | null
+  numeroPedidoProposta: number | null
   pedidoVendaId: string | null
   fluxo: FluxoView
 }
@@ -46,7 +47,7 @@ async function montar(user: PortalRepUser, filtros: Filtros) {
     const achados = await prisma.pedidoProposta.findMany({
       where: { empresaId, OR: parte.map((s) => ({ observacoes: { contains: s.id } })) },
       select: {
-        id: true, observacoes: true, situacaoInterna: true, estado: true, motivo: true, etapaFluxo: true,
+        id: true, numero: true, observacoes: true, situacaoInterna: true, estado: true, motivo: true, etapaFluxo: true,
         orcamentoGraficoId: true, tipoPedido: true, tipoPedidoDerivado: true, exigeAmostra: true, exigeProva: true,
         situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true, clienteNome: true,
       },
@@ -122,6 +123,7 @@ export async function listarAcompanhamento(user: PortalRepUser, filtros: Filtros
     descricao: (sol as any).tipoEmbalagem ?? null,
     quantidade: (sol as any).quantidade ?? null,
     numeroOrcamento: orc?.numero ?? null,
+    numeroPedidoProposta: ped?.numero ?? null,
     pedidoVendaId: pvId,
     fluxo,
   }))

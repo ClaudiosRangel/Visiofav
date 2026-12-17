@@ -7393,6 +7393,7 @@ async function migrarCatalogoComercialItens() {
   for (const t of ["solicitacao_orcamento_rep", "pedido_proposta"]) {
     await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "entregas_programadas" JSONB`)
     await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "alteracoes_rep" JSONB`)
+    await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ADD COLUMN IF NOT EXISTS "numero_compra_cliente" VARCHAR(60)`)
   }
   // Alterações do representante que dependem de aceite do Comercial, com trilha de logs (aditivo).
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "alteracao_solicitacao_rep" (

@@ -238,6 +238,7 @@ export async function converterOrcamentoEmPedido(
         origemPedido: 'ORCAMENTO_GRAFICO',
         orcamentoOrigemId: orcamentoId,
         observacao: obsPedido,
+        numeroPedidoCliente: entregaPP?.numeroCompraCliente ?? undefined,
         dataEntrega: entregaPP?.dataEntrega ? new Date(`${entregaPP.dataEntrega}T12:00:00.000Z`) : undefined,
         exigeAmostra: exige,
       } as never,

@@ -70,6 +70,7 @@ export interface CriarSolicitacaoInput {
   numeroMatriz?: string
   alteracaoImpressao?: string
   explicacaoArte?: string
+  numeroCompraCliente?: string
   /** Entrega fracionada com várias datas. */
   entregasProgramadas?: Array<{ data: string; quantidade: number }>
   entregaMesmoEndereco?: boolean
@@ -142,6 +143,7 @@ const SOLICITACAO_SELECT = {
   // Campos usados na edição pelo representante.
   alteracaoImpressao: true,
   explicacaoArte: true,
+  numeroCompraCliente: true,
   entregasProgramadas: true,
   alteracoesRep: true,
   acondicionamento: true,
@@ -317,6 +319,7 @@ export async function criarSolicitacao(
       entregaEndereco: dados.entregaMesmoEndereco === false ? dados.entregaEndereco || null : null,
       alteracaoImpressao: dados.alteracaoImpressao || null,
       explicacaoArte: dados.explicacaoArte?.trim() || null,
+      numeroCompraCliente: dados.numeroCompraCliente?.trim() || null,
       entregasProgramadas: entregasProgramadas.length ? entregasProgramadas : undefined,
       acondicionamento: dados.acondicionamento || null,
       status: 'PENDENTE',
@@ -479,6 +482,7 @@ async function espelharEmPedidoProposta(
     entregaEndereco: dados.entregaMesmoEndereco === false ? dados.entregaEndereco || null : null,
     alteracaoImpressao: dados.alteracaoImpressao || null,
     explicacaoArte: dados.explicacaoArte?.trim() || null,
+    numeroCompraCliente: dados.numeroCompraCliente?.trim() || null,
     acondicionamento: dados.acondicionamento || null,
     acabamentosSelecionados: acabamentosSelecionados.length ? acabamentosSelecionados : null,
     tipoEmbalagem: dados.tipoEmbalagem,

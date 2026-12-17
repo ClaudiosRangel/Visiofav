@@ -89,6 +89,7 @@ export interface CriarPedidoPropostaInput {
   entregaEndereco?: string | null
   alteracaoImpressao?: string | null
   explicacaoArte?: string | null
+  numeroCompraCliente?: string | null
   /** Entrega fracionada com várias datas: [{ data: AAAA-MM-DD, quantidade }]. */
   entregasProgramadas?: Array<{ data: string; quantidade: number }> | null
   acondicionamento?: string | null
@@ -147,7 +148,7 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
     'situacaoCliente', 'situacaoFaca', 'numeroMatriz', 'situacaoArte',
     'referenciaOrigemTipo', 'referenciaOrigemNumero',
     'materiaPrimaCamadas', 'entregaMesmoEndereco', 'entregaEndereco',
-    'alteracaoImpressao', 'explicacaoArte', 'acondicionamento', 'quemEnviaProposta', 'entregasProgramadas',
+    'alteracaoImpressao', 'explicacaoArte', 'acondicionamento', 'quemEnviaProposta', 'entregasProgramadas', 'numeroCompraCliente',
   ] as (keyof CriarPedidoPropostaInput)[]).forEach(set)
 
   // Booleanos: default false quando não informados na criação.

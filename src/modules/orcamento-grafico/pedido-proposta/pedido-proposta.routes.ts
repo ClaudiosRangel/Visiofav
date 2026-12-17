@@ -113,6 +113,7 @@ const corpoCriar = z.object({
   entregaEndereco: z.string().max(500).optional().nullable(),
   alteracaoImpressao: z.string().max(2000).optional().nullable(),
   explicacaoArte: z.string().max(4000).optional().nullable(),
+  numeroCompraCliente: z.string().max(60).optional().nullable(),
   entregasProgramadas: z.array(z.object({ data: z.string().max(10), quantidade: z.number().positive() })).max(24).optional().nullable(),
   acondicionamento: z.string().max(120).optional().nullable(),
 })

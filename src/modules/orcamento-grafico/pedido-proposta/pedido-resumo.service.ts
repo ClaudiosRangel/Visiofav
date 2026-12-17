@@ -45,6 +45,7 @@ export interface ResumoTecnicoPedido {
   explicacaoArte: string | null
   /** Entregas programadas em texto, local de entrega e endereço do cliente (todos os setores). */
   programacaoEntrega: string | null
+  numeroCompraCliente: string | null
   enderecoEntrega: string | null
   enderecoCliente: string | null
   alteracoesRep: Array<{ em: string; itens: Array<{ rotulo: string; antes: string; depois: string }> }>
@@ -142,6 +143,7 @@ export async function obterResumoTecnicoPedido(empresaId: string, pedidoId: stri
     observacoes: p.observacoes,
     explicacaoArte: p.explicacaoArte ?? null,
     programacaoEntrega: ent?.programacao ?? null,
+    numeroCompraCliente: ent?.numeroCompraCliente ?? null,
     enderecoEntrega: ent?.enderecoEntrega ?? null,
     enderecoCliente: ent?.enderecoCliente ?? null,
     alteracoesRep: (Array.isArray(p.alteracoesRep) ? (p.alteracoesRep as never[]) : []).slice(-5),

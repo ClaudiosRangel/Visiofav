@@ -219,6 +219,7 @@ export async function criarOrcamentoDePedidoProposta(
   const ent = await dadosEntregaDoPedido(empresaId, rfq.id)
   if (ent?.programacao) obsPartes.push(`${ent.entregas.length ? 'Entregas programadas' : 'Data de entrega'}: ${ent.programacao}`)
   else if (r.dataEntrega) obsPartes.push(`Data de entrega: ${formatarDataEntrega(r.dataEntrega)}`)
+  if (ent?.numeroCompraCliente) obsPartes.push(`Nº de compra do cliente: ${ent.numeroCompraCliente}`)
   if (ent?.enderecoEntrega) obsPartes.push(`Local de entrega: ${ent.enderecoEntrega}`)
   else if (r.entregaMesmoEndereco === false && r.entregaEndereco) obsPartes.push(`Entrega em: ${r.entregaEndereco}`)
   if (rfq.acabamentos) obsPartes.push(`Acabamentos solicitados: ${rfq.acabamentos}`)
