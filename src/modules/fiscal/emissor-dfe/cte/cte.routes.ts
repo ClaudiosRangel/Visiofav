@@ -137,7 +137,10 @@ const emissaoCTeInputSchema = z.object({
   tpServ: z.number().int().min(0).max(4),
   tpCTe: z.number().int().min(0).max(3).default(0),
   modal: z.string().regex(/^0[1-6]$/),
-  tpEmis: z.number().int().min(1).max(9).default(1),
+  // NT CT-e 2026.004 (produção 14/12/2026): EPEC (4) e FS-DA (5) foram extintos; contingência passa a ser offline (2).
+  tpEmis: z.number().int().min(1).max(9).refine((v) => v !== 4 && v !== 5, {
+    message: 'Tipo de emissão 4 (EPEC) e 5 (FS-DA) foram extintos pela NT 2026.004; use 2 (contingência offline)',
+  }).default(1),
 
   // Municípios início/fim
   cMunIni: z.string().max(7).default(''),
