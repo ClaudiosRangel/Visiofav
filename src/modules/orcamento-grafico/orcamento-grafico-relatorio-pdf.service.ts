@@ -5,6 +5,17 @@ import {
   type RelatorioSecaoLinha,
 } from './orcamento-grafico-relatorio.service'
 
+/** Peso total (kg) dos suportes de todos os planos — base do preço por kg praticado. */
+export function pesoSuportesKg(rel: Pick<RelatorioOrcamento, 'planos' | 'suporte'>): number {
+  const linhas = rel.planos.some((p) => (p.suporte ?? []).length > 0)
+    ? rel.planos.flatMap((p) => p.suporte ?? [])
+    : rel.suporte ?? []
+  const kg = linhas
+    .filter((l) => (l.unidade ?? 'KG').toUpperCase() === 'KG')
+    .reduce((s, l) => s + (Number(l.fixo) || 0) + (Number(l.variavel) || 0), 0)
+  return Math.round(kg * 100) / 100
+}
+
 /**
  * PDF do "Relatório de Pré-cálculo de Orçamento": cabeçalho → Informações gerais (dois quadros) →
  * Planos de produção → Materiais e suportes (por plano) → Processos (impressão por plano e
@@ -306,23 +317,33 @@ export function gerarRelatorioPdf(entrada: RelatorioOrcamento | RelatorioOrcamen
         doc.x = L
         doc.y = yr + hResumo + 2
 
-        // ── Simulação de margens ──
+        // ── Simulação de margens (com o preço por kg praticado = valor total ÷ kg de suporte) ──
+        const kg = pesoSuportesKg(rel)
         titulo('SIMULAÇÃO DE MARGENS E PREÇOS')
         tabela(
           [
-            { titulo: 'Tiragem', w: 12 }, { titulo: 'Margem', w: 10, align: 'right' }, { titulo: 'Margem R$', w: 15, align: 'right' },
-            { titulo: 'C.Marg.', w: 10, align: 'right' }, { titulo: 'C.Marg. R$', w: 15, align: 'right' },
-            { titulo: 'Unitário', w: 12, align: 'right' }, { titulo: 'Total', w: 16, align: 'right' }, { titulo: '', w: 10, align: 'center' },
+            { titulo: 'Tiragem', w: 11 }, { titulo: 'Margem', w: 9, align: 'right' }, { titulo: 'Margem R$', w: 14, align: 'right' },
+            { titulo: 'C.Marg.', w: 9, align: 'right' }, { titulo: 'C.Marg. R$', w: 14, align: 'right' },
+            { titulo: 'Unitário', w: 11, align: 'right' }, { titulo: 'Preço/kg', w: 11, align: 'right' },
+            { titulo: 'Total', w: 15, align: 'right' }, { titulo: '', w: 9, align: 'center' },
           ],
           rel.margens.map((m) => ({
             valores: [
               `${int(cab.quantidade)} un.`, `${num(m.markupPerc)}%`, rs(m.margemValor), `${num(m.cmPerc)}%`, rs(m.cmValor),
-              `R$ ${num(m.precoUnitario, 3)}`, rs(m.precoTotal), m.selecionada ? 'Escolhida' : '',
+              `R$ ${num(m.precoUnitario, 3)}`, kg > 0 ? rs(m.precoTotal / kg) : '—', rs(m.precoTotal), m.selecionada ? 'Escolhida' : '',
             ],
             negrito: m.selecionada,
             destaque: m.selecionada,
           })),
         )
+        if (kg > 0) {
+          const escolhida = rel.margens.find((m) => m.selecionada) ?? rel.margens[rel.margens.length - 1]
+          doc.font('Helvetica').fontSize(7.2).fillColor(CINZA_TXT).text(
+            `Preço por kg praticado = valor total ÷ peso total de suporte (${num(kg)} kg)` +
+              (escolhida ? `. Opção escolhida: ${rs(escolhida.precoTotal / kg)}/kg.` : '.'),
+            L, doc.y + 4, { width: W },
+          )
+        }
         if (rel.alteradoPor) {
           doc.font('Helvetica').fontSize(7).fillColor(CINZA_TXT).text(`Alterado por: ${rel.alteradoPor}`, L, doc.y + 6)
         }

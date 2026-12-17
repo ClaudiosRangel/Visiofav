@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { consolidarSecoes, descritivoDaFolha, type RelatorioPlanoBloco } from './orcamento-grafico-relatorio.service'
-import { gerarRelatorioPdf } from './orcamento-grafico-relatorio-pdf.service'
+import { gerarRelatorioPdf, pesoSuportesKg } from './orcamento-grafico-relatorio-pdf.service'
 
 const bloco = (nome: string, extra: Partial<RelatorioPlanoBloco>): RelatorioPlanoBloco => ({
   sequencia: 1, nome, custoSuporte: 0, custoImpressao: 0, custoAcabamento: 0, ...extra,
@@ -41,6 +41,17 @@ describe('relatório consolidado (todos os planos juntos)', () => {
       cores: '4X0', formato: '263 x 416', repeticao: '2x2', corte: '550 x 850', aprovacao: '4', tiragem: 7500,
       maquina: 'Heidelberg CD 5cores', producaoHora: 5500, quebraPerc: 12, aparaPerc: 6.4, folhas: 8400,
     })
+  })
+
+  it('peso de suporte para o preço por kg soma os kg de todos os planos', () => {
+    const kg = pesoSuportesKg({
+      suporte: [],
+      planos: [
+        bloco('TAMPA', { suporte: [{ item: 'A', unidade: 'KG', fixo: 0, variavel: 750.06, subtotal: 1 }] }),
+        bloco('CAIXA', { suporte: [{ item: 'B', unidade: 'KG', fixo: 0, variavel: 1649.47, subtotal: 1 }] }),
+      ],
+    })
+    expect(kg).toBe(2399.53)
   })
 
   it('gera o PDF no novo layout', async () => {
