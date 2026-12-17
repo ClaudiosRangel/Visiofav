@@ -188,11 +188,20 @@ export function assinarXML(params: AssinaturaParams): ResultadoAssinatura {
   // NF-e/MDF-e/Eventos: Signature logo após a tag assinada.
   const isCTe = (tagParaAssinar === 'infCte' || tagParaAssinar === 'infCTe')
   const temInfCTeSupl = isCTe && xml.includes('<infCTeSupl>')
+  // MDF-e 3.00: <MDFe> → <infMDFe> → <infMDFeSupl> (QR Code) → <Signature>
+  const temInfMDFeSupl = tagParaAssinar === 'infMDFe' && xml.includes('<infMDFeSupl>')
 
   if (temInfCTeSupl) {
     sig.computeSignature(xml, {
       location: {
         reference: `//*[local-name(.)='infCTeSupl']`,
+        action: 'after',
+      },
+    })
+  } else if (temInfMDFeSupl) {
+    sig.computeSignature(xml, {
+      location: {
+        reference: `//*[local-name(.)='infMDFeSupl']`,
         action: 'after',
       },
     })

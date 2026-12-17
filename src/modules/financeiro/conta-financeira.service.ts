@@ -104,6 +104,7 @@ export interface TransferenciaInput {
   valor: number
   data: Date
   descricao?: string
+  usuarioId?: string
 }
 
 /**
@@ -135,6 +136,8 @@ export async function transferirEntreContas(prisma: PrismaClient, empresaId: str
         dataCompetencia: competencia,
         descricao,
         categoriaId: null, // transferência é neutra no DRE
+        natureza: 'TRANSFERENCIA',
+        usuarioId: input.usuarioId ?? null,
       },
     })
     const entrada = await tx.lancamentoCaixa.create({
@@ -147,6 +150,8 @@ export async function transferirEntreContas(prisma: PrismaClient, empresaId: str
         dataCompetencia: competencia,
         descricao,
         categoriaId: null,
+        natureza: 'TRANSFERENCIA',
+        usuarioId: input.usuarioId ?? null,
       },
     })
     return { saida, entrada }

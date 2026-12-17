@@ -47,6 +47,8 @@ model Empresa {
   proximoNumeroNFe Int     @default(1) @map("proximo_numero_nfe")
   serieCTe         Int     @default(1) @map("serie_cte")
   proximoNumeroCTe Int     @default(1) @map("proximo_numero_cte")
+  ambienteMDFe     Int?    @map("ambiente_mdfe") // null = segue o ambiente da NF-e
+  serieMDFe        Int     @default(1) @map("serie_mdfe")
   rntrc            String? @map("rntrc") @db.VarChar(20) // ANTT/RNTRC - obrigatÃ³rio no XML do CT-e para transportadoras
   // NFC-e: CSC (CÃ³digo de SeguranÃ§a do Contribuinte) para geraÃ§Ã£o do QRCode
   cscIdNfce        String? @map("csc_id_nfce") @db.VarChar(6)
@@ -1290,7 +1292,13 @@ model ContaPagar {
   tarifaBaixa         Decimal? @map("tarifa_baixa") @db.Decimal(12, 2)
   comprovanteNome     String?  @map("comprovante_nome") @db.VarChar(200)
   comprovanteConteudo String?  @map("comprovante_conteudo") @db.Text
+  // Implantação 12/2026 — baixa parcial, agrupamento, origem e autoria
+  tituloOrigemId    String?  @map("titulo_origem_id") @db.VarChar(36) // saldo gerado por baixa parcial
+  substituidoPorId  String?  @map("substituido_por_id") @db.VarChar(36) // fatura que agrupou este título
+  origemLancamento  String?  @map("origem_lancamento") @db.VarChar(20) // MANUAL | IMPORTACAO | AGRUPAMENTO | BAIXA_PARCIAL
+  criadoPorId       String?  @map("criado_por_id") @db.VarChar(36)
 
+  @@index([empresaId, status])
   @@map("conta_pagar")
 }
 
@@ -1340,7 +1348,13 @@ model ContaReceber {
   tarifaBaixa         Decimal? @map("tarifa_baixa") @db.Decimal(12, 2)
   comprovanteNome     String?  @map("comprovante_nome") @db.VarChar(200)
   comprovanteConteudo String?  @map("comprovante_conteudo") @db.Text
+  // Implantação 12/2026 — baixa parcial, agrupamento, origem e autoria
+  tituloOrigemId    String?  @map("titulo_origem_id") @db.VarChar(36)
+  substituidoPorId  String?  @map("substituido_por_id") @db.VarChar(36)
+  origemLancamento  String?  @map("origem_lancamento") @db.VarChar(20)
+  criadoPorId       String?  @map("criado_por_id") @db.VarChar(36)
 
+  @@index([empresaId, status])
   @@map("conta_receber")
 }
 
@@ -1468,9 +1482,59 @@ model LancamentoCaixa {
   categoriaId       String?  @map("categoria_id")
   estornado         Boolean  @default(false)
   criadoEm          DateTime @default(now()) @map("criado_em")
+  // Implantação 12/2026 — tesouraria com autoria
+  natureza          String?   @db.VarChar(30) // TARIFA_BANCARIA | DESPESA_SEM_NOTA | RECEITA_SEM_NOTA | TRANSFERENCIA | ADIANTAMENTO | OUTROS
+  usuarioId         String?   @map("usuario_id") @db.VarChar(36)
+  estornadoPorId    String?   @map("estornado_por_id") @db.VarChar(36)
+  estornadoEm       DateTime? @map("estornado_em")
+  motivoEstorno     String?   @map("motivo_estorno") @db.VarChar(300)
 
   @@index([empresaId, data])
   @@map("lancamento_caixa")
+}
+
+// Adiantamento de cliente (passivo: devemos mercadoria/dinheiro) ou a
+// fornecedor (ativo: temos direito à mercadoria/dinheiro). O saldo é
+// consumido por compensação com títulos (a receber / a pagar).
+model AdiantamentoFinanceiro {
+  id                String    @id @default(uuid())
+  empresaId         String    @map("empresa_id")
+  tipo              String    @db.VarChar(12) // CLIENTE | FORNECEDOR
+  clienteId         String?   @map("cliente_id")
+  fornecedorId      String?   @map("fornecedor_id")
+  parceiroNome      String?   @map("parceiro_nome") @db.VarChar(200)
+  parceiroDoc       String?   @map("parceiro_doc") @db.VarChar(20)
+  descricao         String    @db.VarChar(300)
+  valor             Decimal   @db.Decimal(14, 2)
+  saldo             Decimal   @db.Decimal(14, 2)
+  data              DateTime
+  dataPrevista      DateTime? @map("data_prevista") // entrega/chegada da nota esperada (alerta)
+  contaFinanceiraId String?   @map("conta_financeira_id")
+  lancamentoCaixaId String?   @map("lancamento_caixa_id")
+  referencia        String?   @db.VarChar(60) // pedido, proposta, contrato
+  status            String    @default("ABERTO") @db.VarChar(15) // ABERTO | COMPENSADO | DEVOLVIDO | CANCELADO
+  usuarioId         String?   @map("usuario_id") @db.VarChar(36)
+  criadoEm          DateTime  @default(now()) @map("criado_em")
+
+  compensacoes CompensacaoAdiantamento[]
+
+  @@index([empresaId, tipo, status])
+  @@map("adiantamento_financeiro")
+}
+
+model CompensacaoAdiantamento {
+  id             String                 @id @default(uuid())
+  empresaId      String                 @map("empresa_id")
+  adiantamentoId String                 @map("adiantamento_id")
+  adiantamento   AdiantamentoFinanceiro @relation(fields: [adiantamentoId], references: [id], onDelete: Cascade)
+  tipoTitulo     String                 @map("tipo_titulo") @db.VarChar(10) // RECEBER | PAGAR | DEVOLUCAO
+  tituloId       String?                @map("titulo_id") @db.VarChar(36)
+  valor          Decimal                @db.Decimal(14, 2)
+  usuarioId      String?                @map("usuario_id") @db.VarChar(36)
+  criadoEm       DateTime               @default(now()) @map("criado_em")
+
+  @@index([adiantamentoId])
+  @@map("compensacao_adiantamento")
 }
 
 model RateioCentroCusto {
@@ -6934,6 +6998,76 @@ model DocumentoFiscal {
   @@index([empresaId, dataEmissao])
   @@index([chaveAcesso])
   @@map("documento_fiscal")
+}
+
+// ============================================================================
+// MDF-e — frota, motoristas e manifesto (implantação 12/2026)
+// ============================================================================
+
+// Veículo usado no transporte (frota própria ou de terceiro) — dados do MDF-e
+model VeiculoTransporte {
+  id             String   @id @default(uuid())
+  empresaId      String   @map("empresa_id")
+  placa          String   @db.VarChar(8)
+  descricao      String?  @db.VarChar(120)
+  renavam        String?  @db.VarChar(11)
+  tara           Int // kg
+  capacidadeKg   Int?     @map("capacidade_kg")
+  capacidadeM3   Int?     @map("capacidade_m3")
+  tipoRodado     String   @default("02") @map("tipo_rodado") @db.VarChar(2) // 01 Truck, 02 Toco, 03 Cavalo, 04 VAN, 05 Utilitário, 06 Outros
+  tipoCarroceria String   @default("02") @map("tipo_carroceria") @db.VarChar(2) // 00 NA, 01 Aberta, 02 Baú, 03 Granel, 04 Container, 05 Sider
+  uf             String   @db.VarChar(2)
+  reboque        Boolean  @default(false)
+  // Proprietário quando o veículo NÃO é da empresa
+  proprio        Boolean  @default(true)
+  propCpfCnpj    String?  @map("prop_cpf_cnpj") @db.VarChar(14)
+  propNome       String?  @map("prop_nome") @db.VarChar(120)
+  propRntrc      String?  @map("prop_rntrc") @db.VarChar(20)
+  propIe         String?  @map("prop_ie") @db.VarChar(20)
+  propUf         String?  @map("prop_uf") @db.VarChar(2)
+  propTipo       Int?     @map("prop_tipo") // 0 TAC agregado, 1 TAC independente, 2 Outros
+  status         Boolean  @default(true)
+  criadoEm       DateTime @default(now()) @map("criado_em")
+
+  @@unique([empresaId, placa])
+  @@map("veiculo_transporte")
+}
+
+model MotoristaTransporte {
+  id        String    @id @default(uuid())
+  empresaId String    @map("empresa_id")
+  nome      String    @db.VarChar(60)
+  cpf       String    @db.VarChar(11)
+  cnh       String?   @db.VarChar(20)
+  validadeCnh DateTime? @map("validade_cnh")
+  telefone  String?   @db.VarChar(20)
+  status    Boolean   @default(true)
+  criadoEm  DateTime  @default(now()) @map("criado_em")
+
+  @@unique([empresaId, cpf])
+  @@map("motorista_transporte")
+}
+
+// Dados de negócio do manifesto (o XML fica no DocumentoFiscal tipo MDFE)
+model ManifestoMdfe {
+  id                String    @id @default(uuid())
+  empresaId         String    @map("empresa_id")
+  documentoFiscalId String    @unique @map("documento_fiscal_id")
+  tpEmit            Int       @map("tp_emit")
+  placa             String    @db.VarChar(8)
+  ufInicio          String    @map("uf_inicio") @db.VarChar(2)
+  ufFim             String    @map("uf_fim") @db.VarChar(2)
+  ciot              String?   @db.VarChar(12)
+  qtdDocumentos     Int       @default(0) @map("qtd_documentos")
+  dados             Json      // entrada completa usada para montar o XML
+  encerradoEm       DateTime? @map("encerrado_em")
+  ufEncerramento    String?   @map("uf_encerramento") @db.VarChar(2)
+  municipioEncerramento String? @map("municipio_encerramento") @db.VarChar(7)
+  criadoPorId       String?   @map("criado_por_id") @db.VarChar(36)
+  criadoEm          DateTime  @default(now()) @map("criado_em")
+
+  @@index([empresaId, placa])
+  @@map("manifesto_mdfe")
 }
 
 model ItemDocumentoFiscal {

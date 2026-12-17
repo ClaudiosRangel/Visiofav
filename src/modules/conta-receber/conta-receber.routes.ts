@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { ErroFinanceiro } from '../financeiro/conta-financeira.service'
+import { contextoDe, responderErroFinanceiro } from '../financeiro/contexto-request'
 import { editarTitulo, cancelarTitulo, estornarBaixa, baixarTitulo, baixarEmLote, excluirTitulo } from '../financeiro/titulo.service'
 import { contabilizarProvisao, contabilizarLiquidacao } from '../financeiro/contabilizacao.service'
 import { incluirTitulo, type InclusaoTituloInput } from '../financeiro/inclusao-titulo.service'
@@ -45,6 +46,9 @@ const receberBodySchema = z.object({
   tarifa: z.number().nonnegative().optional(),
   comprovanteNome: z.string().max(200).optional(),
   comprovanteConteudo: z.string().optional(),
+  // Baixa parcial: quita só `valorRecebido` (principal) e gera um título de saldo
+  parcial: z.boolean().optional(),
+  motivo: z.string().max(300).optional(),
 })
 
 const editarBodySchema = z.object({
@@ -73,8 +77,7 @@ const baixarLoteSchema = z.object({
 })
 
 function tratar(reply: any, err: any) {
-  if (err instanceof ErroFinanceiro) return reply.status(err.status).send({ message: err.message })
-  throw err
+  return responderErroFinanceiro(reply, err)
 }
 
 const listQuerySchema = z.object({
@@ -155,7 +158,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
     const now = new Date()
     const dataComStatus = data.map((c) => ({
       ...c,
-      statusCalculado: c.status === 'RECEBIDA' ? 'RECEBIDA' : (c.dataVencimento < now ? 'VENCIDA' : 'ABERTA'),
+      statusCalculado: c.status !== 'ABERTA' ? c.status : (c.dataVencimento < now ? 'VENCIDA' : 'ABERTA'),
     }))
 
     return { data: dataComStatus, total }
@@ -186,6 +189,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
         tipoDocumento: body.tipoDocumento,
         subtipoDocumento: body.subtipoDocumento,
       }
+      input.criadoPorId = user.id
       const res = await incluirTitulo(prisma, user.empresaId, 'RECEBER', input)
       // D4 — contabilização best-effort da provisão de receita
       await contabilizarProvisao(prisma, user.empresaId, {
@@ -234,7 +238,8 @@ export async function contaReceberRoutes(app: FastifyInstance) {
         tarifa: body.tarifa,
         comprovanteNome: body.comprovanteNome,
         comprovanteConteudo: body.comprovanteConteudo,
-      })
+        parcial: body.parcial,
+      }, contextoDe(request, request.body))
       // D4 — contabilização best-effort da liquidação pelo valor LÍQUIDO efetivo
       const cat = body.categoriaId ?? (resultado as any)?.categoriaId ?? undefined
       const liquido = Number((resultado as any)?.valorRecebido ?? body.valorRecebido)
@@ -263,7 +268,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
         ...resto,
         parceiroId: clienteId,
         dataVencimento: body.dataVencimento ? new Date(body.dataVencimento) : undefined,
-      })
+      }, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -274,7 +279,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await cancelarTitulo(prisma, user.empresaId, 'RECEBER', id)
+      return await cancelarTitulo(prisma, user.empresaId, 'RECEBER', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -285,7 +290,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await excluirTitulo(prisma, user.empresaId, 'RECEBER', id)
+      return await excluirTitulo(prisma, user.empresaId, 'RECEBER', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -296,7 +301,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await estornarBaixa(prisma, user.empresaId, 'RECEBER', id)
+      return await estornarBaixa(prisma, user.empresaId, 'RECEBER', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }

@@ -4,6 +4,8 @@ import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
 import { ErroFinanceiro } from '../financeiro/conta-financeira.service'
+import { contextoDe, responderErroFinanceiro } from '../financeiro/contexto-request'
+import { buscarPossiveisDuplicados } from '../financeiro/controle-financeiro.service'
 import { editarTitulo, cancelarTitulo, estornarBaixa, baixarTitulo, baixarEmLote, excluirTitulo } from '../financeiro/titulo.service'
 import { incluirTitulo, interpretarLinhaDigitavel, type InclusaoTituloInput } from '../financeiro/inclusao-titulo.service'
 import { contabilizarProvisao, contabilizarLiquidacao } from '../financeiro/contabilizacao.service'
@@ -33,6 +35,8 @@ const createBodySchema = z.object({
   codigoReceita: z.string().max(20).optional(),
   competenciaGuia: z.string().max(7).optional(),
   referenciaOrgao: z.string().max(60).optional(),
+  // Usuário confirmou que não é pagamento repetido (ver POSSIVEL_DUPLICIDADE)
+  confirmarDuplicidade: z.boolean().optional(),
 })
 
 const pagarBodySchema = z.object({
@@ -49,6 +53,9 @@ const pagarBodySchema = z.object({
   tarifa: z.number().nonnegative().optional(),
   comprovanteNome: z.string().max(200).optional(),
   comprovanteConteudo: z.string().optional(),
+  // Baixa parcial: quita só `valorPago` (principal) e gera um título de saldo
+  parcial: z.boolean().optional(),
+  motivo: z.string().max(300).optional(),
 })
 
 const editarBodySchema = z.object({
@@ -77,8 +84,7 @@ const baixarLoteSchema = z.object({
 })
 
 function tratar(reply: any, err: any) {
-  if (err instanceof ErroFinanceiro) return reply.status(err.status).send({ message: err.message })
-  throw err
+  return responderErroFinanceiro(reply, err)
 }
 
 const listQuerySchema = z.object({
@@ -161,7 +167,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
     const now = new Date()
     const dataComStatus = data.map((c) => ({
       ...c,
-      statusCalculado: c.status === 'PAGA' ? 'PAGA' : (c.dataVencimento < now ? 'VENCIDA' : 'ABERTA'),
+      statusCalculado: c.status !== 'ABERTA' ? c.status : (c.dataVencimento < now ? 'VENCIDA' : 'ABERTA'),
     }))
 
     return { data: dataComStatus, total }
@@ -195,6 +201,24 @@ export async function contaPagarRoutes(app: FastifyInstance) {
         codigoReceita: body.codigoReceita,
         competenciaGuia: body.competenciaGuia,
         referenciaOrgao: body.referenciaOrgao,
+      }
+      input.criadoPorId = user.id
+      // Alerta de pagamento repetido (mesmo fornecedor + valor + vencimento próximo, ou mesmo nº de documento)
+      if (!body.confirmarDuplicidade) {
+        const dup = await buscarPossiveisDuplicados(prisma, user.empresaId, 'PAGAR', {
+          parceiroId: body.fornecedorId,
+          parceiroDoc: body.parceiroDocLivre?.replace(/\D/g, '') || null,
+          valor: body.parcelas && body.parcelas > 1 ? Number((body.valor / body.parcelas).toFixed(2)) : body.valor,
+          dataVencimento: input.dataVencimento,
+          numeroDocumento: body.numeroDocumento,
+        })
+        if (dup.length > 0) {
+          return reply.status(409).send({
+            message: 'Possível pagamento em duplicidade: já existe título parecido para este fornecedor.',
+            codigo: 'POSSIVEL_DUPLICIDADE',
+            possiveisDuplicados: dup,
+          })
+        }
       }
       const res = await incluirTitulo(prisma, user.empresaId, 'PAGAR', input)
       // D4 — contabilização best-effort da provisão (não bloqueia o financeiro)
@@ -256,7 +280,8 @@ export async function contaPagarRoutes(app: FastifyInstance) {
         tarifa: body.tarifa,
         comprovanteNome: body.comprovanteNome,
         comprovanteConteudo: body.comprovanteConteudo,
-      })
+        parcial: body.parcial,
+      }, contextoDe(request, request.body))
       // D4 — contabilização best-effort da liquidação pelo valor LÍQUIDO efetivo
       const cat = body.categoriaId ?? (resultado as any)?.categoriaId ?? undefined
       const liquido = Number((resultado as any)?.valorPago ?? body.valorPago)
@@ -285,7 +310,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
         ...resto,
         parceiroId: fornecedorId,
         dataVencimento: body.dataVencimento ? new Date(body.dataVencimento) : undefined,
-      })
+      }, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -295,7 +320,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await cancelarTitulo(prisma, user.empresaId, 'PAGAR', id)
+      return await cancelarTitulo(prisma, user.empresaId, 'PAGAR', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -306,7 +331,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await excluirTitulo(prisma, user.empresaId, 'PAGAR', id)
+      return await excluirTitulo(prisma, user.empresaId, 'PAGAR', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }
@@ -316,7 +341,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParamsSchema.parse(request.params)
-      return await estornarBaixa(prisma, user.empresaId, 'PAGAR', id)
+      return await estornarBaixa(prisma, user.empresaId, 'PAGAR', id, contextoDe(request, request.body))
     } catch (err) {
       return tratar(reply, err)
     }

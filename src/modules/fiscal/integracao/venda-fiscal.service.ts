@@ -65,6 +65,10 @@ export interface ItemPedidoVendaComProduto {
   quantidade: number | { toNumber(): number }
   precoFinal: number | { toNumber(): number }
   valorTotal: number | { toNumber(): number }
+  /** Frete/seguro/outras do item (já incluídos em `valorTotal`). Vão para vFrete/vSeg/vOutro. */
+  frete?: number | { toNumber(): number } | null
+  seguro?: number | { toNumber(): number } | null
+  outrasDespesas?: number | { toNumber(): number } | null
   unidade: string
   produto: {
     codigo: string
@@ -124,6 +128,32 @@ function toNumber(value: number | { toNumber(): number } | null | undefined): nu
   if (value === null || value === undefined) return 0
   if (typeof value === 'number') return value
   return value.toNumber()
+}
+
+const r2v = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/**
+ * Separa o `valorTotal` do item do pedido (que já soma frete, seguro e outras
+ * despesas) em vProd = qCom × vUnCom e nos acessórios. Quando o item não traz
+ * os acessórios separados, a diferença positiva vai para vOutro, para o total
+ * da nota continuar igual ao do pedido. Função pura (exportada p/ teste).
+ */
+export function separarValoresDoItem(item: Pick<ItemPedidoVendaComProduto, 'quantidade' | 'precoFinal' | 'valorTotal' | 'frete' | 'seguro' | 'outrasDespesas'>) {
+  const vProd = r2v(toNumber(item.quantidade) * toNumber(item.precoFinal))
+  const total = r2v(toNumber(item.valorTotal))
+  let vFrete = r2v(toNumber(item.frete))
+  let vSeg = r2v(toNumber(item.seguro))
+  let vOutro = r2v(toNumber(item.outrasDespesas))
+  const residuo = r2v(total - vProd - vFrete - vSeg - vOutro)
+  if (residuo > 0.009) vOutro = r2v(vOutro + residuo)
+  if (residuo < -0.009 && vFrete + vSeg + vOutro > 0) {
+    // Acessórios informados maiores que o embutido no total: confia no total.
+    const sobra = Math.max(0, r2v(total - vProd))
+    vFrete = Math.min(vFrete, sobra)
+    vSeg = Math.min(vSeg, r2v(sobra - vFrete))
+    vOutro = r2v(Math.max(0, sobra - vFrete - vSeg))
+  }
+  return { vProd, vFrete, vSeg, vOutro }
 }
 
 function gerarCNF(): string {
@@ -241,6 +271,7 @@ export function montarDadosNFe(params: {
       ? (item.produto.cfopInterest || '6102')
       : (item.produto.cfopEstadual || '5102')
 
+    const { vProd, vFrete, vSeg, vOutro } = separarValoresDoItem(item)
     return {
       nItem: index + 1,
       codigoProd: item.produto.codigo,
@@ -250,7 +281,12 @@ export function montarDadosNFe(params: {
       unidade: item.produto.unidade || item.unidade || 'UN',
       quantidade: toNumber(item.quantidade),
       valorUnitario: toNumber(item.precoFinal),
-      valorTotal: toNumber(item.valorTotal),
+      // vProd = qCom × vUnCom (regra 629 da SEFAZ). Frete/seguro/outras do item
+      // vão nos campos próprios em vez de inflar o valor do produto.
+      valorTotal: vProd,
+      ...(vFrete > 0 ? { valorFrete: vFrete } : {}),
+      ...(vSeg > 0 ? { valorSeguro: vSeg } : {}),
+      ...(vOutro > 0 ? { valorOutras: vOutro } : {}),
       xPed,
     }
   })

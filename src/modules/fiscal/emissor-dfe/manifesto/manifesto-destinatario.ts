@@ -110,8 +110,9 @@ function validarJustificativaNaoRealizada(justificativa: string): void {
  * Formata data+hora para formato SEFAZ: YYYY-MM-DDThh:mm:ss-03:00
  */
 function fmtDataHora(date: Date): string {
-  const iso = date.toISOString().slice(0, 19)
-  return `${iso}-03:00`
+  // Hora local de Brasília: toISOString() é UTC; sem subtrair 3h a hora fica no futuro
+  const br = new Date(date.getTime() - 3 * 60 * 60 * 1000)
+  return `${br.toISOString().slice(0, 19)}-03:00`
 }
 
 /**
@@ -167,7 +168,7 @@ ${detEventoConteudo}
 </detEvento>
 </infEvento>
 </evento>
-</envEvento>`
+</envEvento>`.replace(/>\s+</g, '><')
 }
 
 // === Funções auxiliares ===

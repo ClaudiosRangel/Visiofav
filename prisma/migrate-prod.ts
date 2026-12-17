@@ -6488,6 +6488,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarClienteComplementar()
   await migrarAlmoxarifado()
   await migrarMetaEmpresa()
+  await migrarImplantacaoFinanceiroMdfe()
 }
 
 /**
@@ -7651,4 +7652,128 @@ async function migrarMetaEmpresa() {
     await prisma.$executeRawUnsafe(`ALTER TABLE "meta_empresa" ADD CONSTRAINT "meta_empresa_empresa_id_fkey" FOREIGN KEY ("empresa_id") REFERENCES "empresa"("id") ON DELETE RESTRICT ON UPDATE CASCADE`)
   } catch { /* FK ja existe */ }
   console.log('OK Gerencial: meta_empresa')
+}
+
+/**
+ * Implantação 12/2026 (faturamento, financeiro, MDF-e). ADITIVO e idempotente:
+ * só colunas nulas, tabelas novas e índices IF NOT EXISTS.
+ * Branch feat/implantacao-faturamento-financeiro-mdfe.
+ */
+async function migrarImplantacaoFinanceiroMdfe() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  for (const tabela of ['conta_pagar', 'conta_receber']) {
+    for (const [c, t] of [
+      ['titulo_origem_id', 'VARCHAR(36)'], ['substituido_por_id', 'VARCHAR(36)'],
+      ['origem_lancamento', 'VARCHAR(20)'], ['criado_por_id', 'VARCHAR(36)'],
+    ]) {
+      await exec(`ALTER TABLE "${tabela}" ADD COLUMN IF NOT EXISTS "${c}" ${t}`)
+    }
+    await exec(`CREATE INDEX IF NOT EXISTS "${tabela}_empresa_id_status_idx" ON "${tabela}"("empresa_id","status")`)
+  }
+  for (const [c, t] of [
+    ['natureza', 'VARCHAR(30)'], ['usuario_id', 'VARCHAR(36)'], ['estornado_por_id', 'VARCHAR(36)'],
+    ['estornado_em', 'TIMESTAMP(3)'], ['motivo_estorno', 'VARCHAR(300)'],
+  ]) {
+    await exec(`ALTER TABLE "lancamento_caixa" ADD COLUMN IF NOT EXISTS "${c}" ${t}`)
+  }
+
+  await exec(`CREATE TABLE IF NOT EXISTS "adiantamento_financeiro" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "tipo" VARCHAR(12) NOT NULL,
+    "cliente_id" TEXT,
+    "fornecedor_id" TEXT,
+    "parceiro_nome" VARCHAR(200),
+    "parceiro_doc" VARCHAR(20),
+    "descricao" VARCHAR(300) NOT NULL,
+    "valor" DECIMAL(14,2) NOT NULL,
+    "saldo" DECIMAL(14,2) NOT NULL,
+    "data" TIMESTAMP(3) NOT NULL,
+    "data_prevista" TIMESTAMP(3),
+    "conta_financeira_id" TEXT,
+    "lancamento_caixa_id" TEXT,
+    "referencia" VARCHAR(60),
+    "status" VARCHAR(15) NOT NULL DEFAULT 'ABERTO',
+    "usuario_id" VARCHAR(36),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "adiantamento_financeiro_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE INDEX IF NOT EXISTS "adiantamento_financeiro_empresa_id_tipo_status_idx" ON "adiantamento_financeiro"("empresa_id","tipo","status")`)
+  await exec(`CREATE TABLE IF NOT EXISTS "compensacao_adiantamento" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "adiantamento_id" TEXT NOT NULL,
+    "tipo_titulo" VARCHAR(10) NOT NULL,
+    "titulo_id" VARCHAR(36),
+    "valor" DECIMAL(14,2) NOT NULL,
+    "usuario_id" VARCHAR(36),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "compensacao_adiantamento_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE INDEX IF NOT EXISTS "compensacao_adiantamento_adiantamento_id_idx" ON "compensacao_adiantamento"("adiantamento_id")`)
+  try {
+    await exec(`ALTER TABLE "compensacao_adiantamento" ADD CONSTRAINT "compensacao_adiantamento_adiantamento_id_fkey" FOREIGN KEY ("adiantamento_id") REFERENCES "adiantamento_financeiro"("id") ON DELETE CASCADE ON UPDATE CASCADE`)
+  } catch { /* FK já existe */ }
+  // ---- MDF-e: ambiente/série, frota, motoristas, manifesto ----
+  await exec(`ALTER TABLE "empresa" ADD COLUMN IF NOT EXISTS "ambiente_mdfe" INTEGER`)
+  await exec(`ALTER TABLE "empresa" ADD COLUMN IF NOT EXISTS "serie_mdfe" INTEGER NOT NULL DEFAULT 1`)
+  await exec(`CREATE TABLE IF NOT EXISTS "veiculo_transporte" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "placa" VARCHAR(8) NOT NULL,
+    "descricao" VARCHAR(120),
+    "renavam" VARCHAR(11),
+    "tara" INTEGER NOT NULL,
+    "capacidade_kg" INTEGER,
+    "capacidade_m3" INTEGER,
+    "tipo_rodado" VARCHAR(2) NOT NULL DEFAULT '02',
+    "tipo_carroceria" VARCHAR(2) NOT NULL DEFAULT '02',
+    "uf" VARCHAR(2) NOT NULL,
+    "reboque" BOOLEAN NOT NULL DEFAULT false,
+    "proprio" BOOLEAN NOT NULL DEFAULT true,
+    "prop_cpf_cnpj" VARCHAR(14),
+    "prop_nome" VARCHAR(120),
+    "prop_rntrc" VARCHAR(20),
+    "prop_ie" VARCHAR(20),
+    "prop_uf" VARCHAR(2),
+    "prop_tipo" INTEGER,
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "veiculo_transporte_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "veiculo_transporte_empresa_id_placa_key" ON "veiculo_transporte"("empresa_id","placa")`)
+  await exec(`CREATE TABLE IF NOT EXISTS "motorista_transporte" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "nome" VARCHAR(60) NOT NULL,
+    "cpf" VARCHAR(11) NOT NULL,
+    "cnh" VARCHAR(20),
+    "validade_cnh" TIMESTAMP(3),
+    "telefone" VARCHAR(20),
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "motorista_transporte_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "motorista_transporte_empresa_id_cpf_key" ON "motorista_transporte"("empresa_id","cpf")`)
+  await exec(`CREATE TABLE IF NOT EXISTS "manifesto_mdfe" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "documento_fiscal_id" TEXT NOT NULL,
+    "tp_emit" INTEGER NOT NULL,
+    "placa" VARCHAR(8) NOT NULL,
+    "uf_inicio" VARCHAR(2) NOT NULL,
+    "uf_fim" VARCHAR(2) NOT NULL,
+    "ciot" VARCHAR(12),
+    "qtd_documentos" INTEGER NOT NULL DEFAULT 0,
+    "dados" JSONB NOT NULL,
+    "encerrado_em" TIMESTAMP(3),
+    "uf_encerramento" VARCHAR(2),
+    "municipio_encerramento" VARCHAR(7),
+    "criado_por_id" VARCHAR(36),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "manifesto_mdfe_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "manifesto_mdfe_documento_fiscal_id_key" ON "manifesto_mdfe"("documento_fiscal_id")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "manifesto_mdfe_empresa_id_placa_idx" ON "manifesto_mdfe"("empresa_id","placa")`)
+  console.log('OK Implantação: financeiro (baixa parcial, agrupamento, adiantamentos, tesouraria) + MDF-e (frota, motoristas, manifesto)')
 }
