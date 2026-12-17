@@ -27,6 +27,7 @@ import {
   statusServicoMdfe,
   listarMdfe,
   notasDisponiveisParaMdfe,
+  prontidaoMdfe,
 } from './mdfe-v3.service'
 
 const idParams = z.object({ id: z.string().uuid() })
@@ -206,6 +207,13 @@ export async function mdfeRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       return await consultarNaoEncerrados(user.empresaId)
+    } catch (e) { return tratar(reply, e) }
+  })
+
+  app.get('/mdfe/prontidao', async (request, reply) => {
+    try {
+      const user = request.user as { empresaId: string }
+      return await prontidaoMdfe(user.empresaId)
     } catch (e) { return tratar(reply, e) }
   })
 

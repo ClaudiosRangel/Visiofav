@@ -635,6 +635,41 @@ export async function listarMdfe(empresaId: string, f: { status?: string; page: 
   }
 }
 
+/** O que falta para emitir o primeiro MDF-e (checklist da homologação). */
+export async function prontidaoMdfe(empresaId: string) {
+  const e = await prisma.empresa.findUnique({ where: { id: empresaId } })
+  if (!e) throw new ErroMdfe(404, 'Empresa não encontrada')
+  const itens: Array<{ item: string; ok: boolean; detalhe?: string }> = []
+  const campos: Array<[string, unknown]> = [
+    ['CNPJ', e.cnpj], ['Inscrição Estadual', e.inscEstadual], ['UF', e.uf], ['Código IBGE do município', e.codigoMunicipio],
+    ['Cidade', e.cidade], ['Logradouro', e.logradouro], ['Bairro', e.bairro], ['CEP', e.cep],
+  ]
+  const faltando = campos.filter(([, v]) => !v).map(([n]) => n)
+  itens.push({ item: 'Cadastro da empresa', ok: !faltando.length, detalhe: faltando.length ? `Falta: ${faltando.join(', ')}` : undefined })
+  const cert = await prisma.certificadoDigital.findFirst({
+    where: { empresaId, ativo: true },
+    orderBy: { validoAte: 'desc' },
+    select: { validoAte: true },
+  })
+  const dias = cert ? Math.floor((cert.validoAte.getTime() - Date.now()) / 86400000) : -1
+  itens.push({
+    item: 'Certificado digital A1',
+    ok: dias > 0,
+    detalhe: !cert ? 'Nenhum certificado ativo' : dias <= 0 ? 'Certificado vencido' : dias < 30 ? `Vence em ${dias} dias` : `Válido por ${dias} dias`,
+  })
+  const ambiente = Number((e as any).ambienteMDFe ?? e.ambienteNFe) === 1 ? 1 : 2
+  itens.push({ item: 'Ambiente', ok: true, detalhe: ambiente === 1 ? 'Produção (MDF-e com valor fiscal)' : 'Homologação (teste, sem valor fiscal)' })
+  const [veiculos, motoristas] = await Promise.all([
+    prisma.veiculoTransporte.count({ where: { empresaId, status: true, reboque: false } }),
+    prisma.motoristaTransporte.count({ where: { empresaId, status: true } }),
+  ])
+  itens.push({ item: 'Veículos cadastrados', ok: veiculos > 0, detalhe: `${veiculos} ativo(s)` })
+  itens.push({ item: 'Motoristas cadastrados', ok: motoristas > 0, detalhe: `${motoristas} ativo(s)` })
+  itens.push({ item: 'Responsável técnico (opcional)', ok: true, detalhe: e.respTecCnpj ? 'Informado' : 'Não informado' })
+  itens.push({ item: 'RNTRC (só carga de terceiros)', ok: true, detalhe: e.rntrc ? `RNTRC ${e.rntrc}` : 'Não informado: necessário apenas para transporte de terceiros' })
+  return { ambiente, pronto: itens.every((i) => i.ok), itens }
+}
+
 /** NF-e autorizadas sem MDF-e ainda, para escolher na tela. */
 export async function notasDisponiveisParaMdfe(empresaId: string, dias = 15) {
   const desde = new Date(Date.now() - dias * 86400000)
