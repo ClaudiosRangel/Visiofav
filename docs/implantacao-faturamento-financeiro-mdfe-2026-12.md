@@ -132,8 +132,11 @@ fraude) + análise de MDF-e/CIOT. Branch `feat/implantacao-faturamento-financeir
    manual do banco da Wega.
 3. **Integração de CIOT com instituição de pagamento** (Pamcard, Repom, e-Frete, NDD…): exige contrato e credenciais.
 4. **NFS-e de serviços tomados:** depende do padrão do município (Petrópolis/Rio) e do portal nacional.
-5. **Permissão por ação** (quem pode baixar, editar…) além do módulo. Hoje o controle é pela autorização de
-   responsável nas operações sensíveis.
-6. **Contabilização automática** de baixa parcial, agrupamento, adiantamento e tesouraria.
+5. ~~Permissão por ação~~ **Feito** (`financeiro-permissoes.service.ts`, tela `/financeiro/permissoes`): Parametro
+   `financeiro.permissoes.<usuarioId>`; sem configuração = tudo liberado; ADMIN sempre tudo.
+6. ~~Contabilização automática~~ **Feito** (de/para por categoria; sem de/para fica PENDENTE): liquidação dentro de
+   `baixarTitulo` (cobre lote, CNAB, Pix), estorno de baixa e de caixa com partidas invertidas, tesouraria,
+   adiantamentos (criação, compensação, devolução), provisão de receita da NF-e/CT-e (e estorno no cancelamento) e
+   provisão das compras. Não contabiliza: agrupamento (só substitui títulos) e transferência entre contas.
 7. O módulo antigo `mdfe-emissao.service.ts` / `mdfe-xml-builder.ts` ficou sem uso (só o teste antigo o importa).
    Remover depois de homologar o novo.
