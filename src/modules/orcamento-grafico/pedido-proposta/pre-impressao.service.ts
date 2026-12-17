@@ -7,6 +7,7 @@
 import { prisma } from '../../../lib/prisma'
 import { dataOrcamentoHoje, proximoNumeroOrcamentoLivre } from '../cadastros/serie-documento.service'
 import { registrarEvento } from './servico-eventos.service'
+import { gramaturaPrincipal } from './encaminhar-orcamento.service'
 import { dataEntregaParaTexto } from './data-entrega'
 import { resumirAcabamentos } from './pedido-resumo.service'
 import { operacaoDoPedido } from '../fluxo-operacao/fluxo-operacao.motor'
@@ -398,7 +399,7 @@ export async function solicitarPreCalculo(
   }
 
   const medidas = parseMedidasPreCalc(r.medidasTexto)
-  const gramaturaNum = r.gramatura ? Number(String(r.gramatura).replace(/[^\d.]/g, '')) : null
+  const gramaturaNum = gramaturaPrincipal(r.gramatura)
   const descricaoProduto = (r.produtoNome && String(r.produtoNome).trim()) ? String(r.produtoNome).trim() : (r.tipoEmbalagem ?? null)
 
   const obsPartes: string[] = [`Pré-cálculo (rascunho) do Pedido/Proposta nº ${r.numero} (${r.id})`]

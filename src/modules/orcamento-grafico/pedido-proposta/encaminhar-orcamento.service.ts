@@ -57,6 +57,19 @@ function parseMedidasTexto(texto: string | null): Record<string, number> {
   return medidas
 }
 
+/**
+ * Gramatura principal (g/m²) a partir do texto do pedido. Pedido com várias camadas vem como
+ * "190+240" (cartão + microondulado): usa o primeiro número (o cartão). Antes, juntar os dígitos
+ * gerava 190240 e estourava a coluna Decimal(6,2) do orçamento (erro 500 ao iniciar o orçamento).
+ * Retorna null quando não há número válido dentro da faixa da coluna.
+ */
+export function gramaturaPrincipal(texto: unknown): number | null {
+  if (texto == null) return null
+  const m = String(texto).match(/\d+(?:[.,]\d+)?/)
+  if (!m) return null
+  const n = Number(m[0].replace(',', '.'))
+  return Number.isFinite(n) && n > 0 && n < 10000 ? n : null
+}
 const RE_SOLICITACAO = /Solicitação do portal do representante:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
 
 /** Id da solicitação do Portal que gerou o pedido (gravado nas observações pelo espelhamento). */
@@ -182,7 +195,7 @@ export async function criarOrcamentoDePedidoProposta(
   const descricaoProduto: string | null = (r.produtoNome && String(r.produtoNome).trim())
     ? String(r.produtoNome).trim()
     : (rfq.tipoEmbalagem ?? null)
-  const gramaturaNum = r.gramatura ? Number(String(r.gramatura).replace(/[^\d.]/g, '')) : null
+  const gramaturaNum = gramaturaPrincipal(r.gramatura)
 
   const obsPartes: string[] = [`Origem: Pedido/Proposta nº ${rfq.numero} (${rfq.id})`]
   if (descricaoProduto) obsPartes.push(`Produto: ${descricaoProduto}`)
