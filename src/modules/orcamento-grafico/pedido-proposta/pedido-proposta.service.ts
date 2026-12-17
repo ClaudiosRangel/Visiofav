@@ -9,6 +9,7 @@
 import { prisma } from '../../../lib/prisma'
 import { garantirPrazoLivreNoPedido, PrazoOrcamentoError } from '../prazo-orcamento.service'
 import { DataEntregaError, parseDataEntrega } from './data-entrega'
+import { aplicarEstadoTerminal, podeConferirCalculo } from './pedido-derivados'
 import { encaminharAutomaticoSeFluxoIniciaNoOrcamento } from '../fluxo-operacao/orcamento-automatico.service'
 import {
   validarTransicao,
@@ -303,7 +304,10 @@ export async function obterPedidoProposta(empresaId: string, id: string) {
     include: { anexos: { select: anexoMetaSelect, orderBy: { criadoEm: 'asc' } } },
   })
   if (!p) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
-  return p
+  const orc = p.orcamentoGraficoId
+    ? await prisma.orcamentoGrafico.findFirst({ where: { id: p.orcamentoGraficoId, empresaId }, select: { status: true } })
+    : null
+  return { ...aplicarEstadoTerminal(p), podeConferirCalculo: podeConferirCalculo(p, orc?.status ?? null), orcamentoStatus: orc?.status ?? null }
 }
 
 export interface ListarFiltros {
@@ -340,7 +344,7 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
   const orderBy = filtros.ordenarPorTempoParado
     ? ({ responsavelDesde: 'asc' } as const)
     : ({ criadoEm: 'desc' } as const)
-  return prisma.pedidoProposta.findMany({
+  const linhas = await prisma.pedidoProposta.findMany({
     where: where as never,
     orderBy,
     select: {
@@ -353,8 +357,19 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
       responsavelDesde: true, rodada: true, tipoPedidoDerivado: true,
       tipoPedidoManual: true, tipoPedidoDivergente: true, classificacaoAConfirmar: true,
       exigeProva: true,
+      orcamentoConcluidoEm: true,
     },
   })
+  // Orçamentos vinculados (status) para saber se o cálculo já pode ser conferido. Isolado por empresa.
+  const idsOrc = [...new Set(linhas.map((l) => l.orcamentoGraficoId).filter((x): x is string => !!x))]
+  const orcamentos = idsOrc.length
+    ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: idsOrc } }, select: { id: true, status: true } })
+    : []
+  const statusOrc = new Map(orcamentos.map((o) => [o.id, o.status]))
+  return linhas.map((l) => ({
+    ...aplicarEstadoTerminal(l),
+    podeConferirCalculo: podeConferirCalculo(l, l.orcamentoGraficoId ? statusOrc.get(l.orcamentoGraficoId) : null),
+  }))
 }
 
 /**
