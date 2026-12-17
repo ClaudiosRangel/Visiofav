@@ -233,6 +233,14 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     const aberto = esp.formatoAberto as { largura?: unknown; altura?: unknown } | null | undefined
     const capaInt = suporteDaEspec(esp.capaInterna)
     const ci = (esp.capaInterna ?? {}) as EspecSuporte
+    // Folha (C) do plano = o "Corte" da tela do plano; a coluna formato do plano guarda o Formato Aberto
+    // (a peça). Peças por folha = a montagem (ex.: 2X2 = 4). Antes a folha nascia com o tamanho da peça e
+    // aproveitamento 1 — folhas = quantidade, papel e máquinas muito acima/abaixo do real.
+    const corte = dimensoesDoTexto(esp.corte)
+    const montagem = pecasDaMontagem(esp.montagem)
+    const micro = suporteDaEspec(esp.microondulado)
+    const microEsp = (esp.microondulado ?? {}) as { ajusteCorteMicro?: unknown }
+    const ajusteMicro = num(microEsp.ajusteCorteMicro) ?? AJUSTE_CORTE_MICRO_PADRAO_MM
     return {
       planoId: p.id,
       nome: p.nome,
@@ -240,11 +248,14 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
       ocorrencias: num(esp.ocorrencias) ?? 1,
       formatoLarguraMm: num(aberto?.largura),
       formatoAlturaMm: num(aberto?.altura),
-      formatoFolhaLarguraMm: num(p.formatoLarguraMm),
-      formatoFolhaAlturaMm: num(p.formatoAlturaMm),
+      formatoFolhaLarguraMm: corte ? corte[0] : num(p.formatoLarguraMm),
+      formatoFolhaAlturaMm: corte ? corte[1] : num(p.formatoAlturaMm),
+      ...(montagem ? { aproveitamento: montagem } : {}),
       capa: { suporteId: p.suporteId, gramatura: num(p.gramatura) },
       impressao: impressaoDoPlano(p, esp),
-      micro: suporteDaEspec(esp.microondulado),
+      micro: micro && corte
+        ? { ...micro, formatoFolhaLarguraMm: Math.max(1, corte[0] - ajusteMicro), formatoFolhaAlturaMm: Math.max(1, corte[1] - ajusteMicro) }
+        : micro,
       capaInterna: capaInt
         ? {
             ...capaInt,
@@ -262,6 +273,32 @@ export async function tiposDoItem(empresaId: string, itemId: string): Promise<{ 
     }
   })
   return { tipos, atividadesProduto: idsDeAcabamentos(item.acabamentosRicos) }
+}
+
+/**
+ * Folha do microondulado = corte da capa menos este ajuste, em cada lado, quando o plano não informa o
+ * "Ajuste Corte Micro". No sistema de referência os cartuchos compostos da Wega usam micro 10 mm menor
+ * que a capa (ex.: capa 700x870 → micro 690x860; 520x780 → 510x770).
+ */
+export const AJUSTE_CORTE_MICRO_PADRAO_MM = 10
+
+/** "550X850", "550 x 850", "550×850" → [550, 850]. Null se não houver duas medidas positivas. */
+export function dimensoesDoTexto(v: unknown): [number, number] | null {
+  if (typeof v !== 'string') return null
+  const m = v.replace(',', '.').match(/(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)/)
+  if (!m) return null
+  const a = Number(m[1])
+  const b = Number(m[2])
+  return a > 0 && b > 0 ? [a, b] : null
+}
+
+/** Montagem "2X2" → 4 peças por folha; "4" → 4. Null se vazia ou inválida. */
+export function pecasDaMontagem(v: unknown): number | null {
+  if (typeof v === 'number') return v > 0 ? Math.round(v) : null
+  const d = dimensoesDoTexto(v)
+  if (d) return Math.round(d[0] * d[1])
+  const n = typeof v === 'string' ? Number(v.trim()) : NaN
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null
 }
 
 export type FolhaRegistro = Awaited<ReturnType<typeof listarFolhas>>[number]

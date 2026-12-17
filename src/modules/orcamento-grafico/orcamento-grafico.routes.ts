@@ -149,6 +149,7 @@ import {
 import { liberarPedidoParaPcp, LiberacaoError, exigeAssinaturaLiberacao } from './handoff-comercial/liberar-pedido-pcp.service'
 import { montarJornadaPedido, JornadaError } from './handoff-comercial/jornada-pedido.service'
 import { listarPainelJornadas } from './handoff-comercial/jornada-lista.service'
+import { descritivoDaFolha } from './orcamento-grafico-relatorio.service'
 import {
   criarNotificacaoComercial,
   listarNotificacoesComercial,
@@ -8466,10 +8467,27 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       .findMany({
         where: { itemId, empresaId },
         orderBy: { sequencia: 'asc' },
-        select: { sequencia: true, nome: true, papel: true, suporteId: true, gramatura: true, resultadoCalculo: true },
+        select: {
+          sequencia: true, nome: true, papel: true, suporteId: true, gramatura: true, resultadoCalculo: true,
+          ocorrencias: true, formatoLarguraMm: true, formatoAlturaMm: true,
+          formatoFolhaLarguraMm: true, formatoFolhaAlturaMm: true, aproveitamento: true, impressao: true, opcoes: true,
+        },
       })
-      .catch(() => [] as Array<{ sequencia: number; nome: string; papel: string; suporteId: string | null; gramatura: unknown; resultadoCalculo: unknown }>)
+      .catch(() => [] as Array<{
+        sequencia: number; nome: string; papel: string; suporteId: string | null; gramatura: unknown; resultadoCalculo: unknown
+        ocorrencias: number; formatoLarguraMm: unknown; formatoAlturaMm: unknown; formatoFolhaLarguraMm: unknown
+        formatoFolhaAlturaMm: unknown; aproveitamento: number | null; impressao: unknown; opcoes: unknown
+      }>)
     const folhasComResultado = folhasRel.filter((f) => f.resultadoCalculo && typeof f.resultadoCalculo === 'object')
+    // Nome das máquinas de impressão das folhas (coluna "Impr." da tabela de planos).
+    const maquinaIdsFolhas = Array.from(new Set(folhasComResultado.flatMap((f) => {
+      const imp = Array.isArray(f.impressao) ? (f.impressao as Array<{ maquinaId?: string | null }>) : []
+      return imp.map((i) => i?.maquinaId).filter((x): x is string => typeof x === 'string' && !!x)
+    })))
+    const maquinasFolhas = maquinaIdsFolhas.length
+      ? await prisma.centroProducao.findMany({ where: { id: { in: maquinaIdsFolhas }, empresaId }, select: { id: true, descricao: true } })
+      : []
+    const nomeMaquina = new Map(maquinasFolhas.map((m) => [m.id, m.descricao]))
     const papelIds = Array.from(
       new Set([item.papelId, ...item.planos.map((p) => p.suporteId), ...folhasRel.map((f) => f.suporteId)].filter((x): x is string => !!x)),
     )
@@ -8598,6 +8616,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
               sequencia: i + 1,
               nome: f.papel === 'MICRO' ? `${f.nome} (M)` : f.nome,
               resultadoCalculo: f.resultadoCalculo as any,
+              descritivo: descritivoDaFolha(f, f.resultadoCalculo as Record<string, any>, nomeMaquina),
               suporteInfo: { nome: nomePapel, doCadastro: !!desc },
               suporteOrcadoId: f.suporteId,
               suporteProducaoId: null,

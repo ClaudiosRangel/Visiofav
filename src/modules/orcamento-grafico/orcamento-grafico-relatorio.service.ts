@@ -87,6 +87,10 @@ export interface RelatorioPlanoBloco {
   producaoHora?: number
   quebraPerc?: number
   aparaPerc?: number
+  /** Máquina de impressão do plano (coluna "Impr." da tabela de planos). */
+  maquina?: string
+  /** Folhas brutas do plano (com quebra). */
+  folhas?: number
 
   // ── Seções detalhadas por plano (Task 26, §4.5/Req 12.4/12.5) ──
   // Derivadas do `resultadoCalculo` do plano via `montarSecoesDoResultado`.
@@ -295,6 +299,8 @@ export interface DadosRelatorio {
       producaoHora?: number
       quebraPerc?: number
       aparaPerc?: number
+      maquina?: string
+      folhas?: number
     }
   }>
   /**
@@ -311,6 +317,60 @@ export interface DadosRelatorio {
 
 const r2 = (x: number) => Math.round(x * 100) / 100
 const r4 = (x: number) => Math.round(x * 10000) / 10000
+
+type Descritivo = NonNullable<NonNullable<DadosRelatorio['planos']>[number]['descritivo']>
+
+/**
+ * Linha da tabela de planos do pré-cálculo a partir de uma folha do Editor (Planos do Cálculo):
+ * cores, formato (peça), repetição, tira-retira, corte (folha), aproveitamento, tiragem (folhas
+ * líquidas), máquina, produção/hora, quebra % e apara %. Função PURA.
+ */
+export function descritivoDaFolha(
+  f: {
+    ocorrencias?: number | null
+    formatoLarguraMm?: unknown
+    formatoAlturaMm?: unknown
+    formatoFolhaLarguraMm?: unknown
+    formatoFolhaAlturaMm?: unknown
+    aproveitamento?: number | null
+    impressao?: unknown
+    opcoes?: unknown
+  },
+  resultado: Record<string, any> | null | undefined,
+  nomeMaquina: Map<string, string>,
+): Descritivo {
+  const n = (v: unknown) => (v != null && Number(v) > 0 ? Number(v) : null)
+  const dim = (a: unknown, b: unknown) => (n(a) && n(b) ? `${Math.round(Number(a))} x ${Math.round(Number(b))}` : undefined)
+  const imp = Array.isArray(f.impressao) ? (f.impressao as Array<{ cores?: string | null; maquinaId?: string | null }>)[0] : undefined
+  const opcoes = (f.opcoes ?? {}) as { tiraRetira?: boolean }
+  const enc = (resultado?.encaixe ?? {}) as { aproveitamento?: number; percentAproveitamentoFolha?: number }
+  const papel = (resultado?.papel ?? {}) as { folhas?: number }
+  const impCalc = (resultado?.impressaoCalculada ?? {}) as { producaoHora?: number; tiragem?: number }
+  const aprov = n(f.aproveitamento) ?? n(enc.aproveitamento)
+  const folhas = n(papel.folhas)
+  const tiragem = n(impCalc.tiragem) ?? null
+  const liquidas = tiragem && aprov ? Math.ceil(tiragem / aprov) : null
+  const quebra = folhas && liquidas && folhas >= liquidas ? r2(((folhas - liquidas) / liquidas) * 100) : undefined
+  const pct = Number(enc.percentAproveitamentoFolha)
+  const apara = Number.isFinite(pct) && pct > 0 && pct <= 100 ? r2(100 - pct) : undefined
+  const cores = typeof imp?.cores === 'string' && imp.cores.trim() ? imp.cores.trim() : '0x0'
+  const linhas = aprov ? Math.round(Math.sqrt(aprov)) : null
+  return {
+    ocorrencias: n(f.ocorrencias) ?? 1,
+    cores,
+    formato: dim(f.formatoLarguraMm, f.formatoAlturaMm),
+    repeticao: aprov ? (linhas && linhas * linhas === aprov ? `${linhas}x${linhas}` : `${aprov}x1`) : undefined,
+    tr: opcoes.tiraRetira ? 1 : 0,
+    corte: dim(f.formatoFolhaLarguraMm, f.formatoFolhaAlturaMm),
+    aprovacao: aprov ? String(aprov) : undefined,
+    tiragem: liquidas ?? undefined,
+    maquina: imp?.maquinaId ? nomeMaquina.get(imp.maquinaId) : undefined,
+    producaoHora: n(impCalc.producaoHora) ?? undefined,
+    quebraPerc: quebra,
+    aparaPerc: apara,
+    folhas: folhas ?? undefined,
+  }
+}
 
 type CevRelatorio = NonNullable<DadosRelatorio['cev']>
 
@@ -420,6 +480,50 @@ function linhaHora(e: { etapa: string; setupMin: number; operacaoMin: number; cu
     unitario: h > 0 ? r2(e.custo / h) : undefined,
     subtotal: e.custo,
   }
+}
+
+export type SecoesConsolidadas = Record<
+  'suporte' | 'matrizImpressao' | 'tinta' | 'matAcabamento' | 'impressao' | 'acabamento',
+  RelatorioSecaoLinha[]
+>
+
+/**
+ * Seções do pré-cálculo com todos os planos juntos (layout do sistema de referência): o suporte fica uma
+ * linha por plano (formato e folhas de cada um); nas demais seções, linhas do mesmo item, unidade e preço
+ * somam fixo, variável e subtotal. Na impressão, o nome dos planos vai entre parênteses. Função PURA.
+ */
+export function consolidarSecoes(planos: RelatorioPlanoBloco[]): SecoesConsolidadas {
+  const out: SecoesConsolidadas = { suporte: [], matrizImpressao: [], tinta: [], matAcabamento: [], impressao: [], acabamento: [] }
+  const juntar = (secao: Exclude<keyof SecoesConsolidadas, 'suporte'>, linhas: RelatorioSecaoLinha[], plano: string) => {
+    for (const l of linhas) {
+      const chave = `${l.item}|${l.unidade ?? ''}|${l.unitario ?? ''}`
+      const lista = out[secao] as Array<RelatorioSecaoLinha & { _chave?: string; _planos?: string[] }>
+      const atual = lista.find((x) => x._chave === chave)
+      if (!atual) {
+        lista.push({ ...l, _chave: chave, _planos: [plano] })
+        continue
+      }
+      atual.fixo = r4((atual.fixo ?? 0) + (l.fixo ?? 0))
+      atual.variavel = r4((atual.variavel ?? 0) + (l.variavel ?? 0))
+      atual.subtotal = r2(atual.subtotal + l.subtotal)
+      if (!atual._planos!.includes(plano)) atual._planos!.push(plano)
+      if (l.aviso && !atual.aviso) atual.aviso = l.aviso
+    }
+  }
+  for (const p of planos) {
+    for (const l of p.suporte ?? []) out.suporte.push({ ...l, formato: p.corte ?? l.formato, folhas: p.folhas ?? l.folhas })
+    juntar('matrizImpressao', p.matrizImpressao ?? [], p.nome)
+    juntar('tinta', p.tinta ?? [], p.nome)
+    juntar('matAcabamento', p.matAcabamento ?? [], p.nome)
+    juntar('impressao', p.impressao ?? [], p.nome)
+    juntar('acabamento', p.acabamento ?? [], p.nome)
+  }
+  for (const k of ['matrizImpressao', 'tinta', 'matAcabamento', 'impressao', 'acabamento'] as const) {
+    out[k] = (out[k] as Array<RelatorioSecaoLinha & { _chave?: string; _planos?: string[] }>).map(({ _chave, _planos, ...l }) =>
+      k === 'impressao' && _planos && planos.length > 1 ? { ...l, item: `${l.item} (${_planos.join(', ')})` } : l,
+    )
+  }
+  return out
 }
 
 export function montarSecoesDoResultado(r: ResultadoOrcamento, suporteInfo?: InfoSuporteRelatorio): {

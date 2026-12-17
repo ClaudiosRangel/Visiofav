@@ -27,6 +27,9 @@ export interface SuporteEntrada {
   suporteId: string | null
   gramatura?: number | null
   fornecido?: boolean
+  /** Formato da folha deste suporte quando difere do plano (ex.: micro = corte da capa − ajuste). */
+  formatoFolhaLarguraMm?: number | null
+  formatoFolhaAlturaMm?: number | null
 }
 
 export interface ImpressaoEntrada {
@@ -118,8 +121,8 @@ function folhaBase(t: TipoPlanoEntrada, papel: PapelFolha, s: SuporteEntrada, im
     ocorrencias: t.ocorrencias > 0 ? t.ocorrencias : 1,
     formatoLarguraMm: t.formatoLarguraMm,
     formatoAlturaMm: t.formatoAlturaMm,
-    formatoFolhaLarguraMm: t.formatoFolhaLarguraMm ?? null,
-    formatoFolhaAlturaMm: t.formatoFolhaAlturaMm ?? null,
+    formatoFolhaLarguraMm: s.formatoFolhaLarguraMm ?? t.formatoFolhaLarguraMm ?? null,
+    formatoFolhaAlturaMm: s.formatoFolhaAlturaMm ?? t.formatoFolhaAlturaMm ?? null,
     suporteId: s.suporteId,
     gramatura: s.gramatura ?? null,
     impressao: impressao ? [impressao] : null,
