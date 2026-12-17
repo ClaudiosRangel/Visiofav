@@ -122,6 +122,12 @@ function criarEnvelopeSoap(xmlPayload: string, servico: ServicoSefaz): string {
     return `<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><${tagDadosMsg} xmlns="${namespace}">${xmlPayload}</${tagDadosMsg}></soap12:Body></soap12:Envelope>`
   }
 
+  // Distribuição DF-e (Ambiente Nacional): a operação nfeDistDFeInteresse envolve o nfeDadosMsg
+  // (sem esse wrapper o webservice não reconhece a mensagem).
+  if (servico === ServicoSefaz.DISTRIBUICAO_DFE) {
+    return `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:soap12="http://www.w3.org/2003/05/soap-envelope" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap12:Body><nfeDistDFeInteresse xmlns="${namespace}"><nfeDadosMsg>${semDeclaracaoXml(xmlPayload)}</nfeDadosMsg></nfeDistDFeInteresse></soap12:Body></soap12:Envelope>`
+  }
+
   // NF-e: envelope padrão com namespace na tag. O conteúdo vai sem a declaração <?xml?>; na autorização,
   // dentro do lote <enviNFe>.
   const conteudo = servico === ServicoSefaz.AUTORIZACAO ? loteEnviNFe(xmlPayload) : semDeclaracaoXml(xmlPayload)
@@ -617,7 +623,7 @@ export function criarSefazClient(
     const url = urlResolver.resolverUrl('AN', ServicoSefaz.DISTRIBUICAO_DFE, config.ambiente)
     const envelope = criarEnvelopeSoap(xmlConsulta, ServicoSefaz.DISTRIBUICAO_DFE)
 
-    const xmlResposta = await executarComRetry(url, envelope)
+    const xmlResposta = await executarComRetry(url, envelope, 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse')
     const xmlResultado = extrairResultadoSoap(xmlResposta)
     const parsed = xmlParser.parse(xmlResultado)
 

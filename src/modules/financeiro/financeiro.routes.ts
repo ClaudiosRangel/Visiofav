@@ -25,6 +25,8 @@ import * as folha from './folha.service'
 import { efetivarFolha } from './folha-efetivacao.service'
 import * as contabil from './contabil.service'
 import { diarioParaCsv, balanceteParaCsv, type LinhaDiario } from './contabil-export'
+import { contextoDe } from './contexto-request'
+import { exigirAutorizacao } from './controle-financeiro.service'
 import {
   criarContaSchema,
   transferenciaSchema,
@@ -40,7 +42,9 @@ import {
 const idParams = z.object({ id: z.string().uuid() })
 
 function tratarErro(reply: any, err: any) {
-  if (err instanceof ErroFinanceiro) return reply.status(err.status).send({ message: err.message })
+  if (err instanceof ErroFinanceiro) {
+    return reply.status(err.status).send({ message: err.message, ...((err as any).codigo ? { codigo: (err as any).codigo } : {}) })
+  }
   if (err?.name === 'ZodError') return reply.status(422).send(formatarErroZod(err))
   throw err
 }
@@ -94,9 +98,10 @@ export async function financeiroRoutes(app: FastifyInstance) {
 
   app.post('/contas/transferir', async (request, reply) => {
     try {
-      const user = request.user as { empresaId: string }
+      const user = request.user as { id: string; empresaId: string }
       const body = transferenciaSchema.parse(request.body)
       const res = await contas.transferirEntreContas(prisma, user.empresaId, {
+        usuarioId: user.id,
         contaOrigemId: body.contaOrigemId,
         contaDestinoId: body.contaDestinoId,
         valor: body.valor,
@@ -185,9 +190,12 @@ export async function financeiroRoutes(app: FastifyInstance) {
 
   app.post('/lancamentos', async (request, reply) => {
     try {
-      const user = request.user as { empresaId: string }
+      const user = request.user as { id: string; empresaId: string }
       const body = criarLancamentoSchema.parse(request.body)
+      const natureza = z.object({ natureza: z.enum(lancamentos.NATUREZAS_CAIXA).optional() }).parse(request.body ?? {}).natureza
       const lanc = await lancamentos.criarLancamento(prisma, user.empresaId, {
+        natureza,
+        usuarioId: user.id,
         contaFinanceiraId: body.contaFinanceiraId,
         tipo: body.tipo,
         valor: body.valor,
@@ -207,7 +215,7 @@ export async function financeiroRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParams.parse(request.params)
-      return await lancamentos.estornarLancamento(prisma, user.empresaId, id)
+      return await lancamentos.estornarLancamento(prisma, user.empresaId, id, contextoDe(request, request.body))
     } catch (err) {
       return tratarErro(reply, err)
     }
@@ -253,7 +261,20 @@ export async function financeiroRoutes(app: FastifyInstance) {
     try {
       const user = request.user as { empresaId: string }
       const { id } = idParams.parse(request.params)
-      return await conciliacao.desfazerConciliacao(prisma, user.empresaId, id)
+      // Conciliação concluída: desfazer só com autorização de responsável + motivo
+      const ctx = contextoDe(request, request.body)
+      const aut = await exigirAutorizacao(prisma, user.empresaId, ctx, 'desfazer a conciliação')
+      const r = await conciliacao.desfazerConciliacao(prisma, user.empresaId, id)
+      await prisma.auditLog
+        .create({
+          data: {
+            empresaId: user.empresaId, entidade: 'CONCILIACAO', entidadeId: id, acao: 'DESFAZER',
+            descricao: 'Conciliação desfeita', usuarioId: ctx.usuarioId, ip: ctx.ip?.substring(0, 45),
+            dados: JSON.stringify({ motivo: aut.motivo, autorizadoPorId: aut.autorizadoPorId }),
+          },
+        })
+        .catch(() => {})
+      return r
     } catch (err) {
       return tratarErro(reply, err)
     }

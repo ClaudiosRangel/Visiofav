@@ -1,14 +1,27 @@
 /**
  * Serviço de Faturamento Parcial (Backorder)
  *
- * Processa faturamento parcial ou total de um pedido CONFIRMADO,
- * criando VendaEfetivada, emitindo NF-e e gerando contas a receber.
+ * Processa faturamento parcial ou total de um pedido CONFIRMADO: emite a NF-e
+ * só dos itens/quantidades escolhidos e consome o saldo do pedido.
  *
- * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5, 6.6, 6.7
+ * Ordem (corrigida em 12/2026):
+ * 1. Valida pedido, saldo e certificado (sem gravar nada).
+ * 2. Emite a NF-e FORA de transação do banco (a SEFAZ pode demorar mais que o
+ *    timeout de transação do Prisma, e uma nota autorizada não pode ser
+ *    desfeita por rollback).
+ * 3. Rejeitada → 422, nada consumido. Homologação → nota de teste, nada
+ *    consumido (igual ao /vendas/efetivar).
+ * 4. Autorizada/contingência → transação curta: cria a venda, vincula a nota,
+ *    consome o saldo (revalidando) e fecha o pedido quando tudo foi faturado.
+ * 5. Fora da transação: título + estoque + comissão pelo ponto único.
+ *
+ * O cancelamento da nota devolve o saldo (`saldo-faturado.service.ts`).
  */
 
 import { prisma } from '../../lib/prisma'
 import { vendaFiscalService } from '../fiscal/integracao/venda-fiscal.service'
+import { ErroFiscal } from '../fiscal/erros'
+import { variantesCnpj } from '../fiscal/certificado/certificado.service'
 import { calcularValorTotalItem } from './pedido-calculo.service'
 import { amarrarPosAutorizacaoNfe } from '../financeiro/gerar-titulo-de-documento.service'
 
@@ -25,237 +38,191 @@ export interface ResultadoFaturamento {
   chaveAcesso?: string
   protocolo?: string
   statusPedido: string
+  homologacao?: boolean
+  contingencia?: boolean
+}
+
+const erro = (statusCode: number, message: string, body?: Record<string, unknown>) =>
+  Object.assign(new Error(message), { statusCode, body: { message, ...(body ?? {}) } })
+
+/** Saldo a faturar de um item (função pura, exportada p/ teste). */
+export function saldoDoItem(item: { quantidade: unknown; quantidadeFaturada: unknown }): number {
+  return Number(item.quantidade) - Number(item.quantidadeFaturada ?? 0)
 }
 
 // === Serviço ===
 
 export class FaturamentoParcialService {
-  /**
-   * Processa faturamento parcial ou total de um pedido CONFIRMADO.
-   *
-   * Operação atômica via prisma.$transaction:
-   * 1. Valida pedido status CONFIRMADO
-   * 2. Valida saldo disponível para cada item
-   * 3. Rejeita operação inteira se qualquer item excede saldo
-   * 4. Cria VendaEfetivada com itens/valores proporcionais
-   * 5. Emite NF-e via vendaFiscalService (com frete/transportadora)
-   * 6. Gera contas a receber proporcionais
-   * 7. Atualiza quantidadeFaturada dos itens
-   * 8. Atualiza status pedido para EFETIVADO se todos itens totalmente faturados
-   */
   async processar(
     empresaId: string,
     pedidoId: string,
     itensFaturamento: ItemFaturamento[],
   ): Promise<ResultadoFaturamento> {
-    const resultado = await prisma.$transaction(async (tx) => {
-      // 1. Buscar pedido com itens e transportadora
-      const pedido = await tx.pedidoVenda.findFirst({
-        where: { id: pedidoId, empresaId },
-        include: {
-          itens: {
-            include: {
-              produto: {
-                select: {
-                  id: true,
-                  nome: true,
-                  codigo: true,
-                  ncm: true,
-                  unidade: true,
-                  cfopEstadual: true,
-                  cfopInterest: true,
-                },
-              },
+    if (!itensFaturamento.length) throw erro(400, 'Informe ao menos um item para faturar')
+
+    // 1. Pedido + validações (sem gravar)
+    const pedido = await prisma.pedidoVenda.findFirst({
+      where: { id: pedidoId, empresaId },
+      include: {
+        itens: {
+          include: {
+            produto: {
+              select: { id: true, nome: true, codigo: true, ncm: true, unidade: true, cfopEstadual: true, cfopInterest: true },
             },
           },
-          transportadora: true,
         },
+        transportadora: true,
+      },
+    })
+    if (!pedido) throw erro(404, 'Pedido não encontrado')
+    if (pedido.status !== 'CONFIRMADO') {
+      throw erro(422, 'Apenas pedidos CONFIRMADO podem ser faturados', { statusAtual: pedido.status })
+    }
+
+    const itensMap = new Map(pedido.itens.map((i) => [i.id, i]))
+    const vistos = new Set<string>()
+    for (const itemFat of itensFaturamento) {
+      const itemPedido = itensMap.get(itemFat.itemId)
+      if (!itemPedido) throw erro(422, 'Item não encontrado no pedido', { item: itemFat.itemId })
+      if (vistos.has(itemFat.itemId)) throw erro(400, 'Item repetido na lista de faturamento', { item: itemFat.itemId })
+      vistos.add(itemFat.itemId)
+      if (!(itemFat.quantidade > 0)) throw erro(400, 'Quantidade deve ser maior que zero', { item: itemPedido.id })
+      const saldoDisponivel = saldoDoItem(itemPedido)
+      if (itemFat.quantidade > saldoDisponivel + 1e-9) {
+        throw erro(422, 'Quantidade solicitada excede saldo disponível do item', {
+          item: itemPedido.id,
+          produtoNome: itemPedido.produto.nome,
+          saldoDisponivel,
+          quantidadeSolicitada: itemFat.quantidade,
+        })
+      }
+    }
+
+    const empresa = await prisma.empresa.findUnique({
+      where: { id: empresaId },
+      select: { cnpj: true, ambienteNFe: true },
+    })
+    if (!empresa) throw erro(404, 'Empresa não encontrada')
+    const certificado = await prisma.certificadoDigital.findFirst({
+      where: { empresaId, cnpj: { in: variantesCnpj(empresa.cnpj) }, ativo: true, validoAte: { gt: new Date() } },
+      select: { id: true },
+    })
+    if (!certificado) {
+      throw erro(422, 'Emissão fiscal requer certificado digital configurado. Cadastre um certificado A1 válido para a empresa.')
+    }
+
+    // Valores proporcionais (frete/seguro/outras rateados pela quantidade)
+    let valorTotalVenda = 0
+    const itensParaNFe = itensFaturamento.map((itemFat) => {
+      const itemPedido = itensMap.get(itemFat.itemId)!
+      const proporcao = itemFat.quantidade / Number(itemPedido.quantidade)
+      const frete = Number(itemPedido.frete) * proporcao
+      const seguro = Number(itemPedido.seguro) * proporcao
+      const outrasDespesas = Number(itemPedido.outrasDespesas) * proporcao
+      const valorItem = calcularValorTotalItem({
+        precoFinal: Number(itemPedido.precoFinal),
+        quantidade: itemFat.quantidade,
+        frete,
+        seguro,
+        outrasDespesas,
       })
-
-      if (!pedido) {
-        throw Object.assign(new Error('Pedido não encontrado'), { statusCode: 404 })
+      valorTotalVenda += valorItem
+      return {
+        produtoId: itemPedido.produtoId,
+        quantidade: itemFat.quantidade,
+        precoFinal: Number(itemPedido.precoFinal),
+        valorTotal: valorItem,
+        frete: Math.round(frete * 100) / 100,
+        seguro: Math.round(seguro * 100) / 100,
+        outrasDespesas: Math.round(outrasDespesas * 100) / 100,
+        unidade: itemPedido.unidade,
+        produto: itemPedido.produto,
       }
+    })
+    valorTotalVenda = Math.round(valorTotalVenda * 100) / 100
 
-      // Validar status CONFIRMADO
-      if (pedido.status !== 'CONFIRMADO') {
-        throw Object.assign(new Error('Apenas pedidos CONFIRMADO podem ser faturados'), {
-          statusCode: 422,
-          body: {
-            message: 'Apenas pedidos CONFIRMADO podem ser faturados',
-            statusAtual: pedido.status,
-          },
-        })
-      }
-
-      // 2. Validar saldo disponível para cada item
-      const itensMap = new Map(pedido.itens.map((i) => [i.id, i]))
-
-      for (const itemFat of itensFaturamento) {
-        const itemPedido = itensMap.get(itemFat.itemId)
-        if (!itemPedido) {
-          throw Object.assign(new Error(`Item ${itemFat.itemId} não encontrado no pedido`), {
-            statusCode: 422,
-            body: {
-              message: `Item não encontrado no pedido`,
-              item: itemFat.itemId,
-            },
-          })
-        }
-
-        if (itemFat.quantidade <= 0) {
-          throw Object.assign(new Error('Quantidade deve ser maior que zero'), {
-            statusCode: 400,
-            body: {
-              message: 'Quantidade deve ser maior que zero',
-              item: itemPedido.id,
-            },
-          })
-        }
-
-        // 3. Rejeitar operação inteira se qualquer item excede saldo
-        const saldoDisponivel = Number(itemPedido.quantidade) - Number(itemPedido.quantidadeFaturada)
-        if (itemFat.quantidade > saldoDisponivel) {
-          throw Object.assign(new Error('Quantidade excede saldo disponível'), {
-            statusCode: 422,
-            body: {
-              message: 'Quantidade solicitada excede saldo disponível do item',
-              item: itemPedido.id,
-              produtoNome: itemPedido.produto.nome,
-              saldoDisponivel,
-              quantidadeSolicitada: itemFat.quantidade,
-            },
-          })
-        }
-      }
-
-      // 4. Calcular valores proporcionais e criar VendaEfetivada
-      let valorTotalVenda = 0
-      const itensParaNFe: Array<{
-        produtoId: string
-        quantidade: number
-        precoFinal: number
-        valorTotal: number
-        unidade: string
-        produto: any
-      }> = []
-
-      for (const itemFat of itensFaturamento) {
-        const itemPedido = itensMap.get(itemFat.itemId)!
-        const quantidadeOriginal = Number(itemPedido.quantidade)
-        const proporcao = itemFat.quantidade / quantidadeOriginal
-
-        // Proporcionar frete, seguro e outrasDespesas
-        const freteProp = Number(itemPedido.frete) * proporcao
-        const seguroProp = Number(itemPedido.seguro) * proporcao
-        const outrasDespesasProp = Number(itemPedido.outrasDespesas) * proporcao
-
-        const valorItem = calcularValorTotalItem({
-          precoFinal: Number(itemPedido.precoFinal),
-          quantidade: itemFat.quantidade,
-          frete: freteProp,
-          seguro: seguroProp,
-          outrasDespesas: outrasDespesasProp,
-        })
-
-        valorTotalVenda += valorItem
-
-        itensParaNFe.push({
-          produtoId: itemPedido.produtoId,
-          quantidade: itemFat.quantidade,
-          precoFinal: Number(itemPedido.precoFinal),
-          valorTotal: valorItem,
-          unidade: itemPedido.unidade,
-          produto: itemPedido.produto,
-        })
-      }
-
-      // Criar VendaEfetivada
-      const vendaEfetivada = await tx.vendaEfetivada.create({
-        data: {
-          empresaId,
-          pedidoVendaId: pedidoId,
-          valorTotal: valorTotalVenda,
-          statusEntrega: 'PENDENTE',
-        },
-      })
-
-      // 5. Emitir NF-e via vendaFiscalService (com dados de frete/transportadora)
-      const pedidoParaNFe = {
-        id: pedido.id,
-        numero: pedido.numero,
-        clienteId: pedido.clienteId,
-        valorTotal: valorTotalVenda,
-        modalidadeFrete: pedido.modalidadeFrete,
-        observacaoNota: pedido.observacaoNota,
-        numeroPedidoCliente: pedido.numeroPedidoCliente,
-        enderecoEntrega: pedido.enderecoEntrega,
-        transportadora: pedido.transportadora,
-        itens: itensParaNFe,
-      }
-
-      const resultadoNFe = await vendaFiscalService.emitirParaVenda({
+    // 2. Emissão FORA da transação
+    let resultadoNFe: Awaited<ReturnType<typeof vendaFiscalService.emitirParaVenda>>
+    try {
+      resultadoNFe = await vendaFiscalService.emitirParaVenda({
         empresaId,
-        pedidoVenda: pedidoParaNFe as any,
+        pedidoVenda: {
+          id: pedido.id,
+          numero: pedido.numero,
+          clienteId: pedido.clienteId,
+          valorTotal: valorTotalVenda,
+          modalidadeFrete: pedido.modalidadeFrete,
+          observacaoNota: pedido.observacaoNota,
+          numeroPedidoCliente: pedido.numeroPedidoCliente,
+          enderecoEntrega: pedido.enderecoEntrega,
+          transportadora: pedido.transportadora,
+          itens: itensParaNFe,
+        } as any,
       })
+    } catch (e) {
+      if (e instanceof ErroFiscal) throw erro(422, e.message, { codigo: (e as any).codigo })
+      throw e
+    }
 
-      // Vincular DocumentoFiscal à VendaEfetivada
-      if (resultadoNFe?.documentoFiscalId) {
+    // 3. Rejeição e homologação não consomem saldo
+    if (resultadoNFe.status === 'REJEITADO') {
+      throw erro(
+        422,
+        `NF-e rejeitada pela SEFAZ${resultadoNFe.codigoRejeicao ? ` (${resultadoNFe.codigoRejeicao})` : ''}${resultadoNFe.motivoRejeicao ? `: ${resultadoNFe.motivoRejeicao}` : ''}`,
+        { cStat: resultadoNFe.codigoRejeicao, xMotivo: resultadoNFe.motivoRejeicao },
+      )
+    }
+    const contingencia = (resultadoNFe as any).contingencia === true || resultadoNFe.status === 'CONTINGENCIA'
+    if (Number(empresa.ambienteNFe) === 2) {
+      return {
+        vendaEfetivada: null,
+        documentoFiscalId: resultadoNFe.documentoFiscalId,
+        chaveAcesso: resultadoNFe.chaveAcesso,
+        protocolo: resultadoNFe.protocolo,
+        statusPedido: pedido.status,
+        homologacao: true,
+        contingencia,
+      }
+    }
+
+    // 4. Transação curta: venda + vínculo + saldo
+    const resultado = await prisma.$transaction(async (tx) => {
+      const vendaEfetivada = await tx.vendaEfetivada.create({
+        data: { empresaId, pedidoVendaId: pedidoId, valorTotal: valorTotalVenda, statusEntrega: 'PENDENTE' },
+      })
+      if (resultadoNFe.documentoFiscalId) {
         await tx.documentoFiscal.update({
           where: { id: resultadoNFe.documentoFiscalId },
           data: { vendaEfetivadaId: vendaEfetivada.id },
         })
       }
-
-      // 6. NOTA F2: a conta a receber NÃO é mais gerada inline aqui. A
-      // amarração (título + estoque) é feita pelo PONTO ÚNICO
-      // (`amarrarPosAutorizacaoNfe`), idempotente por documento, chamado após
-      // o commit desta transação — eliminando a duplicação de lógica.
-
-      // 7. Atualizar quantidadeFaturada para cada item faturado
       for (const itemFat of itensFaturamento) {
-        const itemPedido = itensMap.get(itemFat.itemId)!
-        const novaQtdFaturada = Number(itemPedido.quantidadeFaturada) + itemFat.quantidade
-
         await tx.itemPedidoVenda.update({
           where: { id: itemFat.itemId },
-          data: { quantidadeFaturada: novaQtdFaturada },
+          data: { quantidadeFaturada: { increment: itemFat.quantidade } },
         })
       }
-
-      // 8. Verificar se todos itens estão totalmente faturados → EFETIVADO
-      const itensAtualizados = await tx.itemPedidoVenda.findMany({
-        where: { pedidoVendaId: pedidoId },
-      })
-
-      const todosFaturados = itensAtualizados.every(
-        (item) => Number(item.quantidadeFaturada) >= Number(item.quantidade),
-      )
-
+      const itensAtualizados = await tx.itemPedidoVenda.findMany({ where: { pedidoVendaId: pedidoId } })
+      const todosFaturados = itensAtualizados.every((i) => Number(i.quantidadeFaturada) >= Number(i.quantidade) - 1e-9)
       let statusFinal = 'CONFIRMADO'
       if (todosFaturados) {
         statusFinal = 'EFETIVADO'
-        await tx.pedidoVenda.update({
-          where: { id: pedidoId },
-          data: { status: 'EFETIVADO' },
-        })
+        await tx.pedidoVenda.update({ where: { id: pedidoId }, data: { status: 'EFETIVADO' } })
       }
-
       return {
         vendaEfetivada,
-        documentoFiscalId: resultadoNFe?.documentoFiscalId,
-        chaveAcesso: resultadoNFe?.chaveAcesso,
-        protocolo: resultadoNFe?.protocolo,
+        documentoFiscalId: resultadoNFe.documentoFiscalId,
+        chaveAcesso: resultadoNFe.chaveAcesso,
+        protocolo: resultadoNFe.protocolo,
         statusPedido: statusFinal,
+        contingencia,
       }
     })
 
-    // Ponto único pós-autorização (fora da transação): gera título + baixa
-    // estoque de forma idempotente, agora que o documento está vinculado à
-    // venda. Só quando há documento autorizado.
-    if (resultado.documentoFiscalId) {
+    // 5. Ponto único pós-autorização (contingência amarra ao autorizar)
+    if (resultado.documentoFiscalId && !contingencia) {
       await amarrarPosAutorizacaoNfe(prisma, resultado.documentoFiscalId)
     }
-
     return resultado
   }
 }

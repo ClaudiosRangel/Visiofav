@@ -51,6 +51,7 @@ import {
 import { ErroFiscal, CodigoErroFiscal } from '../erros'
 import type { DadosNFe } from './nfe/nfe-xml-builder'
 import { mdfeRoutes } from './mdfe/mdfe.routes'
+import { manifestoRoutes } from './manifesto/manifesto.routes'
 import { crtDaEmpresa } from '../reforma-tributaria/reforma-tributaria-config.service'
 
 // === Schemas de parâmetros e query ===
@@ -96,6 +97,9 @@ export async function emissorDfeRoutes(app: FastifyInstance) {
 
   // Registrar rotas do MDF-e (modelo 58)
   app.register(mdfeRoutes)
+
+  // Manifestação do destinatário + busca de NF-e por chave
+  app.register(manifestoRoutes)
 
   // ==========================================================================
   // POST /nfe/emitir — Emitir NF-e

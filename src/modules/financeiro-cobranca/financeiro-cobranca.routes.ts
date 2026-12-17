@@ -171,7 +171,9 @@ export async function pixWebhookRoutes(app: FastifyInstance) {
     try {
       const { empresaId } = z.object({ empresaId: z.string().uuid() }).parse(request.params)
       const body = z.object({ txid: z.string().min(1) }).parse(request.body)
-      const res = await pix.processarWebhookPix(prisma, empresaId, body.txid)
+      // Segredo do convênio: header x-webhook-secret ou ?secret= na URL cadastrada no PSP
+      const segredo = (request.headers['x-webhook-secret'] as string | undefined) ?? (request.query as any)?.secret ?? null
+      const res = await pix.processarWebhookPix(prisma, empresaId, body.txid, segredo)
       return reply.status(200).send(res)
     } catch {
       // webhook nunca deve devolver erro que faça o PSP reenviar infinitamente

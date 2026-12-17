@@ -113,6 +113,14 @@ export async function vendaRoutes(app: FastifyInstance) {
     if (pedido.status !== 'CONFIRMADO') {
       return reply.status(422).send({ message: 'Apenas pedidos CONFIRMADO podem ser efetivados' })
     }
+    // Pedido com faturamento parcial: o /efetivar emitiria o pedido INTEIRO de novo.
+    // O restante deve sair pelo "Faturar Parcial", que respeita o saldo.
+    if (pedido.itens.some((i) => Number(i.quantidadeFaturada ?? 0) > 0)) {
+      return reply.status(422).send({
+        message: 'Este pedido já tem faturamento parcial. Fature o saldo restante pelo "Faturar Parcial".',
+        codigo: 'PEDIDO_COM_FATURAMENTO_PARCIAL',
+      })
+    }
 
     const empresa = await prisma.empresa.findUnique({
       where: { id: user.empresaId },

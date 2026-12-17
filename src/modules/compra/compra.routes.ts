@@ -10,6 +10,8 @@ import { CodigoSequencialEsgotadoError } from '../produto/codigo-sequencial.serv
 import { registrarMovimentacao } from '../estoque/movimentacao-estoque.service'
 import { extrairBlocoTransporte } from '../nota-entrada/transporte-xml-parser'
 import { sincronizarDadosTransporte } from '../agenda-wms/transporte-sync.service'
+import { extrairDuplicatasXml, duplicatasConferemCom } from '../financeiro/duplicatas-xml'
+import { conferirNotaFornecedor } from '../fiscal/importacao/conferencia-nota-fornecedor'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -161,8 +163,28 @@ export async function compraRoutes(app: FastifyInstance) {
         },
       })
 
-      // Gerar contas a pagar
-      const contasData = Array.from({ length: parcelas }, (_, i) => {
+      // Gerar contas a pagar. Com XML do fornecedor, as parcelas seguem as
+      // duplicatas da própria nota (vencimento/valor do boleto do fornecedor).
+      const dupsXml = xmlNfe ? extrairDuplicatasXml(xmlNfe) : []
+      if (dupsXml.length > 0 && duplicatasConferemCom(dupsXml, valorTotal)) {
+        const numeroNota = xmlNfe!.match(/<nNF>(\d+)<\/nNF>/)?.[1] ?? null
+        await tx.contaPagar.createMany({
+          data: dupsXml.map((d, i) => ({
+            empresaId: user.empresaId,
+            compraEfetivadaId: compra.id,
+            fornecedorId: pedido.fornecedorId,
+            descricao: `Compra Pedido #${pedido.numero}${numeroNota ? ` - NF ${numeroNota}` : ''} - Dup ${d.numero} (${i + 1}/${dupsXml.length})`,
+            valor: d.valor,
+            dataVencimento: d.vencimento,
+            formaPagamento,
+            parcela: i + 1,
+            totalParcelas: dupsXml.length,
+            numeroDocumento: numeroNota ? `${numeroNota}-${d.numero}` : d.numero,
+            criadoPorId: user.id,
+          })),
+        })
+      }
+      const contasData = dupsXml.length > 0 && duplicatasConferemCom(dupsXml, valorTotal) ? [] : Array.from({ length: parcelas }, (_, i) => {
         const vencimento = new Date()
         vencimento.setDate(vencimento.getDate() + 30 * (i + 1))
         return {
@@ -178,7 +200,7 @@ export async function compraRoutes(app: FastifyInstance) {
         }
       })
 
-      await tx.contaPagar.createMany({ data: contasData })
+      if (contasData.length) await tx.contaPagar.createMany({ data: contasData })
 
       // Kardex — baixa/entrada automática de Estoque para empresas sem WMS (Requirement 4.4)
       if (!empresa?.usaWms) {
@@ -588,6 +610,9 @@ export async function compraRoutes(app: FastifyInstance) {
         nota: parsed.nota,
         itens: itensComStatus,
         valorTotal: parsed.valorTotal,
+        // Conferência dos cálculos da nota do fornecedor + duplicatas (contas a pagar)
+        conferencia: conferirNotaFornecedor(xmlContent),
+        duplicatas: extrairDuplicatasXml(xmlContent),
         resumo: {
           totalItens: itensComStatus.length,
           produtosNovos: itensComStatus.filter(i => !i.produtoExistente).length,
@@ -784,6 +809,29 @@ export async function compraRoutes(app: FastifyInstance) {
           dataEntrega: new Date(),
         },
       })
+
+      // Contas a pagar pelas duplicatas do XML do fornecedor (vencimento e valor do boleto).
+      // Sem <cobr>, não cria título: pagamento à vista/antecipado é lançado no financeiro.
+      const dupsImport = extrairDuplicatasXml(xmlContent)
+      if (dupsImport.length > 0) {
+        await tx.contaPagar.createMany({
+          data: dupsImport.map((d, i) => ({
+            empresaId: user.empresaId,
+            compraEfetivadaId: compra.id,
+            fornecedorId: fornecedor!.id,
+            descricao: `NF ${notaParsed.numero}/${notaParsed.serie} ${fornecedor!.razaoSocial} - Dup ${d.numero} (${i + 1}/${dupsImport.length})`.substring(0, 300),
+            valor: d.valor,
+            dataVencimento: d.vencimento,
+            dataEmissao: new Date(),
+            dataCompetencia: new Date(),
+            parcela: i + 1,
+            totalParcelas: dupsImport.length,
+            numeroDocumento: `${notaParsed.numero}-${d.numero}`.substring(0, 60),
+            tipoDocumento: 'NF',
+            criadoPorId: user.id,
+          })),
+        })
+      }
 
       // Transporte via XML → AgendaWms (Requirement 1.4, 1.5, 1.7): extrai
       // placa/UF/RNTC/motorista do XML (implementação compartilhada) e

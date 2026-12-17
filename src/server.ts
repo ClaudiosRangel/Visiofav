@@ -55,6 +55,7 @@ import { vendaRoutes } from './modules/venda/venda.routes'
 import { contaPagarRoutes } from './modules/conta-pagar/conta-pagar.routes'
 import { contaReceberRoutes } from './modules/conta-receber/conta-receber.routes'
 import { financeiroRoutes } from './modules/financeiro/financeiro.routes'
+import { controleFinanceiroRoutes } from './modules/financeiro/controle-financeiro.routes'
 import { financeiroCobrancaRoutes, pixWebhookRoutes } from './modules/financeiro-cobranca/financeiro-cobranca.routes'
 import { startReguaCobrancaScheduler } from './modules/financeiro-cobranca/regua-cobranca.scheduler'
 import { nfeRoutes } from './modules/nfe/nfe.routes'
@@ -427,6 +428,7 @@ async function bootstrap() {
   await app.register(contaPagarRoutes, { prefix: '/api/contas-pagar' })
   await app.register(contaReceberRoutes, { prefix: '/api/contas-receber' })
   await app.register(financeiroRoutes, { prefix: '/api/financeiro' })
+  await app.register(controleFinanceiroRoutes, { prefix: '/api/financeiro/controle' })
   await app.register(financeiroCobrancaRoutes, { prefix: '/api/financeiro-cobranca' })
   await app.register(pixWebhookRoutes, { prefix: '/api/pix-webhook' })
 

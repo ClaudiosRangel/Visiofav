@@ -116,6 +116,8 @@ export async function cancelarTitulosDeCte(prisma: PrismaClient, empresaId: stri
 // receber e é ignorada aqui.
 
 import { registrarMovimentacao } from '../estoque/movimentacao-estoque.service'
+import { extrairDuplicatasXml, duplicatasConferemCom } from './duplicatas-xml'
+import { devolverSaldoFaturadoDaNota } from '../pedido-venda/saldo-faturado.service'
 
 export interface OpcoesTituloNfe {
   /** Dias entre parcelas para o vencimento (default 30). */
@@ -186,6 +188,35 @@ export async function gerarTituloDeNfe(
   const valorParcela = Number((valorTotal / parcelas).toFixed(2))
   const diasEntre = opcoes.diasEntreParcelas ?? 30
   const baseData = doc.dataAutorizacao ?? doc.dataEmissao ?? doc.criadoEm
+
+  // Fonte de verdade: as duplicatas do XML autorizado. O título fica com os
+  // MESMOS vencimentos/valores do DANFE (o cálculo 30×N só é fallback).
+  const dups = extrairDuplicatasXml(doc.xmlAutorizado ?? doc.xmlEnviado)
+  if (duplicatasConferemCom(dups, valorTotal)) {
+    const titulosDup = []
+    for (let i = 0; i < dups.length; i++) {
+      const d = dups[i]
+      titulosDup.push(
+        await prisma.contaReceber.create({
+          data: {
+            empresaId: doc.empresaId,
+            documentoFiscalId,
+            vendaEfetivadaId: doc.vendaEfetivadaId,
+            clienteId,
+            descricao: `Venda NF-e nº ${doc.numero}/${doc.serie} - Dup ${d.numero} (${i + 1}/${dups.length})`,
+            valor: d.valor,
+            dataVencimento: d.vencimento,
+            dataCompetencia: baseData,
+            formaPagamento,
+            parcela: i + 1,
+            totalParcelas: dups.length,
+            status: 'ABERTA',
+          },
+        }),
+      )
+    }
+    return titulosDup
+  }
 
   const titulos = []
   for (let i = 0; i < parcelas; i++) {
@@ -364,6 +395,8 @@ export async function reverterPosAutorizacaoNfe(
   })
   // Comissão de agentes: NF-e cancelada estorna o que tinha sido liberado.
   await reconciliarPorDocumento(documentoFiscalId, prisma).catch(() => {})
+  // Faturamento parcial: o saldo do pedido volta a ficar disponível para faturar.
+  await devolverSaldoFaturadoDaNota(prisma, empresaId, documentoFiscalId).catch(() => {})
 
   if (saidas.length === 0) return { titulosCancelados: true, estoqueEstornado: false }
 

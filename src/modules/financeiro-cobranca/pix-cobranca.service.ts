@@ -65,13 +65,30 @@ export async function gerarQrCodePix(prisma: PrismaClient, empresaId: string, co
  * Idempotente: txid desconhecido ou já pago não gera baixa dupla.
  * Retorna sempre sem lançar (o PSP espera 200).
  */
-export async function processarWebhookPix(prisma: PrismaClient, empresaId: string, txid: string): Promise<{ ok: boolean; baixado: boolean }> {
+/** Comparação em tempo constante do segredo do webhook (exportada p/ teste). */
+export function segredoConfere(esperado: string | null | undefined, recebido: string | null | undefined): boolean {
+  if (!esperado) return true // convênio sem segredo configurado: mantém validação só por txid
+  if (!recebido) return false
+  const a = Buffer.from(String(esperado))
+  const b = Buffer.from(String(recebido))
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
+}
+
+export async function processarWebhookPix(prisma: PrismaClient, empresaId: string, txid: string, segredoRecebido?: string | null): Promise<{ ok: boolean; baixado: boolean }> {
   const cob = await prisma.pixCobranca.findFirst({ where: { empresaId, txid } })
   if (!cob) {
     await prisma.pendenciaCobranca.create({ data: { empresaId, tipo: 'WEBHOOK_ORFAO', detalhe: `txid ${txid} desconhecido` } }).catch(() => {})
     return { ok: true, baixado: false }
   }
   if (cob.status === 'PAGA') return { ok: true, baixado: false } // idempotente
+  const convenio = cob.convenioId && (prisma as any).convenioBancario?.findFirst
+    ? await prisma.convenioBancario.findFirst({ where: { id: cob.convenioId, empresaId }, select: { webhookSecret: true } })
+    : null
+  if (!segredoConfere(convenio?.webhookSecret, segredoRecebido)) {
+    await prisma.pendenciaCobranca.create({ data: { empresaId, tipo: 'WEBHOOK_SEGREDO_INVALIDO', detalhe: `txid ${txid}: segredo do webhook não confere; baixa NÃO realizada` } }).catch(() => {})
+    return { ok: true, baixado: false }
+  }
 
   try {
     await baixarTitulo(prisma, empresaId, 'RECEBER', cob.contaReceberId, { valor: dec(cob.valor), formaPagamento: 'PIX' })

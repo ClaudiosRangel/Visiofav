@@ -40,6 +40,8 @@ export interface InclusaoTituloInput {
   competenciaGuia?: string
   referenciaOrgao?: string
   contratoId?: string          // uso interno (contrato de parcelamento)
+  criadoPorId?: string         // autoria (relatório de lançamentos manuais)
+  origemLancamento?: string    // MANUAL | IMPORTACAO
 }
 
 /** Soma meses a uma data preservando o dia (ajusta para o último dia do mês). */
@@ -143,6 +145,8 @@ export async function incluirTitulo(prisma: PrismaClient, empresaId: string, tip
     subtipoDocumento: input.subtipoDocumento ?? null,
     parcela: i + 1,
     totalParcelas: n,
+    criadoPorId: input.criadoPorId ?? null,
+    origemLancamento: input.origemLancamento ?? (input.contratoId ? null : 'MANUAL'),
     // anexo só na 1ª parcela (evita duplicar base64 pesado)
     anexoNome: i === 0 ? input.anexoNome ?? null : null,
     anexoConteudo: i === 0 ? input.anexoConteudo ?? null : null,
