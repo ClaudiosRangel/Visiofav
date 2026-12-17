@@ -19,6 +19,7 @@
  */
 import type { PrismaClient } from '@prisma/client'
 import { reconciliarPorDocumento } from '../comissao-agentes/comissao-agentes.service'
+import { contabilizarProvisao, contabilizarEstornoProvisao } from './contabilizacao.service'
 
 export interface OpcoesTituloCte {
   /** Dias após a autorização para o vencimento do frete (default 30). */
@@ -56,7 +57,7 @@ export async function gerarTituloDeCte(prisma: PrismaClient, documentoFiscalId: 
   const baseData = doc.dataAutorizacao ?? doc.dataEmissao ?? doc.criadoEm
   const vencimento = new Date(baseData.getTime() + diasVenc * 86400000)
 
-  return prisma.contaReceber.create({
+  const titulo = await prisma.contaReceber.create({
     data: {
       empresaId: doc.empresaId, // empresaId do DOCUMENTO (Req 4.6)
       documentoFiscalId,
@@ -68,6 +69,10 @@ export async function gerarTituloDeCte(prisma: PrismaClient, documentoFiscalId: 
       status: 'ABERTA',
     },
   })
+  await contabilizarProvisao(prisma, doc.empresaId, {
+    valor: Number(doc.valorTotal), data: baseData, historico: `Receita de frete CT-e nº ${doc.numero}/${doc.serie}`, refTipo: 'DOCUMENTO_FISCAL', refId: documentoFiscalId,
+  })
+  return titulo
 }
 
 /**
@@ -215,6 +220,9 @@ export async function gerarTituloDeNfe(
         }),
       )
     }
+    await contabilizarProvisao(prisma, doc.empresaId, {
+      valor: valorTotal, data: baseData, historico: `Receita NF-e nº ${doc.numero}/${doc.serie}`, refTipo: 'DOCUMENTO_FISCAL', refId: documentoFiscalId,
+    })
     return titulosDup
   }
 
@@ -243,6 +251,9 @@ export async function gerarTituloDeNfe(
     })
     titulos.push(titulo)
   }
+  await contabilizarProvisao(prisma, doc.empresaId, {
+    valor: valorTotal, data: baseData, historico: `Receita NF-e nº ${doc.numero}/${doc.serie}`, refTipo: 'DOCUMENTO_FISCAL', refId: documentoFiscalId,
+  })
   return titulos
 }
 
@@ -383,10 +394,18 @@ export async function reverterPosAutorizacaoNfe(
   documentoFiscalId: string,
 ) {
   // 1. Cancela títulos em aberto deste documento
-  await prisma.contaReceber.updateMany({
+  const cancelados = await prisma.contaReceber.updateMany({
     where: { empresaId, documentoFiscalId, status: 'ABERTA' },
     data: { status: 'CANCELADA' },
   })
+  if (cancelados?.count) {
+    const doc = await prisma.documentoFiscal.findFirst({ where: { id: documentoFiscalId, empresaId }, select: { numero: true, serie: true, valorTotal: true } }).catch(() => null)
+    if (doc) {
+      await contabilizarEstornoProvisao(prisma, empresaId, {
+        valor: Number(doc.valorTotal), data: new Date(), historico: `Receita NF-e nº ${doc.numero}/${doc.serie} (nota cancelada)`, refTipo: 'DOCUMENTO_FISCAL', refId: documentoFiscalId,
+      })
+    }
+  }
 
   // 2. Estorna estoque, se foi baixado por este documento e ainda não estornado
   const saidas = await prisma.movimentacaoEstoque.findMany({

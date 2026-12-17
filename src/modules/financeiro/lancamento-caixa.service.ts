@@ -15,6 +15,7 @@ import { assertPeriodoAberto } from './fechamento.service'
 import { validarRateio } from './financeiro-calculo'
 import type { TipoLancamento, ParteRateio } from './financeiro.types'
 import { exigirAutorizacao, type ContextoOperacao } from './controle-financeiro.service'
+import { contabilizarLiquidacao, contabilizarEstornoLiquidacao } from './contabilizacao.service'
 
 export const NATUREZAS_CAIXA = ['TARIFA_BANCARIA', 'DESPESA_SEM_NOTA', 'RECEITA_SEM_NOTA', 'TRANSFERENCIA', 'ADIANTAMENTO', 'OUTROS'] as const
 
@@ -65,6 +66,17 @@ export async function criarLancamento(prisma: PrismaClient, empresaId: string, i
       })
     }
     return lancamento
+  }).then(async (lancamento) => {
+    // Tesouraria (tarifa, despesa sem nota…): contabiliza pela categoria; sem de/para fica PENDENTE
+    await contabilizarLiquidacao(prisma, empresaId, {
+      categoriaId: input.categoriaId ?? null,
+      valor: input.valor,
+      data: input.data,
+      historico: `Caixa (${input.natureza ?? 'OUTROS'}): ${input.descricao}`.substring(0, 300),
+      refTipo: 'LANCAMENTO_CAIXA',
+      refId: lancamento.id,
+    })
+    return lancamento
   })
 }
 
@@ -85,6 +97,14 @@ export async function estornarLancamento(prisma: PrismaClient, empresaId: string
       estornadoPorId: ctx?.usuarioId ?? null,
       motivoEstorno: aut?.motivo?.substring(0, 300) ?? null,
     },
+  })
+  await contabilizarEstornoLiquidacao(prisma, empresaId, {
+    categoriaId: lancamento.categoriaId ?? null,
+    valor: Number(lancamento.valor),
+    data: new Date(),
+    historico: `Caixa: ${lancamento.descricao}`,
+    refTipo: 'LANCAMENTO_CAIXA',
+    refId: id,
   })
   if (ctx) {
     await prisma.auditLog

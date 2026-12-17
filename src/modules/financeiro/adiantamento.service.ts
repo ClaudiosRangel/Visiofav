@@ -18,6 +18,7 @@ import type { PrismaClient } from '@prisma/client'
 import { ErroFinanceiro } from './conta-financeira.service'
 import { baixarTitulo } from './titulo.service'
 import type { ContextoOperacao } from './controle-financeiro.service'
+import { contabilizarLiquidacao } from './contabilizacao.service'
 
 export type TipoAdiantamento = 'CLIENTE' | 'FORNECEDOR'
 
@@ -98,6 +99,18 @@ export async function criarAdiantamento(prisma: PrismaClient, empresaId: string,
         usuarioId: ctx.usuarioId,
       },
     })
+  }).then(async (ad) => {
+    // Contábil: adiantamento de cliente = passivo; a fornecedor = ativo. Sem de/para fica PENDENTE
+    // para a contabilidade classificar (conta de adiantamentos do plano de contas).
+    await contabilizarLiquidacao(prisma, empresaId, {
+      categoriaId: null,
+      valor: Number(ad.valor),
+      data,
+      historico: `Adiantamento ${input.tipo === 'CLIENTE' ? 'recebido de cliente (passivo)' : 'pago a fornecedor (ativo)'}: ${input.parceiroNome ?? input.descricao}`.substring(0, 300),
+      refTipo: 'ADIANTAMENTO',
+      refId: ad.id,
+    })
+    return ad
   })
 }
 
@@ -203,6 +216,15 @@ export async function compensarAdiantamento(
   await prisma.compensacaoAdiantamento.create({
     data: { empresaId, adiantamentoId: ad.id, tipoTitulo, tituloId: titulo.id, valor, usuarioId: ctx.usuarioId },
   })
+  // Contábil: baixa o título contra a conta de adiantamentos (sem banco). Fica PENDENTE para classificar.
+  await contabilizarLiquidacao(prisma, empresaId, {
+    categoriaId: null,
+    valor,
+    data: new Date(),
+    historico: `Compensação de adiantamento ${ad.tipo === 'CLIENTE' ? 'de cliente' : 'a fornecedor'} com o título "${titulo.descricao}"`.substring(0, 300),
+    refTipo: 'ADIANTAMENTO',
+    refId: ad.id,
+  })
   const atualizado = await prisma.adiantamentoFinanceiro.findFirst({ where: { id: ad.id } })
   if (atualizado && Number(atualizado.saldo) <= 0.004) {
     await prisma.adiantamentoFinanceiro.update({ where: { id: ad.id }, data: { status: 'COMPENSADO', saldo: 0 } })
@@ -238,6 +260,14 @@ export async function devolverAdiantamento(
       data: { empresaId, adiantamentoId: ad.id, tipoTitulo: 'DEVOLUCAO', valor: saldo, usuarioId: ctx.usuarioId },
     })
     await tx.adiantamentoFinanceiro.update({ where: { id: ad.id }, data: { status: 'DEVOLVIDO', saldo: 0 } })
+  })
+  await contabilizarLiquidacao(prisma, empresaId, {
+    categoriaId: null,
+    valor: saldo,
+    data,
+    historico: `Devolução de adiantamento ${ad.tipo === 'CLIENTE' ? 'ao cliente' : 'pelo fornecedor'}: ${ad.descricao}`.substring(0, 300),
+    refTipo: 'ADIANTAMENTO',
+    refId: ad.id,
   })
   return { devolvido: saldo }
 }

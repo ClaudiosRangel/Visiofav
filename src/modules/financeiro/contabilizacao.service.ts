@@ -21,9 +21,10 @@ interface EventoContabil {
 
 type FaseEvento = 'PROVISAO' | 'LIQUIDACAO'
 
-async function contabilizar(prisma: PrismaClient, empresaId: string, fase: FaseEvento, ev: EventoContabil): Promise<void> {
+async function contabilizar(prisma: PrismaClient, empresaId: string, fase: FaseEvento, ev: EventoContabil, inverter = false): Promise<void> {
   const valor = Math.abs(Number(ev.valor) || 0)
   if (valor <= 0) return
+  if (!(prisma as any)?.lancamentoContabil?.create) return
 
   let debitoId: string | null | undefined
   let creditoId: string | null | undefined
@@ -40,6 +41,8 @@ async function contabilizar(prisma: PrismaClient, empresaId: string, fase: FaseE
       }
     }
   }
+  // Estorno: mesmo par de contas, com débito e crédito trocados
+  if (inverter) [debitoId, creditoId] = [creditoId, debitoId]
 
   // Sem de/para completo → lançamento PENDENTE para classificação posterior.
   if (!debitoId || !creditoId) {
@@ -84,6 +87,24 @@ export async function contabilizarProvisao(prisma: PrismaClient, empresaId: stri
     await contabilizar(prisma, empresaId, 'PROVISAO', ev)
   } catch (e: any) {
     console.error('[contabilizacao] provisão falhou (não bloqueante):', e?.message)
+  }
+}
+
+/** Estorno de provisão (ex.: NF-e cancelada): partidas invertidas. Nunca lança. */
+export async function contabilizarEstornoProvisao(prisma: PrismaClient, empresaId: string, ev: EventoContabil): Promise<void> {
+  try {
+    await contabilizar(prisma, empresaId, 'PROVISAO', { ...ev, historico: `ESTORNO: ${ev.historico}`.substring(0, 300) }, true)
+  } catch (e: any) {
+    console.error('[contabilizacao] estorno de provisão falhou (não bloqueante):', e?.message)
+  }
+}
+
+/** Estorno de liquidação (desfaz baixa ou lançamento de caixa): partidas invertidas. Nunca lança. */
+export async function contabilizarEstornoLiquidacao(prisma: PrismaClient, empresaId: string, ev: EventoContabil): Promise<void> {
+  try {
+    await contabilizar(prisma, empresaId, 'LIQUIDACAO', { ...ev, historico: `ESTORNO: ${ev.historico}`.substring(0, 300) }, true)
+  } catch (e: any) {
+    console.error('[contabilizacao] estorno falhou (não bloqueante):', e?.message)
   }
 }
 

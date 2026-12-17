@@ -8,7 +8,8 @@ import { contextoDe, responderErroFinanceiro } from '../financeiro/contexto-requ
 import { buscarPossiveisDuplicados } from '../financeiro/controle-financeiro.service'
 import { editarTitulo, cancelarTitulo, estornarBaixa, baixarTitulo, baixarEmLote, excluirTitulo } from '../financeiro/titulo.service'
 import { incluirTitulo, interpretarLinhaDigitavel, type InclusaoTituloInput } from '../financeiro/inclusao-titulo.service'
-import { contabilizarProvisao, contabilizarLiquidacao } from '../financeiro/contabilizacao.service'
+import { contabilizarProvisao } from '../financeiro/contabilizacao.service'
+import { financeiroAcaoGuard } from '../financeiro/financeiro-permissoes.service'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -104,6 +105,8 @@ const listQuerySchema = z.object({
 export async function contaPagarRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('FINANCEIRO'))
+  // Permissão por ação (quem pode lançar, baixar, estornar…)
+  app.addHook('preHandler', financeiroAcaoGuard)
 
   // GET / — lista com filtros
   app.get('/', async (request) => {
@@ -282,17 +285,7 @@ export async function contaPagarRoutes(app: FastifyInstance) {
         comprovanteConteudo: body.comprovanteConteudo,
         parcial: body.parcial,
       }, contextoDe(request, request.body))
-      // D4 — contabilização best-effort da liquidação pelo valor LÍQUIDO efetivo
-      const cat = body.categoriaId ?? (resultado as any)?.categoriaId ?? undefined
-      const liquido = Number((resultado as any)?.valorPago ?? body.valorPago)
-      await contabilizarLiquidacao(prisma, user.empresaId, {
-        categoriaId: cat,
-        valor: liquido,
-        data: body.dataPagamento ? new Date(body.dataPagamento) : new Date(),
-        historico: `Pagamento título a pagar`,
-        refTipo: 'CONTA_PAGAR',
-        refId: id,
-      })
+      // D4 — a contabilização da liquidação agora é feita dentro de baixarTitulo (ponto único)
       return resultado
     } catch (err) {
       return tratar(reply, err)

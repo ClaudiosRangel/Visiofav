@@ -12,6 +12,7 @@ import { assertPeriodoAberto } from './fechamento.service'
 import { calcularLiquido } from './baixa-calculo'
 import { reconciliarPorTitulo } from '../comissao-agentes/comissao-agentes.service'
 import { exigirAutorizacao, registrarHistoricoTitulo, type ContextoOperacao } from './controle-financeiro.service'
+import { contabilizarLiquidacao, contabilizarEstornoLiquidacao } from './contabilizacao.service'
 
 export type TipoTitulo = 'RECEBER' | 'PAGAR'
 
@@ -226,6 +227,15 @@ export async function estornarBaixa(prisma: PrismaClient, empresaId: string, tip
     antes: titulo, depois: r, motivo: autorizacao?.motivo, autorizadoPorId: autorizacao?.autorizadoPorId, ip: ctx?.ip,
   })
   await aposMudancaDeTitulo(prisma, empresaId, tipo, id)
+  // Contábil: desfaz a liquidação com as partidas invertidas
+  await contabilizarEstornoLiquidacao(prisma, empresaId, {
+    categoriaId: titulo.categoriaId ?? null,
+    valor: Number((tipo === 'RECEBER' ? titulo.valorRecebido : titulo.valorPago) ?? titulo.valor),
+    data: new Date(),
+    historico: `${tipo === 'PAGAR' ? 'Pagamento' : 'Recebimento'}: ${titulo.descricao}`,
+    refTipo: tipo === 'PAGAR' ? 'CONTA_PAGAR' : 'CONTA_RECEBER',
+    refId: id,
+  })
   return r
 }
 
@@ -347,6 +357,17 @@ export async function baixarTitulo(prisma: PrismaClient, empresaId: string, tipo
   }
   await aposMudancaDeTitulo(prisma, empresaId, tipo, id)
   if (saldoCriado) await aposMudancaDeTitulo(prisma, empresaId, tipo, saldoCriado.id)
+  // Contabilização da liquidação pelo valor LÍQUIDO (ponto único: vale para baixa
+  // individual, em lote, retorno CNAB, Pix e compensação de adiantamento).
+  // Compensação com adiantamento não movimenta banco: o adiantamento.service contabiliza à parte.
+  if (baixa.formaPagamento !== 'ADIANTAMENTO') await contabilizarLiquidacao(prisma, empresaId, {
+    categoriaId: baixa.categoriaId ?? titulo.categoriaId ?? null,
+    valor: calc.liquido,
+    data,
+    historico: `${tipo === 'PAGAR' ? 'Pagamento' : 'Recebimento'}${plano.parcial ? ' parcial' : ''}: ${titulo.descricao}`.substring(0, 300),
+    refTipo: tipo === 'PAGAR' ? 'CONTA_PAGAR' : 'CONTA_RECEBER',
+    refId: id,
+  })
   return saldoCriado ? { ...r, saldoTitulo: saldoCriado } : r
 }
 

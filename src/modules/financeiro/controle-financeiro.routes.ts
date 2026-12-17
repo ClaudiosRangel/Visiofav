@@ -27,6 +27,8 @@ import {
   alertasAdiantamentos,
 } from './adiantamento.service'
 import { importarTitulosEmAberto } from './importacao-titulos.service'
+import { ACOES_FINANCEIRO, ROTULO_ACAO, acoesDoUsuario, gravarAcoes, normalizarAcoes } from './financeiro-permissoes.service'
+import { financeiroAcaoGuard } from './financeiro-permissoes.service'
 
 const tipoTitulo = z.enum(['RECEBER', 'PAGAR'])
 const idParams = z.object({ id: z.string().uuid() })
@@ -39,6 +41,8 @@ function tratar(reply: any, err: any) {
 export async function controleFinanceiroRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('FINANCEIRO'))
+  // Permissão por ação (quem pode lançar, baixar, estornar…)
+  app.addHook('preHandler', financeiroAcaoGuard)
 
   // ---- Histórico de um título ----
   app.get('/titulos/:tipo/:id/historico', async (request, reply) => {
@@ -197,6 +201,55 @@ export async function controleFinanceiroRoutes(app: FastifyInstance) {
       const { id } = idParams.parse(request.params)
       const b = z.object({ contaFinanceiraId: z.string().uuid().nullable().optional(), data: z.string().optional() }).parse(request.body ?? {})
       return await devolverAdiantamento(prisma, user.empresaId, id, { contaFinanceiraId: b.contaFinanceiraId, data: b.data ? new Date(b.data) : undefined }, contextoDe(request, request.body))
+    } catch (e) { return tratar(reply, e) }
+  })
+
+  // ---- Permissões por ação ----
+  app.get('/permissoes/minhas', async (request, reply) => {
+    try {
+      const user = request.user as { id: string; empresaId: string; perfil?: string }
+      const perfil = user.perfil ?? (await prisma.usuario.findUnique({ where: { id: user.id }, select: { perfil: true } }))?.perfil
+      return await acoesDoUsuario(user.empresaId, user.id, perfil)
+    } catch (e) { return tratar(reply, e) }
+  })
+
+  app.get('/permissoes/usuarios', async (request, reply) => {
+    try {
+      const user = request.user as { id: string; empresaId: string; perfil?: string }
+      const perfil = user.perfil ?? (await prisma.usuario.findUnique({ where: { id: user.id }, select: { perfil: true } }))?.perfil
+      if (perfil !== 'ADMIN' && perfil !== 'SUPER_ADMIN') return reply.status(403).send({ message: 'Só administradores gerenciam permissões' })
+      const vinculos = await prisma.usuarioEmpresa.findMany({
+        where: { empresaId: user.empresaId },
+        select: { usuario: { select: { id: true, nome: true, email: true, perfil: true, status: true } } } as any,
+      })
+      const usuarios = (vinculos as any[]).map((v) => v.usuario).filter(Boolean)
+      const lista = []
+      for (const u of usuarios) {
+        const r = await acoesDoUsuario(user.empresaId, u.id, u.perfil)
+        lista.push({ id: u.id, nome: u.nome, email: u.email, perfil: u.perfil, ativo: u.status !== false, ...r })
+      }
+      return { acoes: ACOES_FINANCEIRO.map((a) => ({ codigo: a, rotulo: ROTULO_ACAO[a] })), usuarios: lista }
+    } catch (e) { return tratar(reply, e) }
+  })
+
+  app.put('/permissoes/:usuarioId', async (request, reply) => {
+    try {
+      const user = request.user as { id: string; empresaId: string; perfil?: string }
+      const perfil = user.perfil ?? (await prisma.usuario.findUnique({ where: { id: user.id }, select: { perfil: true } }))?.perfil
+      if (perfil !== 'ADMIN' && perfil !== 'SUPER_ADMIN') return reply.status(403).send({ message: 'Só administradores gerenciam permissões' })
+      const { usuarioId } = z.object({ usuarioId: z.string().uuid() }).parse(request.params)
+      const b = z.object({ acoes: z.array(z.string()).nullable() }).parse(request.body)
+      const vinculo = await prisma.usuarioEmpresa.findFirst({ where: { usuarioId, empresaId: user.empresaId }, select: { usuarioId: true } })
+      if (!vinculo) return reply.status(404).send({ message: 'Usuário não pertence a esta empresa' })
+      await gravarAcoes(user.empresaId, usuarioId, b.acoes === null ? null : normalizarAcoes(b.acoes))
+      await prisma.auditLog.create({
+        data: {
+          empresaId: user.empresaId, entidade: 'PERMISSAO_FINANCEIRO', entidadeId: usuarioId, acao: 'ALTERAR',
+          descricao: b.acoes === null ? 'Permissões do financeiro voltaram ao padrão (tudo liberado)' : `Permissões do financeiro: ${normalizarAcoes(b.acoes).join(', ') || 'nenhuma ação'}`,
+          usuarioId: user.id,
+        },
+      }).catch(() => {})
+      return { ok: true }
     } catch (e) { return tratar(reply, e) }
   })
 

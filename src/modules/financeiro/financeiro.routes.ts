@@ -7,6 +7,7 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
+import { financeiroAcaoGuard } from './financeiro-permissoes.service'
 import { prisma } from '../../lib/prisma'
 import { authenticate } from '../../middleware/authenticate'
 import { moduloGuard } from '../../middleware/modulo-guard'
@@ -57,6 +58,8 @@ function dec(v: any): number {
 export async function financeiroRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('FINANCEIRO'))
+  // Permissão por ação (quem pode lançar, baixar, estornar…)
+  app.addHook('preHandler', financeiroAcaoGuard)
 
   // ---- Contas financeiras ----
   app.get('/contas', async (request) => {

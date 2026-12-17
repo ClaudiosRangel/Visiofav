@@ -6,8 +6,9 @@ import { moduloGuard } from '../../middleware/modulo-guard'
 import { ErroFinanceiro } from '../financeiro/conta-financeira.service'
 import { contextoDe, responderErroFinanceiro } from '../financeiro/contexto-request'
 import { editarTitulo, cancelarTitulo, estornarBaixa, baixarTitulo, baixarEmLote, excluirTitulo } from '../financeiro/titulo.service'
-import { contabilizarProvisao, contabilizarLiquidacao } from '../financeiro/contabilizacao.service'
+import { contabilizarProvisao } from '../financeiro/contabilizacao.service'
 import { incluirTitulo, type InclusaoTituloInput } from '../financeiro/inclusao-titulo.service'
+import { financeiroAcaoGuard } from '../financeiro/financeiro-permissoes.service'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -97,6 +98,8 @@ const listQuerySchema = z.object({
 export async function contaReceberRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('FINANCEIRO'))
+  // Permissão por ação (quem pode lançar, baixar, estornar…)
+  app.addHook('preHandler', financeiroAcaoGuard)
 
   // GET / — lista com filtros
   app.get('/', async (request) => {
@@ -241,16 +244,7 @@ export async function contaReceberRoutes(app: FastifyInstance) {
         parcial: body.parcial,
       }, contextoDe(request, request.body))
       // D4 — contabilização best-effort da liquidação pelo valor LÍQUIDO efetivo
-      const cat = body.categoriaId ?? (resultado as any)?.categoriaId ?? undefined
-      const liquido = Number((resultado as any)?.valorRecebido ?? body.valorRecebido)
-      await contabilizarLiquidacao(prisma, user.empresaId, {
-        categoriaId: cat,
-        valor: liquido,
-        data: body.dataRecebimento ? new Date(body.dataRecebimento) : new Date(),
-        historico: `Recebimento título a receber`,
-        refTipo: 'CONTA_RECEBER',
-        refId: id,
-      })
+      // A contabilização da liquidação agora é feita dentro de baixarTitulo (ponto único)
       return resultado
     } catch (err) {
       return tratar(reply, err)

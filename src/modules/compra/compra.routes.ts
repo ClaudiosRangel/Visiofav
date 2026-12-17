@@ -12,6 +12,7 @@ import { extrairBlocoTransporte } from '../nota-entrada/transporte-xml-parser'
 import { sincronizarDadosTransporte } from '../agenda-wms/transporte-sync.service'
 import { extrairDuplicatasXml, duplicatasConferemCom } from '../financeiro/duplicatas-xml'
 import { conferirNotaFornecedor } from '../fiscal/importacao/conferencia-nota-fornecedor'
+import { contabilizarProvisao } from '../financeiro/contabilizacao.service'
 
 const idParamsSchema = z.object({ id: z.string().uuid() })
 
@@ -260,6 +261,10 @@ export async function compraRoutes(app: FastifyInstance) {
       return { ...compra, documentoFiscalId }
     })
 
+    // Contábil: provisão da compra (despesa/estoque a pagar). Sem de/para fica PENDENTE.
+    await contabilizarProvisao(prisma, user.empresaId, {
+      valor: valorTotal, data: new Date(), historico: `Compra Pedido #${pedido.numero}`, refTipo: 'COMPRA', refId: result.id,
+    })
     return reply.status(201).send(result)
   })
 
@@ -871,6 +876,11 @@ export async function compraRoutes(app: FastifyInstance) {
         documentoFiscalId: documentoFiscal?.id || null,
         itensPendentes,
       }
+    })
+
+    // Contábil: provisão da compra importada. Sem de/para fica PENDENTE.
+    await contabilizarProvisao(prisma, user.empresaId, {
+      valor: Number(vNF), data: new Date(), historico: `Compra NF ${notaParsed.numero}/${notaParsed.serie} ${emitente.razaoSocial ?? emitente.cnpj}`.substring(0, 300), refTipo: 'COMPRA', refId: result.compra.id,
     })
 
     return reply.status(201).send(result)
