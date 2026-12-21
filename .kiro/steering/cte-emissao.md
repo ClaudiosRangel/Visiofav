@@ -342,3 +342,16 @@ Tabelas/campos novos que o `migrate-prod.ts` cria (idempotente): `acesso_modulo`
 (seção do Log de Acesso), `Usuario.ultimo_acesso`, `email_util_cte`, e as 4
 colunas de cidade em `tabela_frete_cte`. Sempre rodar `npx tsx
 prisma/migrate-prod.ts` 2x local antes de push que toque schema.
+
+---
+
+## 10. Duplicidade (cStat 539/204) — recuperação automática (22/12/2026)
+
+Causa: transmissão autorizada cuja resposta se perdeu; a nova tentativa gerava NOVO cCT + novo dhEmi (nova chave, mesmo nCT) e a SEFAZ respondia 539 com [chCTe:...][nProt:...][dhAut:...]. O CT-e ficava REJEITADO no Vizor mas autorizado na SEFAZ.
+
+- Prevenção (cte-recuperacao.ts, resolverIdentidadeTransmissao): nas rotas /cte/:id/transmitir e /cte/transmitir-lote, a retransmissão reaproveita o cCT da chave gravada e, se < 24h e mesmo mês, o mesmo dhEmi. A chave não muda entre tentativas. transmitirExistente grava chaveAcesso + dataEmissao ANTES de enviar.
+- Consulta prévia: se o documento já tem chave, transmitirExistente consulta a chave (consSitCTe) antes de reenviar; cStat 100 = grava AUTORIZADO sem reenviar.
+- Recuperação: resposta 539/204 (processarComRecuperacao) consulta a chCTe citada no xMotivo; se 100, grava AUTORIZADO com protocolo/chave reais. Vale também em emitir().
+- Manual: POST /cte/:id/recuperar-autorizacao (menu 'Recuperar autorização' em PENDENTE/REJEITADO). Usa a chCTe do motivoRejeicao e a chave gravada.
+- Limite: consSitCTe devolve só protCTe. Quando a chave autorizada é diferente da do XML local, o xmlAutorizado fica vazio (nunca se grava XML de outra chave). Baixar o XML no portal da SEFAZ se precisar do DACTE.
+- Testes: cte-recuperacao.test.ts (9).

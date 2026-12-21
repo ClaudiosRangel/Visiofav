@@ -28,6 +28,11 @@ import {
   type CertificadoParaUso,
 } from '../../certificado/certificado.service'
 import { type StatusDocumento } from '../tipos'
+import {
+  extrairCteProc,
+  extrairDadosDuplicidade,
+  isRejeicaoDuplicidade,
+} from './cte-recuperacao'
 import { gerarTituloDeCteProtegido, cancelarTitulosDeCte } from '../../../financeiro/gerar-titulo-de-documento.service'
 
 // === Tipos ===
@@ -51,6 +56,10 @@ export interface EmissaoCTeResult {
   codigoRejeicao?: number
   motivoRejeicao?: string
   contingencia?: boolean
+  /** Data de autorização informada pela SEFAZ (recuperação por consulta) */
+  dataAutorizacao?: Date
+  /** true quando o CT-e já estava autorizado e foi recuperado por consulta (539/204) */
+  recuperado?: boolean
 }
 
 export interface CancelamentoCTeParams {
@@ -81,6 +90,15 @@ export interface EventoCTeResult {
 export interface DACTEResult {
   pdf: Buffer
   nomeArquivo: string
+}
+
+interface ContextoRecuperacao {
+  documentoFiscalId: string
+  chaveAcesso: string
+  xmlAssinado?: string
+  ufEmitente: string
+  certificado?: CertificadoParaUso
+  ambiente?: number | null
 }
 
 // === Constantes ===
@@ -193,15 +211,15 @@ export class CTeEmissaoService {
           certificado,
           dadosCTe.ambiente,
         )
-        return await this.processarRespostaSefaz(
-          respostaConsulta, documentoFiscal.id, chaveAcesso, xmlAssinado
-        )
+        return await this.processarComRecuperacao(respostaConsulta, {
+          documentoFiscalId: documentoFiscal.id, chaveAcesso, xmlAssinado, ufEmitente, certificado, ambiente: dadosCTe.ambiente,
+        })
       }
 
       // 6. Processar resposta direta
-      return await this.processarRespostaSefaz(
-        resposta, documentoFiscal.id, chaveAcesso, xmlAssinado
-      )
+      return await this.processarComRecuperacao(resposta, {
+        documentoFiscalId: documentoFiscal.id, chaveAcesso, xmlAssinado, ufEmitente, certificado, ambiente: dadosCTe.ambiente,
+      })
     } catch (err) {
       if (err instanceof ErroFiscal && this.isFalhaComunicacao(err)) {
         const falhas = this.registrarFalhaComunicacao(empresaId)
@@ -244,8 +262,10 @@ export class CTeEmissaoService {
     documentoFiscalId: string
     dadosCTe: DadosCTe
     forcarContingencia?: boolean
+    /** Chave gravada numa tentativa anterior deste mesmo documento (se houve) */
+    chaveAnterior?: string | null
   }): Promise<EmissaoCTeResult & { xmlAssinado?: string }> {
-    const { empresaId, documentoFiscalId, dadosCTe, forcarContingencia } = params
+    const { empresaId, documentoFiscalId, dadosCTe, chaveAnterior } = params
     const cnpjEmitente = dadosCTe.emitente.cnpj
     const ufEmitente = dadosCTe.emitente.endereco.uf
 
@@ -298,6 +318,24 @@ export class CTeEmissaoService {
       }
     }
 
+    const ctx: ContextoRecuperacao = {
+      documentoFiscalId, chaveAcesso, xmlAssinado, ufEmitente, certificado, ambiente: dadosCTe.ambiente,
+    }
+
+    // 3.1 Já houve tentativa anterior deste documento? Antes de enviar de novo, consulta a
+    // chave anterior: se a SEFAZ já a autorizou (resposta perdida), recupera em vez de reenviar.
+    if (chaveAnterior && certificado) {
+      const recuperado = await this.recuperarSeAutorizado(chaveAnterior, ctx)
+      if (recuperado) return this.semXmlAssinadoSeRecuperado(recuperado, xmlAssinado)
+    }
+
+    // 3.2 Grava a identidade (chave + data de emissão) ANTES de enviar. Se a resposta se perder,
+    // a próxima tentativa reaproveita o mesmo cCT/dhEmi e a chave não muda (evita o cStat 539).
+    await prisma.documentoFiscal.update({
+      where: { id: documentoFiscalId },
+      data: { chaveAcesso, dataEmissao: dadosCTe.dataEmissao },
+    })
+
     // 4. Transmitir à SEFAZ
     try {
       const resposta = await this.transmitirSefaz(xmlAssinado, ufEmitente, certificado!, ServicoSefaz.CTE_AUTORIZACAO, dadosCTe.ambiente)
@@ -307,16 +345,12 @@ export class CTeEmissaoService {
         const respostaConsulta = await this.consultarResultadoLote(
           resposta.protocolo, ufEmitente, certificado!, dadosCTe.ambiente,
         )
-        const result = await this.processarRespostaSefaz(
-          respostaConsulta, documentoFiscalId, chaveAcesso, xmlAssinado
-        )
-        return { ...result, xmlAssinado }
+        const result = await this.processarComRecuperacao(respostaConsulta, ctx)
+        return this.semXmlAssinadoSeRecuperado(result, xmlAssinado)
       }
 
-      const result = await this.processarRespostaSefaz(
-        resposta, documentoFiscalId, chaveAcesso, xmlAssinado
-      )
-      return { ...result, xmlAssinado }
+      const result = await this.processarComRecuperacao(resposta, ctx)
+      return this.semXmlAssinadoSeRecuperado(result, xmlAssinado)
     } catch (err) {
       if (err instanceof ErroFiscal && this.isFalhaComunicacao(err)) {
         this.registrarFalhaComunicacao(empresaId)
@@ -589,7 +623,178 @@ export class CTeEmissaoService {
     return { pdf, nomeArquivo }
   }
 
+  /**
+   * Recupera um CT-e que a SEFAZ já autorizou mas que o Vizor não registrou como autorizado
+   * (documento PENDENTE/REJEITADO). Consulta a chave citada na rejeição 539 (chCTe) e a
+   * chave gravada no documento; se alguma estiver autorizada (cStat 100), grava protocolo e status.
+   */
+  async recuperarAutorizacao(params: {
+    empresaId: string
+    documentoFiscalId: string
+  }): Promise<EmissaoCTeResult & { mensagem: string }> {
+    const doc = await prisma.documentoFiscal.findFirst({
+      where: { id: params.documentoFiscalId, empresaId: params.empresaId, tipo: 'CTE' },
+      select: {
+        id: true, status: true, chaveAcesso: true, motivoRejeicao: true,
+        emitenteCnpj: true, emitenteUf: true, ambiente: true,
+      },
+    })
+    if (!doc) {
+      throw new ErroFiscal(CodigoErroFiscal.CHAVE_ACESSO_INVALIDA, 'CT-e não encontrado')
+    }
+    if (doc.status === 'AUTORIZADO' || doc.status === 'CANCELADO') {
+      return {
+        sucesso: true, status: doc.status as StatusDocumento, documentoFiscalId: doc.id,
+        chaveAcesso: doc.chaveAcesso ?? undefined, mensagem: `CT-e já consta como ${doc.status}`,
+      }
+    }
+
+    // A chave citada pela SEFAZ na rejeição tem prioridade (é a que está autorizada).
+    const dupl = extrairDadosDuplicidade(doc.motivoRejeicao)
+    const chaves = [dupl.chCTe, doc.chaveAcesso].filter((c): c is string => !!c && /^\d{44}$/.test(c))
+    if (chaves.length === 0) {
+      throw new ErroFiscal(
+        CodigoErroFiscal.CHAVE_ACESSO_INVALIDA,
+        'CT-e sem chave de acesso para consultar (nunca foi transmitido).'
+      )
+    }
+
+    const certificado = await certificadoService.obterParaAssinatura(doc.emitenteCnpj, params.empresaId)
+    for (const chave of new Set(chaves)) {
+      const r = await this.recuperarSeAutorizado(chave, {
+        documentoFiscalId: doc.id,
+        chaveAcesso: doc.chaveAcesso ?? chave,
+        ufEmitente: doc.emitenteUf,
+        certificado,
+        ambiente: doc.ambiente,
+      })
+      if (r) {
+        return { ...r, mensagem: `CT-e recuperado: já estava autorizado na SEFAZ (protocolo ${r.protocolo ?? '-'})` }
+      }
+    }
+    return {
+      sucesso: false, status: doc.status as StatusDocumento, documentoFiscalId: doc.id,
+      chaveAcesso: doc.chaveAcesso ?? undefined,
+      mensagem: 'A SEFAZ não tem este CT-e autorizado nas chaves consultadas.',
+    }
+  }
+
   // === Métodos internos ===
+
+  /** Consulta a situação do CT-e pela chave (CTeConsultaV4 / consSitCTe). */
+  private async consultarSituacaoCTe(
+    chave: string,
+    ufEmitente: string,
+    certificado: CertificadoParaUso,
+    ambienteDoc?: number | null,
+  ): Promise<RespostaSefaz> {
+    const ambiente = this.obterAmbiente(ambienteDoc)
+    const sefazConfig: SefazConfig = {
+      ambiente,
+      uf: ufEmitente,
+      timeoutMs: Number(process.env.SEFAZ_TIMEOUT_MS) || 30000,
+      maxRetentativas: 2,
+      intervaloRetentativaMs: 3000,
+      certificadoPfx: certificado.pfxBuffer,
+      certificadoSenha: certificado.senha,
+    }
+    const urlResolver: SefazUrlResolver = {
+      resolverUrl: (_uf: string, svc: ServicoSefaz, _amb: number) => obterUrlWebserviceCTe(svc, ambiente),
+    }
+    const client = criarSefazClient(sefazConfig, urlResolver)
+    const tpAmb = ambiente === AmbienteSefaz.PRODUCAO ? 1 : 2
+    const xmlConsulta = `<consSitCTe xmlns="http://www.portalfiscal.inf.br/cte" versao="4.00"><tpAmb>${tpAmb}</tpAmb><xServ>CONSULTAR</xServ><chCTe>${chave}</chCTe></consSitCTe>`
+    return client.transmitir(xmlConsulta, ServicoSefaz.CTE_CONSULTA)
+  }
+
+  /**
+   * Consulta a chave; se a SEFAZ a tem autorizada (cStat 100), grava o documento como
+   * AUTORIZADO e devolve o resultado. Retorna null se não estiver autorizada ou se a
+   * consulta falhar (nesse caso o fluxo normal segue).
+   */
+  private async recuperarSeAutorizado(
+    chave: string,
+    ctx: ContextoRecuperacao,
+  ): Promise<EmissaoCTeResult | null> {
+    if (!ctx.certificado) return null
+    let consulta: RespostaSefaz
+    try {
+      consulta = await this.consultarSituacaoCTe(chave, ctx.ufEmitente, ctx.certificado, ctx.ambiente)
+    } catch (err) {
+      console.warn('[CTe] Consulta de recuperação falhou:', (err as Error).message)
+      return null
+    }
+    if (consulta.codigoStatus !== CSTAT_AUTORIZADO) return null
+
+    const protocolo = consulta.protocolo
+    if (!protocolo) return null
+
+    const dataRec = consulta.dataRecebimento ? new Date(consulta.dataRecebimento) : null
+    const dataAutorizacao = dataRec && !isNaN(dataRec.getTime()) ? dataRec : new Date()
+
+    // XML autorizado: usa o cteProc da SEFAZ, se vier; senão só reconstrói quando o XML que temos
+    // tem EXATAMENTE a chave autorizada (nunca grava XML de chave diferente como autorizado).
+    let xmlAutorizado: string | null = extrairCteProc(consulta.xmlRetorno)
+    if (!xmlAutorizado && ctx.xmlAssinado && this.extrairChaveDoXml(ctx.xmlAssinado) === chave) {
+      xmlAutorizado = this.montarXmlAutorizado(ctx.xmlAssinado, {
+        ...consulta,
+        codigoStatus: CSTAT_AUTORIZADO,
+        motivoStatus: 'Autorizado o uso do CT-e',
+      })
+    }
+
+    await prisma.documentoFiscal.update({
+      where: { id: ctx.documentoFiscalId },
+      data: {
+        status: 'AUTORIZADO',
+        chaveAcesso: chave,
+        protocolo,
+        dataAutorizacao,
+        xmlAutorizado,
+        xmlRetorno: consulta.xmlRetorno,
+        codigoRejeicao: null,
+        motivoRejeicao: null,
+      },
+    })
+    await gerarTituloDeCteProtegido(prisma, ctx.documentoFiscalId)
+
+    console.log(`[CTe] Recuperado CT-e já autorizado na SEFAZ: chave ${chave}, protocolo ${protocolo}, XML ${xmlAutorizado ? 'ok' : 'indisponível'}`)
+
+    return {
+      sucesso: true,
+      status: 'AUTORIZADO',
+      documentoFiscalId: ctx.documentoFiscalId,
+      protocolo,
+      chaveAcesso: chave,
+      xmlAutorizado: xmlAutorizado ?? undefined,
+      dataAutorizacao,
+      recuperado: true,
+    }
+  }
+
+  /**
+   * Processa a resposta; em duplicidade (204/539) o CT-e já está autorizado na SEFAZ,
+   * então consulta a chave e recupera o protocolo em vez de marcar como rejeitado.
+   */
+  private async processarComRecuperacao(
+    resposta: RespostaSefaz,
+    ctx: ContextoRecuperacao,
+  ): Promise<EmissaoCTeResult> {
+    if (isRejeicaoDuplicidade(resposta.codigoStatus)) {
+      const dupl = extrairDadosDuplicidade(resposta.motivoStatus)
+      const recuperado = await this.recuperarSeAutorizado(dupl.chCTe ?? ctx.chaveAcesso, ctx)
+      if (recuperado) return recuperado
+    }
+    return this.processarRespostaSefaz(resposta, ctx.documentoFiscalId, ctx.chaveAcesso, ctx.xmlAssinado ?? '')
+  }
+
+  /** Em recuperação, o XML assinado local pode ter chave diferente: não o devolve. */
+  private semXmlAssinadoSeRecuperado(
+    result: EmissaoCTeResult,
+    xmlAssinado: string,
+  ): EmissaoCTeResult & { xmlAssinado?: string } {
+    return result.recuperado ? result : { ...result, xmlAssinado }
+  }
 
   /**
    * Transmite XML assinado à SEFAZ via CTeAutorizacao.

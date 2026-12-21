@@ -32,6 +32,7 @@ import { criarSefazClient, type SefazUrlResolver } from '../sefaz/sefaz-client'
 import { obterUrlWebserviceCTe } from '../sefaz/sefaz-urls'
 import { AmbienteSefaz, ServicoSefaz, type SefazConfig } from '../sefaz/tipos'
 import { certificadoService } from '../../certificado/certificado.service'
+import { resolverIdentidadeTransmissao } from './cte-recuperacao'
 
 // === Schemas Zod ===
 
@@ -1478,9 +1479,17 @@ export async function cteRoutes(app: FastifyInstance) {
 
       const ufEmitente = empresa.uf || ''
 
+      // Reaproveita cCT/dhEmi da tentativa anterior: a chave não muda entre tentativas (evita cStat 539).
+      const identidade = resolverIdentidadeTransmissao({
+        chaveAnterior: doc.chaveAcesso,
+        dataEmissaoAnterior: doc.dataEmissao,
+        agora: new Date(),
+        gerarCodigo: gerarCodigoNumerico,
+      })
+
       const dadosCTe: DadosCTe = {
         cUF: obterCodigoUF(ufEmitente),
-        cCT: gerarCodigoNumerico(),
+        cCT: identidade.cCT,
         nCT: doc.numero,
         serie: doc.serie,
         modelo: 57,
@@ -1489,7 +1498,7 @@ export async function cteRoutes(app: FastifyInstance) {
         cfop: body.cfop || '5353',
         naturezaOp: body.naturezaOp || '',
         tpServ: body.tpServ || 0,
-        dataEmissao: new Date(),
+        dataEmissao: identidade.dataEmissao,
         tpCTe: body.tpCTe || 0,
         modal: body.modal || '01',
         cMunIni: body.cMunIni || '',
@@ -1542,6 +1551,7 @@ export async function cteRoutes(app: FastifyInstance) {
         documentoFiscalId: id,
         dadosCTe,
         forcarContingencia: body.forcarContingencia || false,
+        chaveAnterior: doc.chaveAcesso,
       })
 
       // Atualizar o documento existente com o resultado
@@ -1554,7 +1564,7 @@ export async function cteRoutes(app: FastifyInstance) {
           xmlAutorizado: resultado.xmlAutorizado || resultado.xmlAssinado || undefined,
           codigoRejeicao: resultado.codigoRejeicao || undefined,
           motivoRejeicao: resultado.motivoRejeicao || undefined,
-          dataAutorizacao: resultado.sucesso ? new Date() : undefined,
+          dataAutorizacao: resultado.sucesso ? (resultado.dataAutorizacao ?? new Date()) : undefined,
         },
       })
 
@@ -1836,6 +1846,30 @@ export async function cteRoutes(app: FastifyInstance) {
   // ==========================================================================
   // POST /cte/:id/consultar-sefaz — Consulta situação real do CT-e na SEFAZ
   // ==========================================================================
+  // ==========================================================================
+  // POST /cte/:id/recuperar-autorizacao — Recupera CT-e que a SEFAZ já autorizou
+  // (ex.: rejeição 539/204 "Duplicidade de CT-e") e grava protocolo/status no Vizor.
+  // ==========================================================================
+  app.post('/cte/:id/recuperar-autorizacao', async (request, reply) => {
+    const user = request.user as { id: string; empresaId?: string }
+    if (!user.empresaId) {
+      return reply.status(403).send({ message: 'Usuário sem empresa vinculada' })
+    }
+    try {
+      const { id } = idParamsSchema.parse(request.params)
+      const resultado = await cteEmissaoService.recuperarAutorizacao({
+        empresaId: user.empresaId,
+        documentoFiscalId: id,
+      })
+      return reply.status(resultado.sucesso ? 200 : 422).send({ ...resultado, message: resultado.mensagem })
+    } catch (err: any) {
+      if (err instanceof ErroFiscal) {
+        return reply.status(422).send(err.toJSON())
+      }
+      return reply.status(500).send({ message: err.message || 'Erro ao recuperar CT-e' })
+    }
+  })
+
   app.post('/cte/:id/consultar-sefaz', async (request, reply) => {
     const user = request.user as { id: string; empresaId?: string }
     if (!user.empresaId) {
@@ -2354,9 +2388,17 @@ export async function cteRoutes(app: FastifyInstance) {
           }
 
           const ufEmitente = empresa.uf || ''
+          // Reaproveita cCT/dhEmi da tentativa anterior: a chave não muda entre tentativas (evita cStat 539).
+          const identidade = resolverIdentidadeTransmissao({
+            chaveAnterior: doc.chaveAcesso,
+            dataEmissaoAnterior: doc.dataEmissao,
+            agora: new Date(),
+            gerarCodigo: gerarCodigoNumerico,
+          })
+
           const dadosCTe: DadosCTe = {
             cUF: obterCodigoUF(ufEmitente),
-            cCT: gerarCodigoNumerico(),
+            cCT: identidade.cCT,
             nCT: doc.numero,
             serie: doc.serie,
             modelo: 57,
@@ -2365,7 +2407,7 @@ export async function cteRoutes(app: FastifyInstance) {
             cfop: payload.cfop || '5353',
             naturezaOp: payload.naturezaOp || '',
             tpServ: payload.tpServ || 0,
-            dataEmissao: new Date(),
+            dataEmissao: identidade.dataEmissao,
             tpCTe: payload.tpCTe || 0,
             modal: payload.modal || '01',
             cMunIni: payload.cMunIni || '',
@@ -2418,6 +2460,7 @@ export async function cteRoutes(app: FastifyInstance) {
             documentoFiscalId: docId,
             dadosCTe,
             forcarContingencia: payload.forcarContingencia || false,
+            chaveAnterior: doc.chaveAcesso,
           })
 
           await prisma.documentoFiscal.update({
@@ -2429,7 +2472,7 @@ export async function cteRoutes(app: FastifyInstance) {
               xmlAutorizado: resultado.xmlAutorizado || resultado.xmlAssinado || undefined,
               codigoRejeicao: resultado.codigoRejeicao || undefined,
               motivoRejeicao: resultado.motivoRejeicao || undefined,
-              dataAutorizacao: resultado.sucesso ? new Date() : undefined,
+              dataAutorizacao: resultado.sucesso ? (resultado.dataAutorizacao ?? new Date()) : undefined,
             },
           })
 
