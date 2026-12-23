@@ -30,6 +30,17 @@ function basePublica(): string {
   return (process.env.PUBLIC_WEB_URL || 'https://visiofav-front-wofr.vercel.app').replace(/\/+$/, '')
 }
 
+/**
+ * Arquivos que o cliente vê no link da etapa (mesma regra da página pública):
+ * Mockup = só MOCKUP; Arte = ARTE + legados (GERAL). Só imagem ou PDF; nunca as imagens de alteração.
+ */
+export function arquivosDaEtapa<T extends { categoria?: string | null; tipo?: string | null }>(anexos: T[], etapa: EtapaAprovacao): T[] {
+  const categorias = etapa === 'MOCKUP' ? ['MOCKUP'] : ['ARTE', 'GERAL']
+  return anexos
+    .filter((a) => categorias.includes(a.categoria ?? 'GERAL'))
+    .filter((a) => (a.tipo || '').startsWith('image/') || a.tipo === 'application/pdf')
+}
+
 export interface GerarResult {
   token: string
   url: string
@@ -47,9 +58,19 @@ export async function gerarLink(
 ): Promise<GerarResult> {
   const pedido = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId },
-    select: { id: true },
+    select: { id: true, anexos: { select: { categoria: true, tipo: true } } },
   })
   if (!pedido) throw new AprovacaoArteError(404, 'Pedido não encontrado.', 'NAO_ENCONTRADO')
+  // Sem arquivo de mockup/arte o cliente abriria um link vazio: não gera (nem reaproveita).
+  if (arquivosDaEtapa(pedido.anexos ?? [], etapa).length === 0) {
+    throw new AprovacaoArteError(
+      400,
+      etapa === 'MOCKUP'
+        ? 'Anexe ao menos uma imagem ou PDF de mockup antes de gerar o link.'
+        : 'Anexe ao menos uma imagem ou PDF da arte antes de gerar o link.',
+      'SEM_ARQUIVOS',
+    )
+  }
 
   const agora = new Date()
 
@@ -211,8 +232,6 @@ export async function obterPublico(token: string): Promise<DadosPublicos> {
   })
 
   const etapa = ((link as { etapa?: string }).etapa ?? 'ARTE') as EtapaAprovacao
-  // Arte: arquivos ARTE + legados (GERAL). Mockup: só MOCKUP. Nunca as imagens de alteração do cliente.
-  const categoriasVisiveis = etapa === 'MOCKUP' ? ['MOCKUP'] : ['ARTE', 'GERAL']
   const anexos = (pedido.anexos || []) as Array<{ id: string; nome: string; tipo: string; categoria?: string; linkId?: string | null }>
 
   return {
@@ -222,9 +241,7 @@ export async function obterPublico(token: string): Promise<DadosPublicos> {
     produto: pedido.produtoNome || pedido.tipoEmbalagem || null,
     cliente: pedido.clienteNome || null,
     imagensAlteracao: anexos.filter((a) => a.categoria === 'ALTERACAO_CLIENTE' && a.linkId === link.id).length,
-    imagens: anexos
-      .filter((a) => categoriasVisiveis.includes(a.categoria ?? 'GERAL'))
-      .filter((a) => (a.tipo || '').startsWith('image/') || a.tipo === 'application/pdf')
+    imagens: arquivosDaEtapa(anexos, etapa)
       .map((a) => ({ id: a.id, nome: a.nome, tipo: a.tipo, imagem: (a.tipo || '').startsWith('image/') })),
     decididoEm: link.decididoEm,
     motivoAjuste: link.motivoAjuste,

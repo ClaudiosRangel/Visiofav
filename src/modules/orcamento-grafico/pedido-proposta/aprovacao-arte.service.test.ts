@@ -23,7 +23,7 @@ const PEDIDO = 'ped-1'
 
 beforeEach(() => {
   vi.clearAllMocks()
-  prismaMock.pedidoProposta.findFirst.mockResolvedValue({ id: PEDIDO, situacaoInterna: 'APROVACAO_ARTE_PENDENTE' })
+  prismaMock.pedidoProposta.findFirst.mockResolvedValue({ id: PEDIDO, situacaoInterna: 'APROVACAO_ARTE_PENDENTE', anexos: [{ categoria: 'ARTE', tipo: 'image/png' }] })
   prismaMock.pedidoProposta.update.mockResolvedValue({})
   prismaMock.linkAprovacaoArte.findFirst.mockResolvedValue(null)
   prismaMock.linkAprovacaoArte.create.mockResolvedValue({})
@@ -37,6 +37,21 @@ describe('gerarLink', () => {
   it('pedido de outra empresa → 404', async () => {
     prismaMock.pedidoProposta.findFirst.mockResolvedValue(null)
     await expect(gerarLink(EMPRESA, PEDIDO, 'u1')).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('sem arquivo da etapa → 400 e não cria link', async () => {
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue({ id: PEDIDO, anexos: [{ categoria: 'MOCKUP', tipo: 'image/png' }, { categoria: 'ARTE', tipo: 'application/zip' }] })
+    await expect(gerarLink(EMPRESA, PEDIDO, 'u1')).rejects.toMatchObject({ statusCode: 400, code: 'SEM_ARQUIVOS' })
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue({ id: PEDIDO, anexos: [{ categoria: 'ARTE', tipo: 'image/png' }] })
+    await expect(gerarLink(EMPRESA, PEDIDO, 'u1', false, 'MOCKUP')).rejects.toMatchObject({ code: 'SEM_ARQUIVOS' })
+    expect(prismaMock.linkAprovacaoArte.create).not.toHaveBeenCalled()
+    expect(prismaMock.linkAprovacaoArte.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('mockup com arquivo MOCKUP gera o link', async () => {
+    prismaMock.pedidoProposta.findFirst.mockResolvedValue({ id: PEDIDO, anexos: [{ categoria: 'MOCKUP', tipo: 'application/pdf' }] })
+    const r = await gerarLink(EMPRESA, PEDIDO, 'u1', false, 'MOCKUP')
+    expect(r.reaproveitado).toBe(false)
   })
 
   it('cria link novo com token e url', async () => {

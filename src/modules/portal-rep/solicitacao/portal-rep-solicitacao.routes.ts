@@ -21,7 +21,7 @@ import { AlteracaoError, alteracoesDaSolicitacaoRep, cancelarAlteracaoRep } from
 import { cancelarSolicitacaoRep } from './portal-rep-solicitacao-cancelamento.service'
 import { editarSolicitacao } from './portal-rep-solicitacao-edicao.service'
 import { adicionarAnexo } from '../../orcamento-grafico/pedido-proposta/anexo-pedido-proposta.service'
-import { listarLinks } from '../../orcamento-grafico/pedido-proposta/aprovacao-arte.service'
+import { arquivosDaEtapa, listarLinks } from '../../orcamento-grafico/pedido-proposta/aprovacao-arte.service'
 import {
   criarSolicitacao,
   listarSolicitacoes,
@@ -307,13 +307,15 @@ export async function portalRepSolicitacaoRoutes(app: FastifyInstance) {
 
     const pedido = await prisma.pedidoProposta.findFirst({
       where: { empresaId, representanteId, observacoes: { contains: id } },
-      select: { id: true, numero: true, clienteNome: true },
+      select: { id: true, numero: true, clienteNome: true, anexos: { select: { categoria: true, tipo: true } } },
     })
     if (!pedido) return { links: [], pedidoNumero: null, clienteNome: null }
 
     const todos = await listarLinks(empresaId, pedido.id)
     const links = todos
       .filter((l) => l.estado === 'PENDENTE')
+      // Link sem arquivo do estagio abriria vazio para o cliente: nao repassa.
+      .filter((l) => arquivosDaEtapa(pedido.anexos, l.etapa as 'MOCKUP' | 'ARTE').length > 0)
       .map((l) => ({ etapa: l.etapa, url: l.url, expiraEm: l.expiraEm }))
     return { links, pedidoNumero: pedido.numero, clienteNome: pedido.clienteNome }
   })
