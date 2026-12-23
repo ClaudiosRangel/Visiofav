@@ -215,6 +215,7 @@ import { templatePropostaRoutes } from './modules/orcamento-grafico/template-pro
 import { permissoesComercialRoutes } from './modules/orcamento-grafico/permissoes-comercial.routes'
 import { fluxoOperacaoRoutes } from './modules/orcamento-grafico/fluxo-operacao/fluxo-operacao.routes'
 import { propostaEditadaRoutes } from './modules/orcamento-grafico/proposta-editada/proposta-editada.routes'
+import { matrizFacaRoutes } from './modules/orcamento-grafico/matriz-faca/matriz-faca.routes'
 import { catalogoItensComercialRoutes } from './modules/orcamento-grafico/pedido-proposta/catalogo-itens-comercial.routes'
 import { erpMensagensRepRoutes } from './modules/portal-rep/acompanhamento/mensagens.routes'
 import { erpAlteracoesRepRoutes } from './modules/portal-rep/solicitacao/alteracao-solicitacao.routes'
@@ -585,6 +586,7 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   await app.register(templateVisualRoutes, { prefix: '/api/orcamento-grafico/templates-visuais' })
   await app.register(permissoesComercialRoutes, { prefix: '/api/orcamento-grafico/comercial' })
   await app.register(fluxoOperacaoRoutes, { prefix: '/api/orcamento-grafico/comercial' })
+  await app.register(matrizFacaRoutes, { prefix: '/api/orcamento-grafico/matrizes-faca' })
   await app.register(propostaEditadaRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(catalogoItensComercialRoutes, { prefix: '/api/orcamento-grafico/comercial' })
   await app.register(erpMensagensRepRoutes, { prefix: '/api/orcamento-grafico' })

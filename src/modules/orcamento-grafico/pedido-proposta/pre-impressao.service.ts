@@ -721,10 +721,10 @@ export function normalizarRascunho(raw: unknown): FichaRascunho {
  */
 async function garantirProdutoProvisorio(
   empresaId: string,
-  pedido: { id: string; produtoId: string | null; numero: number; produtoNome: string | null; descricao: string | null },
+  pedido: { id: string; produtoId: string | null; numero: number; produtoNome: string | null; tipoEmbalagem: string | null },
 ): Promise<string> {
   if (pedido.produtoId) return pedido.produtoId
-  const nome = (pedido.produtoNome || pedido.descricao || `Pedido ${pedido.numero}`).slice(0, 200)
+  const nome = (pedido.produtoNome || pedido.tipoEmbalagem || `Pedido ${pedido.numero}`).slice(0, 200)
   const codigo = `PROV-${pedido.numero}`
   const agora = new Date()
 
@@ -816,7 +816,8 @@ export async function salvarFichaRascunho(
 ): Promise<FichaRascunhoView> {
   const pedido = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId },
-    select: { id: true, produtoId: true, numero: true, produtoNome: true, descricao: true },
+    // PedidoProposta não tem "descricao": pedir esse campo derrubava todo salvamento da Ficha Master (500).
+    select: { id: true, produtoId: true, numero: true, produtoNome: true, tipoEmbalagem: true },
   })
   if (!pedido) throw new PreImpressaoError(404, 'Pedido não encontrado.', 'NAO_ENCONTRADO')
 

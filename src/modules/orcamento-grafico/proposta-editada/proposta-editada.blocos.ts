@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import {
   IMPORTANTE_PADRAO, dataPorExtenso, formatarMoeda, formatarNumero, type ParamsPropostaPdf,
 } from '../orcamento-grafico-proposta-pdf.service'
+import { CONFIG_DEFAULT_EMBUTIDA } from '../template-proposta.service'
 import type { BlocoProposta, TabelaBloco } from './proposta-editada.types'
 
 export function tabelaDeValores(params: ParamsPropostaPdf): TabelaBloco {
@@ -31,7 +32,8 @@ export function hashDaTabela(t: TabelaBloco): string {
 }
 
 export function montarBlocosIniciais(params: ParamsPropostaPdf, temLogo: boolean): BlocoProposta[] {
-  const { orcamento: o, cliente, empresa, config } = params
+  const { orcamento: o, cliente, empresa } = params
+  const config = params.config ?? CONFIG_DEFAULT_EMBUTIDA
   const itens = o.itens && o.itens.length > 0 ? o.itens : null
   const multiItem = !!itens && itens.length > 1
   const cidade = config.textos.cidadeData ? `${config.textos.cidadeData}, ` : ''

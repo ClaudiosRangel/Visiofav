@@ -9307,3 +9307,21 @@ model PropostaEditada {
   @@index([empresaId, orcamentoId])
   @@map("proposta_editada")
 }
+
+/// Cadastro de matrizes / facas de corte e vinco (Nº da matriz do Pedido/Proposta e da Ficha Master).
+/// Importado do documento "Número de Facas - Corte Vinco". tipo: MATRIZ | SACOLA | PROVA | PILOTO.
+/// O mesmo código pode existir em tipos diferentes (ex.: M0102P de prova e de piloto).
+model MatrizFaca {
+  id           String   @id @default(uuid())
+  empresaId    String   @map("empresa_id")
+  tipo         String   @db.VarChar(10)
+  codigo       String   @db.VarChar(20)
+  descricao    String?  @db.VarChar(300)
+  status       Boolean  @default(true)
+  criadoEm     DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  @@unique([empresaId, tipo, codigo])
+  @@index([empresaId, codigo])
+  @@map("matriz_faca")
+}

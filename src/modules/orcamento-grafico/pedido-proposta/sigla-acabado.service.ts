@@ -72,12 +72,21 @@ export async function definirSiglaPedido(
 }
 
 /**
- * Próximo código de sigla: maior código só numérico da empresa + 1, mantendo a largura com zeros
- * à esquerda quando o maior código os tiver (ex.: 00999 → 01000). Códigos com letras são ignorados.
- * Sem nenhum código numérico, começa em 1.
+ * Códigos numéricos com mais dígitos que isso não são sequência de sigla: são códigos de barras
+ * (EAN-13/GTIN) ou números externos gravados no código do produto e distorciam a sugestão
+ * (ex.: 99522336544 → 99522336545).
+ */
+export const MAX_DIGITOS_SIGLA = 8
+
+/**
+ * Próximo código de sigla: maior código só numérico (até MAX_DIGITOS_SIGLA dígitos) + 1, mantendo a
+ * largura com zeros à esquerda quando o maior código os tiver (ex.: 00999 → 01000). Códigos com
+ * letras ou longos demais são ignorados. Sem nenhum código válido, começa em 1.
  */
 export function proximoCodigoDe(codigos: string[]): string {
-  const numericos = codigos.map((c) => (c ?? '').trim()).filter((c) => /^\d+$/.test(c))
+  const numericos = codigos
+    .map((c) => (c ?? '').trim())
+    .filter((c) => /^\d+$/.test(c) && c.replace(/^0+/, '').length <= MAX_DIGITOS_SIGLA)
   if (numericos.length === 0) return '1'
   let maior = numericos[0]
   for (const c of numericos) {
@@ -92,6 +101,7 @@ export async function proximoCodigoSigla(empresaId: string): Promise<string> {
   const linhas = await prisma.$queryRaw<Array<{ codigo: string }>>`
     SELECT codigo FROM produto
     WHERE empresa_id = ${empresaId} AND codigo ~ '^[0-9]+$'
+      AND length(ltrim(codigo, '0')) <= ${MAX_DIGITOS_SIGLA}
     ORDER BY length(ltrim(codigo, '0')) DESC, ltrim(codigo, '0') DESC
     LIMIT 5`
   return proximoCodigoDe(linhas.map((l) => l.codigo))

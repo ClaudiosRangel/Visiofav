@@ -22,7 +22,9 @@ describe('proximoCodigoDe (próxima sigla = maior código numérico + 1)', () =>
     expect(proximoCodigoDe([])).toBe('1')
     expect(proximoCodigoDe(['SIGLA'])).toBe('1')
   })
-  it('número grande não perde precisão', () => {
-    expect(proximoCodigoDe(['9007199254740993'])).toBe('9007199254740994')
+  it('ignora código de barras / número longo (não é sequência de sigla)', () => {
+    expect(proximoCodigoDe(['99522336544', '7891234567890', '10452'])).toBe('10453')
+    expect(proximoCodigoDe(['12345678'])).toBe('12345679')
+    expect(proximoCodigoDe(['123456789'])).toBe('1')
   })
 })

@@ -6490,6 +6490,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarMetaEmpresa()
   await migrarImplantacaoFinanceiroMdfe()
   await migrarPropostaEditada()
+  await migrarMatrizFaca()
 }
 
 /**
@@ -7802,4 +7803,26 @@ async function migrarPropostaEditada() {
   )`)
   await exec(`CREATE INDEX IF NOT EXISTS "proposta_editada_empresa_id_orcamento_id_idx" ON "proposta_editada"("empresa_id","orcamento_id")`)
   console.log('OK Proposta editada')
+}
+
+/**
+ * Cadastro de matrizes/facas de corte e vinco. ADITIVO e idempotente.
+ *   model MatrizFaca { ... @@map("matriz_faca") }
+ */
+async function migrarMatrizFaca() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  await exec(`CREATE TABLE IF NOT EXISTS "matriz_faca" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "tipo" VARCHAR(10) NOT NULL,
+    "codigo" VARCHAR(20) NOT NULL,
+    "descricao" VARCHAR(300),
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "matriz_faca_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "matriz_faca_empresa_id_tipo_codigo_key" ON "matriz_faca"("empresa_id","tipo","codigo")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "matriz_faca_empresa_id_codigo_idx" ON "matriz_faca"("empresa_id","codigo")`)
+  console.log('OK Matriz/faca de corte e vinco')
 }
