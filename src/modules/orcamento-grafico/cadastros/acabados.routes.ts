@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { authenticate } from '../../../middleware/authenticate'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
-import { criarSiglaRapida, SiglaAcabadoError } from '../pedido-proposta/sigla-acabado.service'
+import { criarSiglaRapida, proximoCodigoSigla, SiglaAcabadoError } from '../pedido-proposta/sigla-acabado.service'
 
 /**
  * Pesquisa de Acabados do orçamento (campo "Sigla Acabado"): busca no cadastro de produtos do Vizor,
@@ -59,6 +59,12 @@ export async function acabadosRoutes(app: FastifyInstance) {
       prisma.produto.count({ where }),
     ])
     return { data, total, page: q.page, totalPages: Math.max(1, Math.ceil(total / q.limit)) }
+  })
+
+  /** Sugestão de código para a nova sigla: última sequência numérica válida + 1. */
+  app.get('/proximo-codigo', async (request) => {
+    const user = request.user as { empresaId: string }
+    return { codigo: await proximoCodigoSigla(user.empresaId) }
   })
 
   /** Cadastro rápido de sigla (produto acabado mínimo), usado no Pedido/Proposta e no Orçamento. */

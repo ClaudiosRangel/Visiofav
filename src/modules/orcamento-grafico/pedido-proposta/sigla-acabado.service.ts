@@ -71,6 +71,32 @@ export async function definirSiglaPedido(
   }
 }
 
+/**
+ * Próximo código de sigla: maior código só numérico da empresa + 1, mantendo a largura com zeros
+ * à esquerda quando o maior código os tiver (ex.: 00999 → 01000). Códigos com letras são ignorados.
+ * Sem nenhum código numérico, começa em 1.
+ */
+export function proximoCodigoDe(codigos: string[]): string {
+  const numericos = codigos.map((c) => (c ?? '').trim()).filter((c) => /^\d+$/.test(c))
+  if (numericos.length === 0) return '1'
+  let maior = numericos[0]
+  for (const c of numericos) {
+    if (BigInt(c) > BigInt(maior) || (BigInt(c) === BigInt(maior) && c.length > maior.length)) maior = c
+  }
+  const prox = (BigInt(maior) + 1n).toString()
+  return maior.startsWith('0') ? prox.padStart(maior.length, '0') : prox
+}
+
+export async function proximoCodigoSigla(empresaId: string): Promise<string> {
+  // Só os maiores candidatos (por tamanho e valor) para não varrer o cadastro inteiro.
+  const linhas = await prisma.$queryRaw<Array<{ codigo: string }>>`
+    SELECT codigo FROM produto
+    WHERE empresa_id = ${empresaId} AND codigo ~ '^[0-9]+$'
+    ORDER BY length(ltrim(codigo, '0')) DESC, ltrim(codigo, '0') DESC
+    LIMIT 5`
+  return proximoCodigoDe(linhas.map((l) => l.codigo))
+}
+
 /** Cadastro rápido de sigla = produto acabado mínimo. 409 quando o código já existe. */
 export async function criarSiglaRapida(
   empresaId: string,
