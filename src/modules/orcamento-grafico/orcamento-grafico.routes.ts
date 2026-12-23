@@ -111,6 +111,8 @@ import { converterOrcamentoEmPedido, ConversaoError } from './handoff-comercial/
 import { recalcularSelecoesDoItem } from './cadastros-graficos/recalculo-selecoes.service'
 import { obterConfigTemplate, TemplatePropostaError } from './template-proposta.service'
 import { camposPdfDosItens, montarItensProposta, resolverEnvioProposta } from './proposta-dados.service'
+import { gerarBufferPropostaEditada } from './proposta-editada/proposta-editada.service'
+import { PropostaEditadaError } from './proposta-editada/proposta-editada.types'
 import {
   PropostaEnvioError, assinarLinkProposta, gerarPdfPropostaOrcamento, liberarPropostaAoRepresentante,
   textoProntoProposta, urlPublicaProposta, vinculosDoOrcamento,
@@ -5670,7 +5672,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const user = request.user as { id: string; empresaId: string }
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
     // templateId opcional (B1): escolhe o template de proposta; sem ele → default.
-    const { templateId } = z.object({ templateId: z.string().uuid().optional() }).parse(request.query ?? {})
+    const { templateId, propostaEditadaId } = z.object({ templateId: z.string().uuid().optional(), propostaEditadaId: z.string().optional() }).parse(request.query ?? {})
 
     const orcamento = await prisma.orcamentoGrafico.findFirst({
       where: { id, empresaId: user.empresaId },
@@ -5686,6 +5688,18 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       return reply.status(400).send({ message: 'PDF disponível apenas para orçamentos em Rascunho, Enviado ou Aprovado' })
     }
 
+    // Proposta editada (ativa, ou a escolhida; 'ORIGINAL' forca o PDF gerado do orcamento).
+    try {
+      const editadaBuf = await gerarBufferPropostaEditada(user.empresaId, id, propostaEditadaId)
+      if (editadaBuf) {
+        reply.header('Content-Type', 'application/pdf')
+        reply.header('Content-Disposition', `inline; filename="proposta-${orcamento.numero}-v${orcamento.versao}.pdf"`)
+        return reply.send(editadaBuf)
+      }
+    } catch (e) {
+      if (e instanceof PropostaEditadaError) return reply.status(e.statusCode).send({ message: e.message, code: e.code })
+      throw e
+    }
     // Config do template (404 se templateId for de outra empresa).
     let configTemplate
     try {
@@ -5901,9 +5915,10 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     }
     const propostaItens = await montarItensProposta(user.empresaId, id)
 
-    // Gerar PDF
+    // Proposta editada ativa sai exatamente como foi salva; sem ela, gera o PDF do orçamento.
+    const editadaEmail = await gerarBufferPropostaEditada(user.empresaId, id)
     const { gerarPropostaPdf } = await import('./orcamento-grafico-proposta-pdf.service')
-    const pdfBuffer = await gerarPropostaPdf({
+    const pdfBuffer = editadaEmail ?? await gerarPropostaPdf({
       orcamento: {
         numero: orcamento.numero,
         versao: orcamento.versao,

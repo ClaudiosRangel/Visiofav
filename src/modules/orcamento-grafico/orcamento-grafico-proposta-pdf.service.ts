@@ -62,7 +62,7 @@ interface DadosOrcamento {
   itens?: Array<{ descricao: string; quantidade: number; precoUnitario: number; precoTotal: number }> | null
 }
 
-interface ParamsPropostaPdf {
+export interface ParamsPropostaPdf {
   orcamento: DadosOrcamento
   cliente: DadosCliente
   empresa: DadosEmpresa
@@ -78,7 +78,7 @@ interface ParamsPropostaPdf {
  * Converte o logo da empresa (base64/dataURL/URL http) em Buffer para o pdfkit.
  * Best-effort: retorna null em qualquer erro (o PDF cai no nome em texto).
  */
-async function resolverLogoBuffer(logoUrl?: string | null): Promise<Buffer | null> {
+export async function resolverLogoBuffer(logoUrl?: string | null): Promise<Buffer | null> {
   if (!logoUrl || typeof logoUrl !== 'string') return null
   const v = logoUrl.trim()
   try {
@@ -320,14 +320,14 @@ interface RenderWegaCtx {
   logoBuffer?: Buffer | null
 }
 
-const IMPORTANTE_PADRAO = [
+export const IMPORTANTE_PADRAO = [
   'A gráfica não se responsabiliza por impressões realizadas sem provas de cor.',
   'Este Orçamento está apoiado na informação fornecida pelo cliente. Qualquer reajuste nos preços estará apoiado nas diferenças que se encontrem na recepção dos arquivos originais do cliente.',
   'Reservamos o direito de entregar 10% a mais ou a menos da quantidade solicitada, de acordo com as normas A.B.T.G - ASSOCIAÇÃO BRASILEIRA DE TECNOLOGIA GRÁFICA.',
   'Os processos de fabricação só terão início após confirmação do pedido e aprovação de arte.',
 ]
 
-function dataPorExtenso(data: Date): string {
+export function dataPorExtenso(data: Date): string {
   const d = new Date(data)
   const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
   return `${d.getDate()} de ${meses[d.getMonth()]} de ${d.getFullYear()}`
@@ -547,10 +547,10 @@ function formatarData(data: Date): string {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-function formatarMoeda(valor: number): string {
+export function formatarMoeda(valor: number): string {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
-function formatarNumero(valor: number): string {
+export function formatarNumero(valor: number): string {
   return valor.toLocaleString('pt-BR')
 }

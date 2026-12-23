@@ -6489,6 +6489,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarAlmoxarifado()
   await migrarMetaEmpresa()
   await migrarImplantacaoFinanceiroMdfe()
+  await migrarPropostaEditada()
 }
 
 /**
@@ -7777,4 +7778,28 @@ async function migrarImplantacaoFinanceiroMdfe() {
   await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "manifesto_mdfe_documento_fiscal_id_key" ON "manifesto_mdfe"("documento_fiscal_id")`)
   await exec(`CREATE INDEX IF NOT EXISTS "manifesto_mdfe_empresa_id_placa_idx" ON "manifesto_mdfe"("empresa_id","placa")`)
   console.log('OK Implantação: financeiro (baixa parcial, agrupamento, adiantamentos, tesouraria) + MDF-e (frota, motoristas, manifesto)')
+}
+
+/**
+ * Proposta comercial editada (so textos/organizacao; valores travados no snapshot). ADITIVO e idempotente.
+ *   model PropostaEditada { ... @@map("proposta_editada") }
+ */
+async function migrarPropostaEditada() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  await exec(`CREATE TABLE IF NOT EXISTS "proposta_editada" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "orcamento_id" TEXT NOT NULL,
+    "nome" VARCHAR(120) NOT NULL,
+    "blocos" JSONB NOT NULL,
+    "valores_hash" VARCHAR(64) NOT NULL,
+    "ativa" BOOLEAN NOT NULL DEFAULT false,
+    "criado_por_id" VARCHAR(36),
+    "criado_por_nome" VARCHAR(120),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "proposta_editada_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE INDEX IF NOT EXISTS "proposta_editada_empresa_id_orcamento_id_idx" ON "proposta_editada"("empresa_id","orcamento_id")`)
+  console.log('OK Proposta editada')
 }

@@ -9285,3 +9285,25 @@ model MetaEmpresa {
   @@unique([empresaId, periodo])
   @@map("meta_empresa")
 }
+
+/// Proposta comercial EDITADA pelo usuario a partir do PDF gerado do orcamento: so textos e
+/// organizacao dos blocos (os valores ficam travados no snapshot da tabela). Varias versoes por
+/// orcamento; uma pode estar ativa e e a enviada ao cliente/representante. Isolamento por empresaId.
+model PropostaEditada {
+  id            String   @id @default(uuid())
+  empresaId     String   @map("empresa_id")
+  orcamentoId   String   @map("orcamento_id")
+  nome          String   @db.VarChar(120)
+  /// Lista ordenada de blocos (ver proposta-editada.types.ts).
+  blocos        Json
+  /// Hash da tabela de valores no momento em que foi criada/atualizada (detecta orcamento recalculado).
+  valoresHash   String   @map("valores_hash") @db.VarChar(64)
+  ativa         Boolean  @default(false)
+  criadoPorId   String?  @map("criado_por_id") @db.VarChar(36)
+  criadoPorNome String?  @map("criado_por_nome") @db.VarChar(120)
+  criadoEm      DateTime @default(now()) @map("criado_em")
+  atualizadoEm  DateTime @updatedAt @map("atualizado_em")
+
+  @@index([empresaId, orcamentoId])
+  @@map("proposta_editada")
+}

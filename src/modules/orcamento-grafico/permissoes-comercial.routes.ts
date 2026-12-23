@@ -26,6 +26,8 @@ export interface PermissoesComercialUsuario {
   podeConcluirEtapas: boolean
   /** Digitar o valor unitário/total de uma tiragem do orçamento (padrão: não). */
   podeAlterarValorUnitario: boolean
+  /** Criar/editar/ativar a proposta comercial editada (textos do PDF). Padrao: nao. */
+  podeEditarProposta: boolean
   // Acesso por menu (habilitar/ocultar cada tela). Se ausente, tudo liberado.
   acessoMenus?: Record<string, { habilitado?: boolean }>
 }
@@ -42,6 +44,7 @@ export const DEFAULT_PERMISSOES_COMERCIAL: PermissoesComercialUsuario = {
   podeEditarCadastros: true,
   podeConcluirEtapas: true,
   podeAlterarValorUnitario: false,
+  podeEditarProposta: false,
 }
 
 function chave(usuarioId: string) {
@@ -87,6 +90,7 @@ const permissoesSchema = z.object({
   podeEditarCadastros: z.boolean().optional(),
   podeConcluirEtapas: z.boolean().optional(),
   podeAlterarValorUnitario: z.boolean().optional(),
+  podeEditarProposta: z.boolean().optional(),
   acessoMenus: z.record(z.string(), z.object({ habilitado: z.boolean().optional() })).optional(),
 })
 
@@ -98,7 +102,7 @@ export async function permissoesComercialRoutes(app: FastifyInstance) {
     const user = request.user as { id: string; empresaId: string; perfil: string }
     if (['SUPER_ADMIN', 'ADMIN'].includes(user.perfil)) {
       // ADMIN pode tudo (inclui as ações que nascem restritas, como alterar o valor unitário).
-      return { ...DEFAULT_PERMISSOES_COMERCIAL, podeAlterarValorUnitario: true, isAdmin: true }
+      return { ...DEFAULT_PERMISSOES_COMERCIAL, podeAlterarValorUnitario: true, podeEditarProposta: true, isAdmin: true }
     }
     const permissoes = await getPermissoesComercial(user.empresaId, user.id)
     return { ...permissoes, isAdmin: false }
