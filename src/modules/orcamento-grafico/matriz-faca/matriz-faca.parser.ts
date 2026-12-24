@@ -59,6 +59,24 @@ export function paragrafosDoXml(xml: string): string[] {
 
 const RE_FACA = /^(Matriz|Faca\s+Pilo(?:to)?|Faca\s+de\s+Prova)\s*:?\s*[–—-]?\s*([A-Za-z]?\d+[A-Za-z]*)\s*(?:[–—-]\s*(.*))?$/i
 
+/**
+ * Próximo código de um tipo, seguindo o padrão já usado nele: prefixo + número + sufixo
+ * (ex.: matriz 2583B → 2584B; prova M0103P → M0104P). Usa o padrão do maior número encontrado e
+ * mantém a largura com zeros à esquerda. Sem códigos, usa o padrão inicial do tipo.
+ */
+export function proximoCodigoMatriz(tipo: TipoMatriz, codigos: string[]): string {
+  let melhor: { pre: string; num: bigint; largura: number; suf: string } | null = null
+  for (const c of codigos) {
+    const m = (c ?? '').trim().toUpperCase().match(/^([A-Z]*)(\d+)([A-Z]*)$/)
+    if (!m) continue
+    const num = BigInt(m[2])
+    if (!melhor || num > melhor.num) melhor = { pre: m[1], num, largura: m[2].length, suf: m[3] }
+  }
+  if (!melhor) return ({ MATRIZ: '1B', SACOLA: '1', PROVA: 'M0001P', PILOTO: 'M001P' } as const)[tipo]
+  const prox = (melhor.num + 1n).toString().padStart(melhor.largura, '0')
+  return `${melhor.pre}${prox}${melhor.suf}`
+}
+
 /** Converte os parágrafos em facas. Repetido (mesmo tipo + código) fica com a primeira ocorrência. */
 export function extrairFacas(paragrafos: string[]): FacaLida[] {
   let secaoSacola = false

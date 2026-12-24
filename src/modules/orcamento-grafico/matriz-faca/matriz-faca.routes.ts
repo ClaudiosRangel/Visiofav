@@ -10,7 +10,15 @@ import { z } from 'zod'
 import { prisma } from '../../../lib/prisma'
 import { authenticate } from '../../../middleware/authenticate'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
-import { lerFacasDoDocx } from './matriz-faca.parser'
+import { lerFacasDoDocx, proximoCodigoMatriz } from './matriz-faca.parser'
+
+/** Cadastrar matriz: quem cria orçamento ou edita cadastros (mesma regra da sigla). */
+async function podeCadastrar(user: { id: string; empresaId: string; perfil?: string }) {
+  return (
+    (await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeCriarOrcamento')) ||
+    (await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeEditarCadastros'))
+  )
+}
 
 const TIPOS = ['MATRIZ', 'SACOLA', 'PROVA', 'PILOTO'] as const
 
@@ -41,6 +49,44 @@ export async function matrizFacaRoutes(app: FastifyInstance) {
       prisma.matrizFaca.count({ where }),
     ])
     return { data, total, page: q.page, totalPages: Math.max(1, Math.ceil(total / q.limit)) }
+  })
+
+  // Sugestão de código para uma matriz nova do tipo (continua a numeração do tipo).
+  app.get('/proximo-codigo', async (request) => {
+    const user = request.user as { empresaId: string }
+    const { tipo } = z.object({ tipo: z.enum(TIPOS).default('MATRIZ') }).parse(request.query)
+    const linhas = await prisma.matrizFaca.findMany({ where: { empresaId: user.empresaId, tipo }, select: { codigo: true } })
+    return { codigo: proximoCodigoMatriz(tipo, linhas.map((l) => l.codigo)) }
+  })
+
+  // Cadastro de uma matriz nova (usado pelo "+" do campo Nº da matriz).
+  app.post('/', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    if (!(await podeCadastrar(user))) {
+      return reply.status(403).send({ message: 'Sem permissão para cadastrar matriz.', code: 'PERMISSAO_NEGADA' })
+    }
+    const parsed = z.object({
+      tipo: z.enum(TIPOS).default('MATRIZ'),
+      codigo: z.string().trim().min(1, 'Informe o código da matriz').max(20),
+      descricao: z.string().trim().max(300).optional().nullable(),
+    }).safeParse(request.body)
+    if (!parsed.success) return reply.status(400).send({ message: parsed.error.errors[0]?.message ?? 'Dados inválidos' })
+    const { tipo, descricao } = parsed.data
+    const codigo = parsed.data.codigo.toUpperCase()
+    const existe = await prisma.matrizFaca.findFirst({ where: { empresaId: user.empresaId, tipo, codigo }, select: { id: true } })
+    if (existe) return reply.status(409).send({ message: `Já existe a matriz ${codigo} neste tipo.`, code: 'MATRIZ_DUPLICADA' })
+    try {
+      const criada = await prisma.matrizFaca.create({
+        data: { empresaId: user.empresaId, tipo, codigo, descricao: descricao || null },
+        select: { id: true, tipo: true, codigo: true, descricao: true },
+      })
+      return reply.status(201).send(criada)
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') {
+        return reply.status(409).send({ message: `Já existe a matriz ${codigo} neste tipo.`, code: 'MATRIZ_DUPLICADA' })
+      }
+      throw e
+    }
   })
 
   app.post('/importar', async (request, reply) => {

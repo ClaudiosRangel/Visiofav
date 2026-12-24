@@ -1,7 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { extrairFacas, lerFacasDoDocx, paragrafosDoXml } from './matriz-faca.parser'
+import { extrairFacas, lerFacasDoDocx, paragrafosDoXml, proximoCodigoMatriz } from './matriz-faca.parser'
+
+describe('proximoCodigoMatriz', () => {
+  it('continua a numeração do tipo no mesmo padrão', () => {
+    expect(proximoCodigoMatriz('MATRIZ', ['1700B', '2583B', '1761', '999B'])).toBe('2584B')
+    expect(proximoCodigoMatriz('PROVA', ['M0003P', 'M0103P', 'M0034P'])).toBe('M0104P')
+    expect(proximoCodigoMatriz('PILOTO', ['M179P', 'M188P', 'M0102P'])).toBe('M189P')
+    expect(proximoCodigoMatriz('SACOLA', ['170', '176'])).toBe('177')
+  })
+  it('sem códigos usa o padrão inicial do tipo', () => {
+    expect(proximoCodigoMatriz('MATRIZ', [])).toBe('1B')
+    expect(proximoCodigoMatriz('PROVA', ['xx'])).toBe('M0001P')
+  })
+})
 
 describe('extrairFacas', () => {
   it('reconhece matriz, prova, piloto e a seção de sacolas', () => {
