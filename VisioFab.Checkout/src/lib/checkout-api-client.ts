@@ -9,6 +9,8 @@
 // _Requirements: 1.7, 3.4_
 
 import axios, { type InternalAxiosRequestConfig } from 'axios'
+import { cabecalhosDispositivo } from './dispositivo'
+import { limparDadosModoLogin, obterCentroSalvo, obterModo, rotaDeEntrada } from './modo-checkout'
 
 /** Chave usada no localStorage para persistir o Token_Checkout do Terminal. */
 export const CHECKOUT_TOKEN_STORAGE_KEY = 'checkout_token'
@@ -46,9 +48,12 @@ export function limparToken(): void {
  * encerramento manual de sessão).
  */
 export function limparSessaoELogin(): void {
+  // No Modo Login volta para a entrada do operador; no terminal, para o login do terminal (como sempre).
+  const destino = rotaDeEntrada()
+  if (obterModo() === 'LOGIN') limparDadosModoLogin()
   limparToken()
   if (typeof window !== 'undefined') {
-    window.location.href = LOGIN_TERMINAL_PATH
+    window.location.href = destino || LOGIN_TERMINAL_PATH
   }
 }
 
@@ -60,6 +65,13 @@ export const checkoutApiClient = axios.create({
 // Interceptor de request — anexa o Token_Checkout (Bearer) em toda
 // requisição, quando houver um token armazenado.
 checkoutApiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  // Origem do apontamento (aparelho, versão do app, hora do aparelho). Só rastreabilidade, nunca bloqueia.
+  for (const [nome, valor] of Object.entries(cabecalhosDispositivo())) config.headers.set(nome, valor)
+  // Modo Login: o servidor confere se a máquina enviada está liberada no perfil do operador.
+  if (obterModo() === 'LOGIN') {
+    const centro = obterCentroSalvo()
+    if (centro) config.headers.set('x-centro-id', centro)
+  }
   const token = obterToken()
   if (token) {
     config.headers.set('Authorization', `Bearer ${token}`)
@@ -72,7 +84,10 @@ checkoutApiClient.interceptors.request.use((config: InternalAxiosRequestConfig) 
 checkoutApiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (axios.isAxiosError(error) && error.response?.status === 401) {
+    const url = axios.isAxiosError(error) ? String(error.config?.url ?? '') : ''
+    // Senha errada no login ou na troca de senha do operador (401) é exibida na própria tela, sem derrubar a sessão.
+    const ehLoginOperador = url.includes('/login/operador')
+    if (axios.isAxiosError(error) && error.response?.status === 401 && !ehLoginOperador) {
       limparSessaoELogin()
     }
     return Promise.reject(error)

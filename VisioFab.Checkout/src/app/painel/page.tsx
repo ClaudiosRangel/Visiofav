@@ -39,6 +39,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { checkoutApiClient } from '@/lib/checkout-api-client'
 import { useSessaoTerminal } from '@/contexts/sessao-terminal-context'
+import { obterMaquinaSalva, obterModo, rotaDeEntrada } from '@/lib/modo-checkout'
 import styles from './painel.module.css'
 
 /** Chaves de localStorage usadas para o Funcionario identificado (task 19.2). */
@@ -138,7 +139,7 @@ const ROTULO_STATUS: Record<string, string> = {
 
 export default function PainelPage() {
   const router = useRouter()
-  const { estaAutenticado, encerrarSessao } = useSessaoTerminal()
+  const { estaAutenticado, encerrarSessao, modo } = useSessaoTerminal()
 
   const [etapas, setEtapas] = useState<EtapaPainelCheckout[]>([])
   const [carregando, setCarregando] = useState(true)
@@ -159,6 +160,10 @@ export default function PainelPage() {
   const [maquina, setMaquina] = useState<{ codigo: string; descricao: string; tipoProcesso: string | null } | null>(null)
   // Requisições de Corte (RC) na fila deste centro (quando é Cortadeira/Guilhotina).
   const [rcs, setRcs] = useState<RcCheckout[]>([])
+  // Modo Login: não há sessão de terminal; a máquina escolhida fica guardada no aparelho.
+  useEffect(() => {
+    if (modo === 'LOGIN') setMaquina(obterMaquinaSalva())
+  }, [modo])
   const [processandoRc, setProcessandoRc] = useState<string | null>(null)
   // Resumo da última RC concluída (histórico de conclusão, R2 da spec
   // apontamentos-melhorias-caio): a RC não tem ApontamentoEtapa (só datas de
@@ -189,7 +194,7 @@ export default function PainelPage() {
   // há Centro_Producao vinculado para listar o painel.
   useEffect(() => {
     if (!estaAutenticado) {
-      router.push('/login-terminal')
+      router.push(rotaDeEntrada())
     }
   }, [estaAutenticado, router])
 
@@ -238,7 +243,10 @@ export default function PainelPage() {
     checkoutApiClient
       .get<{ codigo: string; descricao: string; tipoProcesso: string | null }>('/sessao')
       .then((r) => setMaquina(r.data))
-      .catch(() => setMaquina(null))
+      .catch(() => {
+        // No Modo Login `/sessao` não existe (403); mantém a máquina guardada no aparelho.
+        if (obterModo() !== 'LOGIN') setMaquina(null)
+      })
   }, [estaAutenticado])
 
   // Busca as RCs na fila deste centro (Cortadeira/Guilhotina) — não-bloqueante.
@@ -390,9 +398,15 @@ export default function PainelPage() {
           Supervisor (não há distinção de papel Operador/Supervisor
           implementada, então os links ficam sempre visíveis). */}
       <nav className={styles.navBar} aria-label="Navegação rápida">
-        <Link href="/identificar-operador" className={styles.navLink}>
-          Identificar-se
-        </Link>
+        {modo === 'LOGIN' ? (
+          <Link href="/maquinas" className={styles.navLink}>
+            Trocar máquina
+          </Link>
+        ) : (
+          <Link href="/identificar-operador" className={styles.navLink}>
+            Identificar-se
+          </Link>
+        )}
         <Link href="/supervisor/alertas" className={styles.navLink}>
           Alertas
         </Link>
@@ -408,9 +422,11 @@ export default function PainelPage() {
           <span>
             Operador: <span className={styles.operadorBannerNome}>{operadorNome}</span>
           </span>
-          <Link href="/identificar-operador" className={styles.operadorBannerLink}>
-            Trocar
-          </Link>
+          {modo !== 'LOGIN' && (
+            <Link href="/identificar-operador" className={styles.operadorBannerLink}>
+              Trocar
+            </Link>
+          )}
         </div>
       ) : (
         <div className={`${styles.operadorBanner} ${styles.operadorBannerNaoIdentificado}`}>

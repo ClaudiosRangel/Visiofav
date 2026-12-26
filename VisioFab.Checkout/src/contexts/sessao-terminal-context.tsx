@@ -20,7 +20,14 @@ import {
   type ReactNode,
 } from 'react'
 import { useRouter } from 'next/navigation'
-import { limparToken, obterToken } from '@/lib/checkout-api-client'
+import { checkoutApiClient, limparToken, obterToken } from '@/lib/checkout-api-client'
+import {
+  definirUltimoModo,
+  limparDadosModoLogin,
+  obterModo,
+  ROTA_LOGIN_OPERADOR,
+  type ModoCheckout,
+} from '@/lib/modo-checkout'
 
 /** Chaves próprias de localStorage usadas para persistir os dados da Sessão_Terminal. */
 const CENTRO_PRODUCAO_ID_STORAGE_KEY = 'checkout_centro_producao_id'
@@ -48,6 +55,8 @@ export interface SessaoTerminalContextValue {
   tempoRestanteMs: number
   /** `true` quando há Token_Checkout salvo e a Sessão_Terminal ainda não expirou. */
   estaAutenticado: boolean
+  /** TERMINAL (supervisor + PIN, padrão) ou LOGIN (operador com usuário e senha). */
+  modo: ModoCheckout
   /** Persiste os dados da Sessão_Terminal recém-criada e atualiza o contexto. */
   iniciarSessao: (dados: IniciarSessaoParams) => void
   /** Encerra a Sessão_Terminal manualmente: limpa token + dados locais e redireciona para o login. */
@@ -121,8 +130,25 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
   // As telas só aparecem depois de restaurar a sessão salva no aparelho. Sem isso, ao
   // atualizar a página a 1ª renderização via "sem sessão" e mandava o operador para o login.
   const [restaurada, setRestaurada] = useState(false)
+  const [modo, setModo] = useState<ModoCheckout>('TERMINAL')
 
   const encerrarSessao = useCallback(() => {
+    // Modo Login: registra a saída no servidor ANTES de apagar o token (o interceptor lê o token ao enviar).
+    if (obterModo() === 'LOGIN') {
+      void checkoutApiClient
+        .delete('/login/operador')
+        .catch(() => undefined)
+        .finally(() => {
+          limparToken()
+          limparDadosModoLogin()
+          limparEstadoDoStorage()
+          setEstado(ESTADO_VAZIO)
+          setTempoRestanteMs(0)
+          setModo('TERMINAL')
+          router.push(ROTA_LOGIN_OPERADOR)
+        })
+      return
+    }
     limparToken()
     limparEstadoDoStorage()
     setEstado(ESTADO_VAZIO)
@@ -133,6 +159,8 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
   const iniciarSessao = useCallback((dados: IniciarSessaoParams) => {
     const expiraEm = dados.expiraEm instanceof Date ? dados.expiraEm : new Date(dados.expiraEm)
     persistirEstadoNoStorage(dados)
+    setModo(obterModo())
+    definirUltimoModo(obterModo())
     setEstado({
       centroProducaoId: dados.centroProducaoId,
       sessaoTerminalId: dados.sessaoTerminalId,
@@ -145,6 +173,7 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
   // sessão restaurada já expirou, encerra automaticamente.
   useEffect(() => {
     const restaurado = restaurarEstadoDoStorage()
+    setModo(obterModo())
     if (!restaurado.expiraEm) {
       setRestaurada(true)
       return
@@ -190,10 +219,11 @@ export function SessaoTerminalProvider({ children }: { children: ReactNode }) {
       expiraEm: estado.expiraEm,
       tempoRestanteMs,
       estaAutenticado,
+      modo,
       iniciarSessao,
       encerrarSessao,
     }),
-    [estado, tempoRestanteMs, estaAutenticado, iniciarSessao, encerrarSessao],
+    [estado, tempoRestanteMs, estaAutenticado, modo, iniciarSessao, encerrarSessao],
   )
 
   return <SessaoTerminalContext.Provider value={value}>{restaurada ? children : null}</SessaoTerminalContext.Provider>

@@ -9,6 +9,7 @@
 // _Requirements: 1.1, 1.2, 1.3, 1.6_
 
 import { useState, type FormEvent } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { checkoutApiClient, salvarToken } from '@/lib/checkout-api-client'
 import { useSessaoTerminal } from '@/contexts/sessao-terminal-context'
@@ -162,6 +163,11 @@ export default function LoginTerminalPage() {
               {validando ? 'Verificando...' : 'Continuar'}
             </button>
           </form>
+        )}
+        {passo === 1 && (
+          <Link href="/login-operador" className={styles.voltarButton}>
+            Sou operador: entrar com meu usuário
+          </Link>
         )}
 
         {passo === 2 && (

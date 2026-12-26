@@ -15,13 +15,14 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSessaoTerminal } from '@/contexts/sessao-terminal-context'
+import { rotaDeEntrada } from '@/lib/modo-checkout'
 
 export default function Home() {
   const router = useRouter()
   const { estaAutenticado } = useSessaoTerminal()
 
   useEffect(() => {
-    router.replace(estaAutenticado ? '/painel' : '/login-terminal')
+    router.replace(estaAutenticado ? '/painel' : rotaDeEntrada())
   }, [estaAutenticado, router])
 
   return null
