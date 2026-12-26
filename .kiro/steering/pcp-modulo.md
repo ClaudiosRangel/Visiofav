@@ -1653,3 +1653,68 @@ espelha a solicitação num PedidoProposta `origem=REPRESENTANTE`).
   em `pedidos-andamento.motor.ts`; só altera dados com cliente aprovado E OP gerada; observações = `LogPedidoProposta`
   `tipoEvento='OBSERVACAO_PCP'`. Acesso pelo menu `pedidos-andamento` (ações visualizar/observar/editar) em PCP > Permissões > Acesso.
 - Pedidos com orçamento já concluído ANTES desta entrega não aparecem em Pedidos em Andamento (sem backfill de `orcamento_concluido_em`).
+
+---
+
+## 21. Checkout em Modo Login, Perfil Operacional e Dispositivos (16-17/12/2026)
+
+Spec `.kiro/specs/checkout-perfil-operacional/` (requirements, design, tasks). Segundo modo de operação do Checkout,
+escolhido por empresa. **Backend, ERP e app implementados; falta homologar numa empresa de teste antes de ligar na Carton Wega.**
+
+### 21.1 Dois modos (flag `pcp.checkoutModoLogin`, padrão `false`)
+- **Terminal (de sempre):** supervisor autentica a máquina (`SessaoTerminal`, 12h) e o operador usa o PIN. Token `CHECKOUT_OPERADOR`.
+- **Login:** o operador entra com o próprio e-mail e senha, em qualquer aparelho, e vê só as máquinas e ações do **Perfil Operacional**.
+  Token `CHECKOUT_LOGIN` (12h). Não há sessão de terminal nem PIN. Ligar/desligar a flag não encerra sessões nem altera etapas abertas.
+- A flag só controla o login do operador; o terminal continua funcionando nos dois casos. `checkoutModoLoginAtivo(empresaId)` em `configuracao-pcp.routes.ts`.
+
+### 21.2 Modelo de dados (somente adições, tudo nullable ou tabela nova; `migrate-prod.ts` idempotente)
+- `PerfilOperacional` (+ `PerfilOperacionalMaquina`, `PerfilOperacionalTipoProcesso`): setor `PCP|WMS`, `usaColetor`, `configuracao` JSON versionado
+  (ações iniciar/pausar/apontar/concluir/finalizar; `finalizar` nasce desligada). WMS guarda só o setor por enquanto.
+- `Funcionario.perfilOperacionalId`. O vínculo com o usuário já existia: **`Funcionario.usuarioId` (único)** — cada usuário tem no máximo um funcionário,
+  logo uma empresa. Não existe `Usuario.funcionarioId`.
+- `DispositivoOperacional` (por empresa, `@@unique([empresaId, identificador])`) e `LogOperadorCheckout` (login, logout, falhas, senha trocada).
+- `ApontamentoEtapa.dispositivoId` e `metaOrigem` (IP, userAgent, versão do app, hora do aparelho, `desvioRelogioSegundos`). Nulos no histórico; **sem backfill**.
+
+### 21.3 Regras que não podem ser quebradas
+- **Credencial = `Usuario` existente** (mesmo login do coletor `VisioFab.App`). Senha temporária = `senhaAlterada=false`; o 1º login obriga trocar.
+  Erro de usuário e de senha respondem igual; 5 falhas por e-mail em 15 min bloqueiam (`SecurityAuditLog`).
+- **Revalidação a cada requisição** (`checkout-login-auth.ts`): funcionário ativo, perfil ativo e setor PCP, usuário ativo, flag ligada.
+  Mudar perfil ou inativar alguém vale na hora. Máquina vem em `x-centro-id` e precisa estar no perfil (403). Ações fora do perfil: 403.
+- **Escopo de máquinas do perfil** (`resolverMaquinasDoPerfil`): só máquinas marcadas = elas; máquinas + tipos = interseção; só tipos = todas desses tipos;
+  nada marcado = nenhuma. Sempre centros ativos e `disponivelProgramacao`.
+- **Autoria:** no Modo Login o `funcionarioId` vem do token e o do corpo é ignorado (`resolverAutorDaRequisicao`). No Terminal o do corpo é validado
+  contra a empresa da sessão (corrige a confiança cega do cliente); sem id, o fallback ao supervisor continua como antes.
+- `fonteApontamento = 'CHECKOUT_LOGIN'` no Modo Login; `MANUAL_OPERADOR` no terminal e no painel do ERP (via `camposOrigem`, parâmetro opcional `origem`).
+- **O token do operador não abre o ERP:** `authenticate` recusa `CHECKOUT_OPERADOR` e `CHECKOUT_LOGIN`. Rotas só de terminal (PIN, trocar máquina, `/sessao`)
+  respondem 403 no Modo Login (`exigirModoTerminal`).
+- **Dispositivo só registra, nunca bloqueia** (falha ao registrar é engolida; upsert no máx. a cada 5 min por aparelho). Não há aprovação de aparelho.
+- **`funcionario_id` de `apontamento_etapa` não tem FK e mistura ids de `Funcionario` e de `Usuario`** (supervisor logado no painel). Para exibir nome use
+  `resolverAutor(empresaId, id)` (Funcionario, depois Usuario com acesso à empresa). `autor-apontamento.service.ts`.
+- Operador com perfil não herda o ERP: ao ligar o perfil, `UsuarioEmpresa.modulos` sai de `'*'` para `CHECKOUT` (PCP) ou `WMS`, só para usuário com perfil
+  `OPERADOR`. Admin, supervisor e listas explícitas não são tocados (`restringirModulosDoOperador`).
+
+### 21.4 Rotas
+- `/api/checkout`: `POST /login/operador` (pública), `POST /login/operador/trocar-senha`, `GET /login/operador/me`, `GET /maquinas`, `DELETE /login/operador`.
+- `/api/pcp/perfis-operacionais`: CRUD de perfis; `GET /funcionarios` (perfil e situação do login, sem senha); `PUT /funcionarios/:id` (liga/desliga perfil);
+  `PUT /funcionarios/:id/credencial` (cria/redefine login com senha temporária). Escrita só ADMIN/SUPER_ADMIN.
+- `/api/pcp/dispositivos`: lista, `/:id/apontamentos`, `PATCH /:id` (renomear, só ADMIN).
+
+### 21.5 ⚠️ Armadilha conhecida no cadastro antigo de Funcionário
+`PUT /api/funcionarios/:id` com `email` faz **upsert global por e-mail**: digitar o e-mail de um supervisor troca a senha e o nome dele e o liga ao funcionário.
+Por isso o login do operador **não** usa esse caminho: `definirCredencialOperador` recusa e-mail de outro usuário (409), só mexe em usuário `OPERADOR`
+e nunca concede `'*'`. O `PUT` antigo continua com o risco (fora do escopo); o cadastro de funcionário com `email`/`senha` sem centro de distribuição
+também cria `modulos = '*'`.
+
+### 21.6 Telas
+- **ERP** (`VisioFab.Wms.Front`, PCP > Cadastros): Perfis Operacionais, Operadores do Checkout (perfil + login), Dispositivos; chave em PCP > Configuração.
+- **App** (`VisioFab.Checkout`): `/login-operador`, `/trocar-senha`, `/maquinas`; painel adaptado ao modo. `lib/modo-checkout.ts` (modo e storage),
+  `lib/dispositivo.ts` (UUID local; cabeçalhos `x-dispositivo-id`, `x-app-versao`, `x-hora-aparelho`). Em `page.tsx` não se exporta função auxiliar (o Next recusa);
+  helpers ficam em `lib/`.
+
+### 21.7 Testes e pendências
+- Testes: `perfil-operacional*.test.ts`, `login-operador.service.test.ts`, `checkout-login-auth.test.ts`, `dispositivo.service.test.ts`, `autor-apontamento.service.test.ts`,
+  **`checkout.routes.modos.test.ts`** (Fastify real, os dois modos) e, no app, `modo-checkout`, `checkout-api-client` e `login-operador/page`.
+- **Pendente:** homologar numa empresa de teste (flag, perfil, operador, tablet) antes de ligar na Carton Wega; juntar dois registros do mesmo aparelho (limpou os dados do site);
+  `resolverAutor` ainda não é usado nas telas que mostram "quem apontou"; origem não gravada nos fluxos de supervisor (retroativo, cancelamento, encerramento sem início pelo Gantt).
+- Na Carton Wega (consulta de 16/12/2026): 0 funcionários cadastrados; 1.778 apontamentos `MANUAL_OPERADOR`; 1.464 deles apontam para um Funcionário da VisioFab Logística
+  (causa não determinada; o app não envia `funcionarioId`). O registro de dispositivo permite rastrear casos assim daqui para frente.
