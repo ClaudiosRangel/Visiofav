@@ -2493,6 +2493,9 @@ model Funcionario {
   empresaId            String?  @map("empresa_id")
   pinHash              String?  @map("pin_hash") @db.VarChar(200)
   pinAtivo             Boolean  @default(false) @map("pin_ativo")
+  // Checkout Modo Login (spec checkout-perfil-operacional): perfil que define o escopo do operador.
+  perfilOperacionalId  String?  @map("perfil_operacional_id")
+  perfilOperacional    PerfilOperacional? @relation(fields: [perfilOperacionalId], references: [id], onDelete: SetNull)
 
   // D3 â€” enriquecimento trabalhista (opcional; nÃ£o quebra o cadastro WMS)
   cpf                  String?   @db.VarChar(14)
@@ -4046,6 +4049,10 @@ model ApontamentoEtapa {
   @@index([empresaId, dataHora])
   @@index([fonteApontamento])
   @@index([apontamentoOrigemId])
+  // Rastreabilidade do aparelho de origem (spec checkout-perfil-operacional). Nulo no histórico.
+  dispositivoId         String?   @map("dispositivo_id")
+  metaOrigem            Json?     @map("meta_origem")
+  @@index([dispositivoId])
   @@map("apontamento_etapa")
 }
 
@@ -9324,4 +9331,84 @@ model MatrizFaca {
   @@unique([empresaId, tipo, codigo])
   @@index([empresaId, codigo])
   @@map("matriz_faca")
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// CHECKOUT — PERFIL OPERACIONAL, DISPOSITIVOS E LOG (spec checkout-perfil-operacional)
+// ═══════════════════════════════════════════════════════════════════
+
+/// Perfil que define setor, escopo (máquinas/tipos de processo) e permissões do operador.
+/// 'configuracao' é JSON versionado para crescer sem alterar o schema.
+model PerfilOperacional {
+  id                 String   @id @default(uuid())
+  empresaId          String   @map("empresa_id")
+  nome               String   @db.VarChar(100)
+  descricao          String?  @db.VarChar(300)
+  setor              String   @db.VarChar(10) // PCP | WMS
+  usaColetor         Boolean  @default(false) @map("usa_coletor")
+  status             Boolean  @default(true)
+  configuracao       Json?
+  versaoConfiguracao Int      @default(1) @map("versao_configuracao")
+  criadoEm           DateTime @default(now()) @map("criado_em")
+  atualizadoEm       DateTime @updatedAt @map("atualizado_em")
+
+  maquinas      PerfilOperacionalMaquina[]
+  tiposProcesso PerfilOperacionalTipoProcesso[]
+  funcionarios  Funcionario[]
+
+  @@unique([empresaId, nome])
+  @@index([empresaId, status])
+  @@map("perfil_operacional")
+}
+
+/// Sem empresaId próprio: o isolamento vem do perfil pai. O centro é validado contra a empresa no serviço.
+model PerfilOperacionalMaquina {
+  perfilId         String @map("perfil_id")
+  centroProducaoId String @map("centro_producao_id")
+  perfil           PerfilOperacional @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  @@id([perfilId, centroProducaoId])
+  @@map("perfil_operacional_maquina")
+}
+
+model PerfilOperacionalTipoProcesso {
+  perfilId       String @map("perfil_id")
+  tipoProcessoId String @map("tipo_processo_id")
+  perfil         PerfilOperacional @relation(fields: [perfilId], references: [id], onDelete: Cascade)
+
+  @@id([perfilId, tipoProcessoId])
+  @@map("perfil_operacional_tipo_processo")
+}
+
+/// Aparelho de origem dos apontamentos. Só registra; nesta entrega nunca bloqueia acesso.
+model DispositivoOperacional {
+  id             String    @id @default(uuid())
+  empresaId      String    @map("empresa_id")
+  identificador  String    @db.VarChar(120)
+  nome           String?   @db.VarChar(100)
+  tipo           String    @default("DESCONHECIDO") @db.VarChar(20)
+  status         String    @default("ATIVO") @db.VarChar(15)
+  versaoApp      String?   @map("versao_app") @db.VarChar(30)
+  ultimoAcessoEm DateTime? @map("ultimo_acesso_em")
+  criadoEm       DateTime  @default(now()) @map("criado_em")
+
+  @@unique([empresaId, identificador])
+  @@map("dispositivo_operacional")
+}
+
+/// Auditoria das ações do operador no Modo Login (login, logout, falhas e ações).
+model LogOperadorCheckout {
+  id            String   @id @default(uuid())
+  empresaId     String   @map("empresa_id")
+  funcionarioId String?  @map("funcionario_id")
+  perfilId      String?  @map("perfil_id")
+  dispositivoId String?  @map("dispositivo_id")
+  acao          String   @db.VarChar(40)
+  detalhe       String?  @db.Text
+  ip            String?  @db.VarChar(64)
+  criadoEm      DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, criadoEm])
+  @@index([funcionarioId])
+  @@map("log_operador_checkout")
 }

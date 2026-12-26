@@ -1,5 +1,8 @@
 import { FastifyRequest, FastifyReply } from 'fastify'
 import { sessaoEstaAtiva } from './sessao-terminal.service'
+import { autenticarOperadorLogin } from './checkout-login-auth'
+import { montarOrigem } from './dispositivo.service'
+import type { OrigemApontamento } from './origem-apontamento'
 
 /**
  * Payload do Token_Checkout (JWT de escopo restrito emitido para uma
@@ -11,11 +14,18 @@ import { sessaoEstaAtiva } from './sessao-terminal.service'
  * em vez de `'portal'`.
  */
 export interface CheckoutTokenPayload {
-  scope: 'CHECKOUT_OPERADOR'
+  scope: 'CHECKOUT_OPERADOR' | 'CHECKOUT_LOGIN'
   sessaoTerminalId: string
   empresaId: string
   centroProducaoId: string
   autenticadaPorUsuarioId: string
+  // Preenchidos somente no Modo Login (escopo CHECKOUT_LOGIN). Ausentes no Modo Terminal.
+  modo?: 'LOGIN'
+  funcionarioId?: string
+  perfilOperacionalId?: string
+  // Origem do apontamento (fonte, dispositivo e metadados). Preenchida pelo middleware nos dois modos.
+  origem?: OrigemApontamento
+  acoes?: Record<'iniciar' | 'pausar' | 'apontar' | 'concluir' | 'finalizar', boolean>
 }
 
 declare module 'fastify' {
@@ -52,6 +62,10 @@ export async function checkoutAuth(request: FastifyRequest, reply: FastifyReply)
 
   const payload = request.user as Record<string, unknown>
 
+  // Modo Login (operador com conta própria): ramo separado; o caminho do terminal abaixo fica inalterado.
+  if (payload.scope === 'CHECKOUT_LOGIN') {
+    return autenticarOperadorLogin(request, reply, payload, { exigeCentro: true, permitirTrocaPendente: false })
+  }
   if (payload.scope !== 'CHECKOUT_OPERADOR') {
     return reply.status(403).send({ message: 'Acesso negado — token sem permissão para o Checkout' })
   }
@@ -81,4 +95,5 @@ export async function checkoutAuth(request: FastifyRequest, reply: FastifyReply)
     centroProducaoId: payload.centroProducaoId as string,
     autenticadaPorUsuarioId: payload.autenticadaPorUsuarioId as string,
   }
+  request.checkoutUser.origem = await montarOrigem(request, request.checkoutUser.empresaId, 'MANUAL_OPERADOR')
 }

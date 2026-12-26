@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { prisma } from '../../lib/prisma'
+import { camposOrigem, type OrigemApontamento } from './origem-apontamento'
 import {
   apontarProducao as apontarProducaoEtapa,
   concluirEtapa as concluirEtapaOperacional,
@@ -500,7 +501,7 @@ export async function existeSetupEmAberto(etapaId: string): Promise<boolean> {
  */
 export async function iniciarSetup(
   etapaId: string,
-  checkoutUser: { empresaId: string; centroProducaoId: string },
+  checkoutUser: { empresaId: string; centroProducaoId: string; origem?: OrigemApontamento },
 ) {
   const etapa = await buscarEtapaDoTerminal(etapaId, checkoutUser)
 
@@ -518,7 +519,8 @@ export async function iniciarSetup(
       empresaId: etapa.ordemProducao.empresaId,
       tipo: 'SETUP',
       setupInicio: new Date(),
-      fonteApontamento: 'MANUAL_OPERADOR',
+      ...(checkoutUser.origem?.funcionarioId ? { funcionarioId: checkoutUser.origem.funcionarioId } : {}),
+      ...camposOrigem(checkoutUser.origem),
     },
   })
 }
@@ -607,7 +609,7 @@ export type RegistrarApontamentoProducaoInput = z.infer<typeof registrarApontame
  */
 export async function registrarApontamentoProducao(
   etapaId: string,
-  checkoutUser: { empresaId: string; centroProducaoId: string },
+  checkoutUser: { empresaId: string; centroProducaoId: string; origem?: OrigemApontamento },
   dadosRecebidos: RegistrarApontamentoProducaoInput,
 ) {
   // Requirement 7.5 — valida quantidade não-negativa (e o restante do
@@ -637,7 +639,7 @@ export async function registrarApontamentoProducao(
       funcionarioId: dados.funcionarioId,
       observacao: dados.observacao,
       fotoUrl: dados.fotoUrl,
-    })
+    }, checkoutUser.origem)
   }
 
   if (dados.tipo === 'PERDA') {
@@ -653,7 +655,7 @@ export async function registrarApontamentoProducao(
         tipo: 'PERDA',
         quantidadePerda: dados.quantidade,
         motivoPerda: dados.motivoPerda,
-        fonteApontamento: 'MANUAL_OPERADOR',
+        ...camposOrigem(checkoutUser.origem),
         observacao: dados.observacao,
         fotoUrl: dados.fotoUrl,
       },
@@ -679,7 +681,7 @@ export async function registrarApontamentoProducao(
       funcionarioId: dados.funcionarioId,
       tipo: 'RETRABALHO',
       quantidadeRetrabalho: dados.quantidade,
-      fonteApontamento: 'MANUAL_OPERADOR',
+      ...camposOrigem(checkoutUser.origem),
       observacao: dados.observacao,
       fotoUrl: dados.fotoUrl,
     },
@@ -757,7 +759,7 @@ export interface PausarEtapaComMotivoResultado {
  */
 export async function pausarEtapaComMotivo(
   etapaId: string,
-  checkoutUser: { empresaId: string; centroProducaoId: string },
+  checkoutUser: { empresaId: string; centroProducaoId: string; origem?: OrigemApontamento },
   dadosRecebidos: PausarEtapaComMotivoInput,
 ): Promise<PausarEtapaComMotivoResultado> {
   const resultado = pausarEtapaComMotivoSchema.safeParse(dadosRecebidos)
@@ -776,7 +778,7 @@ export async function pausarEtapaComMotivo(
     observacao: dados.observacao,
     paradaPlanejada: dados.paradaPlanejada,
     codigoParadaId: dados.codigoParadaId,
-  })
+  }, checkoutUser.origem)
 
   const candidataOrdemManutencao = !dados.paradaPlanejada && dados.motivoParada === 'MANUTENCAO'
 
@@ -1431,7 +1433,7 @@ export type RegistrarPendenciaMaterialInput = z.infer<typeof registrarPendenciaM
  */
 export async function registrarPendenciaMaterial(
   etapaId: string,
-  checkoutUser: { empresaId: string; centroProducaoId: string },
+  checkoutUser: { empresaId: string; centroProducaoId: string; origem?: OrigemApontamento },
   dadosRecebidos?: RegistrarPendenciaMaterialInput,
 ) {
   const resultado = registrarPendenciaMaterialSchema.safeParse(dadosRecebidos ?? {})
@@ -1453,7 +1455,7 @@ export async function registrarPendenciaMaterial(
     motivoParada: 'FALTA_MATERIAL',
     observacao: dados.descricao,
     paradaPlanejada: false,
-  })
+  }, checkoutUser.origem)
 
   // Requirement 12.1, 12.2 — cria a PendenciaMaterial vinculando o
   // apontamento de parada recém-criado, com empresaId sempre da Ordem de
@@ -1938,7 +1940,7 @@ export async function listarCodigosParadaDoCheckout(
  */
 export async function registrarApontamentoContador(
   etapaId: string,
-  checkoutUser: { empresaId: string; centroProducaoId: string },
+  checkoutUser: { empresaId: string; centroProducaoId: string; origem?: OrigemApontamento },
   dados: { leituraFinal: number; leituraInicialManual?: number; funcionarioId?: string; observacao?: string; fotoUrl?: string },
 ) {
   const etapa = await buscarEtapaDoTerminal(etapaId, checkoutUser)
@@ -1989,7 +1991,7 @@ export async function registrarApontamentoContador(
     funcionarioId: dados.funcionarioId,
     observacao: dados.observacao,
     fotoUrl: dados.fotoUrl,
-  })
+  }, checkoutUser.origem)
 
   // Persiste a LeituraContador (histórico + base da próxima inicial).
   const leitura = await prisma.leituraContador.create({

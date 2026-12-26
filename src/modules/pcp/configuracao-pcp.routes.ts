@@ -28,6 +28,9 @@ const FLAGS_PCP = [
   // entrada de produção manualmente. Ver etapa-operacional.routes.ts
   // (integracaoWmsAutomaticaAtiva) e ATENCAO-pontos-verificar.md.
   'pcp.integracaoWmsAutomatica',
+  // Checkout em Modo Login (operador entra com a própria conta; perfil operacional define o escopo).
+  // Desligada = Modo Terminal atual (supervisor + PIN). Ver spec checkout-perfil-operacional.
+  'pcp.checkoutModoLogin',
 ] as const
 
 const patchConfigSchema = z.object({
@@ -40,6 +43,7 @@ const patchConfigSchema = z.object({
   usaZonaSegregada: z.boolean().optional(),
   usaCoresStatusProgramacao: z.boolean().optional(),
   integracaoWmsAutomatica: z.boolean().optional(),
+  checkoutModoLogin: z.boolean().optional(),
 })
 
 /**
@@ -60,6 +64,15 @@ export async function integracaoWmsAutomaticaAtiva(empresaId: string): Promise<b
   return param.valor === 'true'
 }
 
+/**
+ * Indica se o Checkout da empresa opera em Modo Login. Default `false` (Modo Terminal).
+ */
+export async function checkoutModoLoginAtivo(empresaId: string): Promise<boolean> {
+  const param = await prisma.parametro.findUnique({
+    where: { empresaId_chave: { empresaId, chave: 'pcp.checkoutModoLogin' } },
+  })
+  return param?.valor === 'true'
+}
 export async function configuracaoPcpRoutes(app: FastifyInstance) {
   app.addHook('onRequest', authenticate)
   app.addHook('preHandler', moduloGuard('PCP'))
@@ -93,6 +106,8 @@ export async function configuracaoPcpRoutes(app: FastifyInstance) {
       // já dependem do lançamento automático hoje. Empresas que preferem
       // lançar manualmente desabilitam esta flag no Configurador.
       integracaoWmsAutomatica: true,
+      // Default FALSE: sem ligar, o Checkout segue exatamente no Modo Terminal de hoje.
+      checkoutModoLogin: false,
     }
 
     for (const param of parametros) {

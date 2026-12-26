@@ -185,6 +185,7 @@ import { controleBobinaRoutes } from './modules/pcp/controle-bobina.routes'
 import { estoqueTerceirosRoutes } from './modules/pcp/estoque-terceiros.routes'
 import { paletizacaoRoutes } from './modules/pcp/paletizacao.routes'
 import { configuracaoPcpRoutes } from './modules/pcp/configuracao-pcp.routes'
+import { perfilOperacionalRoutes } from './modules/pcp/perfil-operacional/perfil-operacional.routes'
 import { pedidosAndamentoRoutes } from './modules/pcp/pedidos-andamento/pedidos-andamento.routes'
 import { permissoesPcpRoutes } from './modules/pcp/permissoes-pcp.routes'
 import { calculoConsumoGraficoRoutes } from './modules/pcp/calculo-consumo-grafico.routes'
@@ -254,6 +255,8 @@ import { financeiroVizorRoutes } from './modules/financeiro-vizor/financeiro-viz
 // Checkout de Apontamento — app web separado do ERP (Terminal + PIN)
 import { checkoutAuthRoutes } from './modules/checkout/checkout-auth.routes'
 import { checkoutRoutes } from './modules/checkout/checkout.routes'
+import { loginOperadorRoutes } from './modules/checkout/login-operador.routes'
+import { dispositivoRoutes } from './modules/checkout/dispositivo.routes'
 import { contadorPcpRoutes } from './modules/checkout/contador-pcp.routes'
 
 // Portal do Representante — módulo completo (auth separada, rotas próprias)
@@ -529,6 +532,8 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   // /pendencias-material/..., /supervisor/...).
   await app.register(checkoutAuthRoutes, { prefix: '/api/checkout' })
   await app.register(checkoutRoutes, { prefix: '/api/checkout' })
+await app.register(loginOperadorRoutes, { prefix: '/api/checkout' })
+await app.register(dispositivoRoutes, { prefix: '/api/pcp/dispositivos' })
 
   // Portal do Representante — módulo completo (autenticação JWT separada, scope 'portal-rep')
   await app.register(portalRepRoutes, { prefix: '/api/portal-rep' })
@@ -550,6 +555,7 @@ await app.register(almoxarifadoRoutes, { prefix: '/api/almoxarifado' })
   await app.register(estoqueTerceirosRoutes, { prefix: '/api/pcp' })
   await app.register(paletizacaoRoutes, { prefix: '/api/pcp' })
   await app.register(configuracaoPcpRoutes, { prefix: '/api/pcp' })
+await app.register(perfilOperacionalRoutes, { prefix: '/api/pcp/perfis-operacionais' })
   await app.register(pedidosAndamentoRoutes, { prefix: '/api/pcp/pedidos-andamento' })
   // permissoesPcpRoutes agora embutido dentro de configuracaoPcpRoutes
   await app.register(calculoConsumoGraficoRoutes, { prefix: '/api/pcp' })

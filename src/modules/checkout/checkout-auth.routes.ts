@@ -3,6 +3,7 @@ import { z } from 'zod'
 import bcrypt from 'bcryptjs'
 import { prisma } from '../../lib/prisma'
 import { checkoutAuth } from './checkout-auth.middleware'
+import { exigirModoTerminal } from './checkout-login-auth'
 import { criarSessaoTerminal, trocarCentroSessao, SessaoTerminalError } from './sessao-terminal.service'
 import { identificarOperadorPorPin, criarHashPin, PinOperadorError } from './pin-operador.service'
 
@@ -172,7 +173,7 @@ export async function checkoutAuthRoutes(app: FastifyInstance) {
   // Protegida por checkoutAuth (exige uma Sessão_Terminal ativa para
   // trocar seu próprio centro) — diferente das demais rotas deste arquivo.
   // =========================================================================
-  app.patch('/auth/sessao/trocar-centro', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/auth/sessao/trocar-centro', { preHandler: [checkoutAuth, exigirModoTerminal] }, async (request, reply) => {
     const body = trocarCentroBodySchema.parse(request.body)
 
     try {
@@ -219,7 +220,7 @@ export async function checkoutAuthRoutes(app: FastifyInstance) {
   // =========================================================================
   // DELETE /auth/sessao — Encerra a Sessão_Terminal manualmente (Requirement 1.4)
   // =========================================================================
-  app.delete('/auth/sessao', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.delete('/auth/sessao', { preHandler: [checkoutAuth, exigirModoTerminal] }, async (request, reply) => {
     await prisma.sessaoTerminal.update({
       where: { id: request.checkoutUser.sessaoTerminalId },
       data: { status: 'ENCERRADA', encerradaEm: new Date() },
@@ -232,7 +233,7 @@ export async function checkoutAuthRoutes(app: FastifyInstance) {
   // POST /operador/identificar — Identifica o Operador por PIN de 6
   // dígitos (Requirements 2.2, 2.3, 2.4, 2.6, 16.2)
   // =========================================================================
-  app.post('/operador/identificar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.post('/operador/identificar', { preHandler: [checkoutAuth, exigirModoTerminal] }, async (request, reply) => {
     const body = identificarOperadorBodySchema.parse(request.body)
 
     try {

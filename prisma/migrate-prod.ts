@@ -6491,6 +6491,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarImplantacaoFinanceiroMdfe()
   await migrarPropostaEditada()
   await migrarMatrizFaca()
+  await migrarPerfilOperacional()
 }
 
 /**
@@ -7825,4 +7826,88 @@ async function migrarMatrizFaca() {
   await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "matriz_faca_empresa_id_tipo_codigo_key" ON "matriz_faca"("empresa_id","tipo","codigo")`)
   await exec(`CREATE INDEX IF NOT EXISTS "matriz_faca_empresa_id_codigo_idx" ON "matriz_faca"("empresa_id","codigo")`)
   console.log('OK Matriz/faca de corte e vinco')
+}
+
+/**
+ * Checkout com Perfil Operacional (spec checkout-perfil-operacional). ADITIVO e idempotente:
+ * tabelas novas e colunas nullable. Não altera nem converte nenhum dado existente.
+ */
+async function migrarPerfilOperacional() {
+  const exec = (sql: string) => prisma.$executeRawUnsafe(sql)
+  await exec(`CREATE TABLE IF NOT EXISTS "perfil_operacional" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "nome" VARCHAR(100) NOT NULL,
+    "descricao" VARCHAR(300),
+    "setor" VARCHAR(10) NOT NULL,
+    "usa_coletor" BOOLEAN NOT NULL DEFAULT false,
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "configuracao" JSONB,
+    "versao_configuracao" INTEGER NOT NULL DEFAULT 1,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "perfil_operacional_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "perfil_operacional_empresa_id_nome_key" ON "perfil_operacional"("empresa_id","nome")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "perfil_operacional_empresa_id_status_idx" ON "perfil_operacional"("empresa_id","status")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "perfil_operacional_maquina" (
+    "perfil_id" TEXT NOT NULL,
+    "centro_producao_id" TEXT NOT NULL,
+    CONSTRAINT "perfil_operacional_maquina_pkey" PRIMARY KEY ("perfil_id","centro_producao_id")
+  )`)
+  await exec(`CREATE TABLE IF NOT EXISTS "perfil_operacional_tipo_processo" (
+    "perfil_id" TEXT NOT NULL,
+    "tipo_processo_id" TEXT NOT NULL,
+    CONSTRAINT "perfil_operacional_tipo_processo_pkey" PRIMARY KEY ("perfil_id","tipo_processo_id")
+  )`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "dispositivo_operacional" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "identificador" VARCHAR(120) NOT NULL,
+    "nome" VARCHAR(100),
+    "tipo" VARCHAR(20) NOT NULL DEFAULT 'DESCONHECIDO',
+    "status" VARCHAR(15) NOT NULL DEFAULT 'ATIVO',
+    "versao_app" VARCHAR(30),
+    "ultimo_acesso_em" TIMESTAMP(3),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "dispositivo_operacional_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE UNIQUE INDEX IF NOT EXISTS "dispositivo_operacional_empresa_id_identificador_key" ON "dispositivo_operacional"("empresa_id","identificador")`)
+
+  await exec(`CREATE TABLE IF NOT EXISTS "log_operador_checkout" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "funcionario_id" TEXT,
+    "perfil_id" TEXT,
+    "dispositivo_id" TEXT,
+    "acao" VARCHAR(40) NOT NULL,
+    "detalhe" TEXT,
+    "ip" VARCHAR(64),
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "log_operador_checkout_pkey" PRIMARY KEY ("id")
+  )`)
+  await exec(`CREATE INDEX IF NOT EXISTS "log_operador_checkout_empresa_id_criado_em_idx" ON "log_operador_checkout"("empresa_id","criado_em")`)
+  await exec(`CREATE INDEX IF NOT EXISTS "log_operador_checkout_funcionario_id_idx" ON "log_operador_checkout"("funcionario_id")`)
+
+  await exec(`ALTER TABLE "funcionario" ADD COLUMN IF NOT EXISTS "perfil_operacional_id" TEXT`)
+  await exec(`ALTER TABLE "apontamento_etapa" ADD COLUMN IF NOT EXISTS "dispositivo_id" TEXT`)
+  await exec(`ALTER TABLE "apontamento_etapa" ADD COLUMN IF NOT EXISTS "meta_origem" JSONB`)
+  await exec(`CREATE INDEX IF NOT EXISTS "apontamento_etapa_dispositivo_id_idx" ON "apontamento_etapa"("dispositivo_id")`)
+
+  // FKs: Postgres não tem ADD CONSTRAINT IF NOT EXISTS, então cada uma tem try/catch próprio.
+  const fks: Array<[string, string]> = [
+    ['perfil_operacional_maquina_perfil_id_fkey', `ALTER TABLE "perfil_operacional_maquina" ADD CONSTRAINT "perfil_operacional_maquina_perfil_id_fkey" FOREIGN KEY ("perfil_id") REFERENCES "perfil_operacional"("id") ON DELETE CASCADE ON UPDATE CASCADE`],
+    ['perfil_operacional_tipo_processo_perfil_id_fkey', `ALTER TABLE "perfil_operacional_tipo_processo" ADD CONSTRAINT "perfil_operacional_tipo_processo_perfil_id_fkey" FOREIGN KEY ("perfil_id") REFERENCES "perfil_operacional"("id") ON DELETE CASCADE ON UPDATE CASCADE`],
+    ['funcionario_perfil_operacional_id_fkey', `ALTER TABLE "funcionario" ADD CONSTRAINT "funcionario_perfil_operacional_id_fkey" FOREIGN KEY ("perfil_operacional_id") REFERENCES "perfil_operacional"("id") ON DELETE SET NULL ON UPDATE CASCADE`],
+  ]
+  for (const [nome, sql] of fks) {
+    try {
+      await exec(sql)
+    } catch (e: any) {
+      if (!/already exists|já existe/i.test(String(e?.message))) console.warn(`FK ${nome}: ${e?.message}`)
+    }
+  }
+  console.log('OK Perfil operacional / dispositivos / log do operador (Checkout)')
 }

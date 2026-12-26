@@ -1,6 +1,8 @@
 import { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { checkoutAuth } from './checkout-auth.middleware'
+import { resolverAutorDaRequisicao } from './autor-apontamento.service'
+import { exigirAcao, exigirModoTerminal } from './checkout-login-auth'
 import { iniciarEtapa, EtapaOperacionalError } from '../pcp/etapa-operacional.service'
 import {
   buscarEtapaDoTerminal,
@@ -161,7 +163,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // GET /sessao — Dados do Centro de Produção (máquina) da Sessão_Terminal,
   // para o checkout exibir em qual máquina o terminal está logado.
   // =========================================================================
-  app.get('/sessao', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.get('/sessao', { preHandler: [checkoutAuth, exigirModoTerminal] }, async (request, reply) => {
     try {
       const sessao = await dadosDaSessaoCheckout(request.checkoutUser)
       return reply.status(200).send(sessao)
@@ -189,7 +191,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   const rcQtdCorteSchema = z.object({ qtdFolhasCortadeira: z.coerce.number().min(0).optional() })
   const rcQtdGuilhotinaSchema = z.object({ qtdFolhasGuilhotina: z.coerce.number().min(0).optional() })
 
-  app.patch('/rcs/:id/iniciar-corte', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/rcs/:id/iniciar-corte', { preHandler: [checkoutAuth, exigirAcao('iniciar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     try {
       const rc = await iniciarCorteRc(id, request.checkoutUser)
@@ -200,7 +202,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
     }
   })
 
-  app.patch('/rcs/:id/concluir-corte', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/rcs/:id/concluir-corte', { preHandler: [checkoutAuth, exigirAcao('concluir')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     const body = rcQtdCorteSchema.parse(request.body ?? {})
     try {
@@ -212,7 +214,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
     }
   })
 
-  app.patch('/rcs/:id/iniciar-guilhotina', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/rcs/:id/iniciar-guilhotina', { preHandler: [checkoutAuth, exigirAcao('iniciar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     try {
       const rc = await iniciarGuilhotinaRc(id, request.checkoutUser)
@@ -223,7 +225,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
     }
   })
 
-  app.patch('/rcs/:id/concluir-guilhotina', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/rcs/:id/concluir-guilhotina', { preHandler: [checkoutAuth, exigirAcao('concluir')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     const body = rcQtdGuilhotinaSchema.parse(request.body ?? {})
     try {
@@ -240,7 +242,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // pertencente ao Centro_Producao da Sessão_Terminal (Requirements 5.1,
   // 5.2, 5.3)
   // =========================================================================
-  app.patch('/etapas/:id/iniciar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/etapas/:id/iniciar', { preHandler: [checkoutAuth, exigirAcao('iniciar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     const body = iniciarEtapaBodySchema.parse(request.body)
 
@@ -254,9 +256,11 @@ export async function checkoutRoutes(app: FastifyInstance) {
       // mesmo módulo.
       await buscarEtapaDoTerminal(id, request.checkoutUser)
 
-      const funcionarioId = body.funcionarioId ?? request.checkoutUser.autenticadaPorUsuarioId
+      const funcionarioId =
+        (await resolverAutorDaRequisicao(request.checkoutUser, body.funcionarioId)) ??
+        request.checkoutUser.autenticadaPorUsuarioId
 
-      const etapa = await iniciarEtapa(id, request.checkoutUser.empresaId, funcionarioId)
+      const etapa = await iniciarEtapa(id, request.checkoutUser.empresaId, funcionarioId, request.checkoutUser.origem)
 
       return reply.status(200).send(etapa)
     } catch (err) {
@@ -273,7 +277,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // `checkout.service.ts > iniciarSetup` (task 10.3), que já resolve a
   // etapa via `buscarEtapaDoTerminal` e valida o status/setup em aberto.
   // =========================================================================
-  app.post('/etapas/:id/setup/iniciar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.post('/etapas/:id/setup/iniciar', { preHandler: [checkoutAuth, exigirAcao('iniciar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
 
     try {
@@ -294,7 +298,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // (Requirement 6.3). Delega para `checkout.service.ts > finalizarSetup`
   // (task 10.3).
   // =========================================================================
-  app.patch('/etapas/:id/setup/finalizar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/etapas/:id/setup/finalizar', { preHandler: [checkoutAuth, exigirAcao('iniciar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
 
     try {
@@ -323,7 +327,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // em `etapa-operacional.routes.ts`: no multipart, os campos chegam como
   // string e são convertidos via `z.coerce.number()` em `quantidade`.
   // =========================================================================
-  app.post('/etapas/:id/apontar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.post('/etapas/:id/apontar', { preHandler: [checkoutAuth, exigirAcao('apontar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
 
     let body: z.infer<typeof apontarBodySchema>
@@ -353,6 +357,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
     }
 
     try {
+      const autorId = await resolverAutorDaRequisicao(request.checkoutUser, body.funcionarioId)
       // Modo CONTADOR: Produção com `leituraFinal` → calcula quantidade pela
       // diferença de leituras. Demais casos (quantidade digitada, Perda,
       // Retrabalho) seguem o caminho atual inalterado.
@@ -361,7 +366,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
           leituraFinal: body.leituraFinal,
           // Override manual da inicial (opcional) — corrige a derivada.
           leituraInicialManual: body.leituraInicialManual,
-          funcionarioId: body.funcionarioId,
+          funcionarioId: autorId,
           observacao: body.observacao,
           fotoUrl,
         })
@@ -375,7 +380,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
         tipo: body.tipo,
         quantidade: body.quantidade,
         motivoPerda: body.motivoPerda,
-        funcionarioId: body.funcionarioId,
+        funcionarioId: autorId,
         observacao: body.observacao,
         fotoUrl,
       })
@@ -425,7 +430,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // valida o corpo via `pausarEtapaComMotivoSchema` e resolve a etapa
   // através de `buscarEtapaDoTerminal`.
   // =========================================================================
-  app.patch('/etapas/:id/pausar', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/etapas/:id/pausar', { preHandler: [checkoutAuth, exigirAcao('pausar')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     const body = pausarEtapaBodySchema.parse(request.body)
 
@@ -449,7 +454,7 @@ export async function checkoutRoutes(app: FastifyInstance) {
   // 10.9), que já resolve a etapa através de `buscarEtapaDoTerminal` e
   // valida a sequência/autorização de Supervisor.
   // =========================================================================
-  app.patch('/etapas/:id/concluir', { preHandler: [checkoutAuth] }, async (request, reply) => {
+  app.patch('/etapas/:id/concluir', { preHandler: [checkoutAuth, exigirAcao('concluir')] }, async (request, reply) => {
     const { id } = idParamSchema.parse(request.params)
     const body = concluirEtapaBodySchema.parse(request.body ?? {})
 
@@ -478,7 +483,8 @@ export async function checkoutRoutes(app: FastifyInstance) {
     const body = operadorBodySchema.parse(request.body)
 
     try {
-      const operadorAtivo = await registrarEntradaOperador(id, request.checkoutUser, body.funcionarioId)
+      const autorId = (await resolverAutorDaRequisicao(request.checkoutUser, body.funcionarioId)) as string
+      const operadorAtivo = await registrarEntradaOperador(id, request.checkoutUser, autorId)
 
       return reply.status(201).send(operadorAtivo)
     } catch (err) {
@@ -500,7 +506,8 @@ export async function checkoutRoutes(app: FastifyInstance) {
     const body = operadorBodySchema.parse(request.body)
 
     try {
-      const operadorAtivo = await registrarSaidaOperador(id, request.checkoutUser, body.funcionarioId)
+      const autorId = (await resolverAutorDaRequisicao(request.checkoutUser, body.funcionarioId)) as string
+      const operadorAtivo = await registrarSaidaOperador(id, request.checkoutUser, autorId)
 
       return reply.status(200).send(operadorAtivo)
     } catch (err) {

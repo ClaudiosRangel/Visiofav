@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma'
+import { camposOrigem, type OrigemApontamento } from '../checkout/origem-apontamento'
 import { integracaoWmsAutomaticaAtiva } from './configuracao-pcp.routes'
 import { criarEntradaProducao } from './pcp-wms-integration.service'
 import { reordenarComIniciadaNoTopo, type EtapaParaOrdenar } from './fila-ordenacao.utils'
@@ -69,7 +70,12 @@ export class EtapaOperacionalError extends Error {
  * Se a etapa estava `PAUSADA`, registra um `ApontamentoEtapa` tipo `RETOMADA`
  * com o tempo de parada calculado a partir do último apontamento `PARADA`.
  */
-export async function iniciarEtapa(etapaId: string, empresaId: string, funcionarioId?: string) {
+export async function iniciarEtapa(
+  etapaId: string,
+  empresaId: string,
+  funcionarioId?: string,
+  origem?: OrigemApontamento,
+) {
   // Segurança: filtro explícito por empresaId (via ordemProducao) — sem
   // isso, qualquer usuário autenticado que soubesse/enumerar um UUID de
   // etapa de OUTRA empresa conseguiria iniciá-la (mesma classe de bug já
@@ -146,7 +152,7 @@ export async function iniciarEtapa(etapaId: string, empresaId: string, funcionar
         // explicitamente (mesmo já sendo o default do schema) para manter
         // consistência com o restante das rotas do Checkout, que também
         // gravam este campo de forma explícita.
-        fonteApontamento: 'MANUAL_OPERADOR',
+        ...camposOrigem(origem),
       },
     })
   }
@@ -228,6 +234,7 @@ export async function pausarEtapa(
     paradaPlanejada?: boolean
     codigoParadaId?: string
   },
+  origem?: OrigemApontamento,
 ) {
   // Segurança: filtro explícito por empresaId — ver comentário em iniciarEtapa.
   const etapa = await prisma.etapaOrdemProducao.findFirst({
@@ -245,7 +252,7 @@ export async function pausarEtapa(
     data: {
       etapaOrdemProducaoId: etapaId,
       empresaId,
-      funcionarioId: etapa.funcionarioId,
+      funcionarioId: origem?.funcionarioId ?? etapa.funcionarioId,
       tipo: 'PARADA',
       motivoParada: dados.motivoParada,
       observacao: dados.observacao,
@@ -257,7 +264,7 @@ export async function pausarEtapa(
       // explicitamente (mesmo já sendo o default do schema) para manter
       // consistência com o restante das rotas do Checkout, que também
       // gravam este campo de forma explícita.
-      fonteApontamento: 'MANUAL_OPERADOR',
+      ...camposOrigem(origem),
     },
   })
 
@@ -287,6 +294,7 @@ export async function apontarProducao(
     posterior?: boolean
     usuarioId?: string
   },
+  origem?: OrigemApontamento,
 ) {
   const etapa = await prisma.etapaOrdemProducao.findFirst({
     where: { id: etapaId, ordemProducao: { empresaId } },
@@ -324,7 +332,7 @@ export async function apontarProducao(
       // explicitamente (mesmo já sendo o default do schema) para manter
       // consistência com o restante das rotas do Checkout, que também
       // gravam este campo de forma explícita.
-      fonteApontamento: 'MANUAL_OPERADOR',
+      ...camposOrigem(origem),
     },
   })
 

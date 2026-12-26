@@ -41,7 +41,8 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
   // `CHECKOUT_OPERADOR`) não são válidos para rotas do ERP — mesmo padrão
   // (invertido) já usado por `portalAuth`/`checkoutAuth` para rejeitar
   // tokens de escopo diferente do esperado.
-  if ((request.user as any)?.scope === 'CHECKOUT_OPERADOR') {
+  const escopoToken = (request.user as any)?.scope
+  if (escopoToken === 'CHECKOUT_OPERADOR' || escopoToken === 'CHECKOUT_LOGIN') {
     return reply.status(403).send({ message: 'Acesso negado — token do Checkout não é válido para rotas do ERP' })
   }
 }
