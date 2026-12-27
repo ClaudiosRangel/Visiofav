@@ -100,6 +100,7 @@ export async function pedidosAndamentoRoutes(app: FastifyInstance) {
       const body = z.object({
         rascunho: z.any().optional(),
         numeroMatriz: z.string().max(200).nullable().optional(),
+        justificativa: z.string().max(1000).nullable().optional(),
       }).parse(request.body)
       return await alterarFicha(user.empresaId, id, user.id, body)
     } catch (err) {

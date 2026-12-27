@@ -112,7 +112,7 @@ export class EmissaoOpError extends Error {
 }
 
 // Cliente de transação do Prisma (subconjunto usado aqui).
-type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>
+export type Tx = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>
 
 // ============================================================================
 // HELPERS PUROS
@@ -500,7 +500,7 @@ function montarObservacoes(
 // CRIAÇÃO DAS FILHAS DA OP (planos / etapas / materiais / programação)
 // ============================================================================
 
-interface CriarFilhasParams {
+export interface CriarFilhasParams {
   opId: string
   empresaId: string
   item: Prisma.ItemOrcamentoGraficoGetPayload<{
@@ -526,7 +526,7 @@ interface CriarFilhasParams {
  *
  * Seções vazias acumulam avisos informativos (Req 10.7) e NÃO bloqueiam.
  */
-async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
+export async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<void> {
   const { opId, empresaId, item, planos, quantidade, descricaoItem, avisos, dadosOp } = p
 
   // ── 1. Planos de produção ──────────────────────────────────────────────

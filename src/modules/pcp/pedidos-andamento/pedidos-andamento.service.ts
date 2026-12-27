@@ -17,6 +17,7 @@ import {
   obterFichaRascunho,
   salvarFichaRascunho,
 } from '../../orcamento-grafico/pedido-proposta/pre-impressao.service'
+import { registrarLogFicha } from '../ajuste-producao/ajuste-producao.service'
 import {
   derivarSituacao,
   ehSituacao,
@@ -348,7 +349,7 @@ export async function alterarFicha(
   empresaId: string,
   pedidoId: string,
   usuarioId: string,
-  dados: { rascunho?: unknown; numeroMatriz?: string | null },
+  dados: { rascunho?: unknown; numeroMatriz?: string | null; justificativa?: string | null },
 ) {
   const p = await carregarPedido(empresaId, pedidoId)
   const ctx = await carregarContexto(empresaId, [p])
@@ -360,8 +361,19 @@ export async function alterarFicha(
       'ALTERACAO_BLOQUEADA',
     )
   }
+  const antes = await obterFichaRascunho(empresaId, pedidoId)
   await salvarFichaRascunho(empresaId, pedidoId, usuarioId, { rascunho: dados.rascunho, numeroMatriz: dados.numeroMatriz })
-  return obterFichaRascunho(empresaId, pedidoId)
+  const depois = await obterFichaRascunho(empresaId, pedidoId)
+  // Histórico "orçado × utilizado" da Ficha Master (sem a imagem da faca, que é binária).
+  await registrarLogFicha({
+    empresaId,
+    pedidoId,
+    usuarioId,
+    antes: { rascunho: antes.rascunho, numeroMatriz: antes.numeroMatriz },
+    depois: { rascunho: depois.rascunho, numeroMatriz: depois.numeroMatriz },
+    justificativa: dados.justificativa,
+  })
+  return depois
 }
 
 export { ehSituacao }

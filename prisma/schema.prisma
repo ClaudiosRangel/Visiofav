@@ -9412,3 +9412,55 @@ model LogOperadorCheckout {
   @@index([funcionarioId])
   @@map("log_operador_checkout")
 }
+
+// ============================================================================
+// PCP - Ajuste de Producao da OP (spec pcp-ajuste-producao-op)
+// Camada de sobreposicao: o orcamento NAO e alterado; a producao le "ajustado,
+// senao orcado". Sem relation com o orcamento de proposito (so ids string).
+// ============================================================================
+model AjusteProducaoOp {
+  id               String    @id @default(uuid())
+  empresaId        String    @map("empresa_id")
+  pedidoPropostaId String    @map("pedido_proposta_id")
+  ordemProducaoId  String    @map("ordem_producao_id")
+  itemOrcamentoId  String    @map("item_orcamento_id")
+  escopo           String    @db.VarChar(10) // ITEM | PLANO
+  alvoId           String    @default("") @map("alvo_id") @db.VarChar(40) // id do plano; vazio no ITEM
+  campo            String    @db.VarChar(120)
+  valorOrcado      Json?     @map("valor_orcado")
+  valorProducao    Json?     @map("valor_producao")
+  justificativa    String?   @db.Text
+  ativo            Boolean   @default(true)
+  criadoPorId      String    @map("criado_por_id")
+  criadoEm         DateTime  @default(now()) @map("criado_em")
+  revertidoPorId   String?   @map("revertido_por_id")
+  revertidoEm      DateTime? @map("revertido_em")
+
+  @@index([empresaId, ordemProducaoId, ativo])
+  @@index([pedidoPropostaId])
+  @@map("ajuste_producao_op")
+}
+
+model LogAjusteProducaoOp {
+  id               String   @id @default(uuid())
+  empresaId        String   @map("empresa_id")
+  pedidoPropostaId String   @map("pedido_proposta_id")
+  ordemProducaoId  String?  @map("ordem_producao_id")
+  ajusteId         String?  @map("ajuste_id")
+  acao             String   @db.VarChar(30) // AJUSTAR | REVERTER_CAMPO | REVERTER_TUDO | AUTORIZAR_FALTA | FICHA
+  escopo           String?  @db.VarChar(10)
+  alvoId           String?  @map("alvo_id") @db.VarChar(40)
+  campo            String?  @db.VarChar(120)
+  valorAntes       Json?    @map("valor_antes")
+  valorDepois      Json?    @map("valor_depois")
+  valorOrcado      Json?    @map("valor_orcado")
+  justificativa    String?  @db.Text
+  autorizadoPorId  String?  @map("autorizado_por_id")
+  faltas           Json?
+  usuarioId        String   @map("usuario_id")
+  criadoEm         DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, pedidoPropostaId, criadoEm])
+  @@index([ordemProducaoId])
+  @@map("log_ajuste_producao_op")
+}

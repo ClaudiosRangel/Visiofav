@@ -1,0 +1,308 @@
+/**
+ * Integração REAL (Postgres local) do Ajuste de Produção da OP.
+ * Spec pcp-ajuste-producao-op.
+ *
+ * Só roda com `INTEGRACAO_LOCAL=1`. Cria uma massa temporária na primeira empresa do banco e apaga tudo no fim.
+ * Nunca aponte DATABASE_URL para produção.
+ *
+ *   $env:INTEGRACAO_LOCAL='1'; npx vitest run src/modules/pcp/ajuste-producao/ajuste-producao.integracao-local.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import bcrypt from 'bcryptjs'
+import { prisma } from '../../../lib/prisma'
+import { criarFilhasDaOp } from '../../orcamento-grafico/orcamento-grafico-op.service'
+import {
+  AjusteProducaoError,
+  ajustarProducao,
+  listarHistoricoAjustes,
+  obterVisaoProducao,
+  reverterAjuste,
+} from './ajuste-producao.service'
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+const rodar = process.env.INTEGRACAO_LOCAL === '1'
+const sufixo = `${Date.now()}`.slice(-7)
+
+describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
+  let empresaId = ''
+  let outraEmpresaId = ''
+  let usuarioId = ''
+  let supervisorId = ''
+  let supSemPermissaoId = ''
+  const emailSup = `sup-${sufixo}@qa.local`
+  const emailSemPerm = `semperm-${sufixo}@qa.local`
+  const senha = 'SenhaQA123'
+
+  const ids = {
+    tipoProcesso: '', centroA: '', centroB: '', centroGuilhotina: '', suporteA: '', suporteB: '', precoA: '', precoB: '',
+    produto: '', tipoEmb: '', orcamento: '', item: '', plano: '', pedido: '', op: '',
+  }
+
+  async function snapshotOrcamento() {
+    const [item, planos, orc] = await Promise.all([
+      prisma.itemOrcamentoGrafico.findUnique({ where: { id: ids.item } }),
+      prisma.planoCalculoGrafico.findMany({ where: { itemId: ids.item }, orderBy: { sequencia: 'asc' } }),
+      prisma.orcamentoGrafico.findUnique({ where: { id: ids.orcamento } }),
+    ])
+    return JSON.stringify({ item, planos, orc })
+  }
+
+  const materiais = () => prisma.itemOrdemProducao.findMany({ where: { ordemProducaoId: ids.op }, orderBy: { descricaoProduto: 'asc' } })
+  const etapas = () => prisma.etapaOrdemProducao.findMany({ where: { ordemProducaoId: ids.op }, orderBy: { sequencia: 'asc' } })
+  const base = () => ({ empresaId, usuarioId, pedidoId: ids.pedido, opId: ids.op })
+
+  beforeAll(async () => {
+    const empresas = await prisma.empresa.findMany({ select: { id: true }, take: 2, orderBy: { criadoEm: 'asc' } })
+    empresaId = empresas[0].id
+    outraEmpresaId = empresas[1]?.id ?? '00000000-0000-4000-8000-000000000000'
+    const u = await prisma.usuario.create({ data: { nome: `QA Operador ${sufixo}`, email: `op-${sufixo}@qa.local`, senha: 'x', perfil: 'ADMIN' } as never })
+    usuarioId = u.id
+    const hash = await bcrypt.hash(senha, 4)
+    const sup = await prisma.usuario.create({ data: { nome: `QA Sup ${sufixo}`, email: emailSup, senha: hash, perfil: 'SUPERVISOR' } as never })
+    const sup2 = await prisma.usuario.create({ data: { nome: `QA Sup2 ${sufixo}`, email: emailSemPerm, senha: hash, perfil: 'SUPERVISOR' } as never })
+    supervisorId = sup.id
+    supSemPermissaoId = sup2.id
+    for (const uid of [sup.id, sup2.id]) await prisma.usuarioEmpresa.create({ data: { usuarioId: uid, empresaId } as never })
+    await prisma.parametro.create({
+      data: {
+        empresaId,
+        chave: `pcp.permissoes.${supervisorId}`,
+        valor: JSON.stringify({ acessoMenus: { 'pedidos-andamento': { habilitado: true, acoes: ['visualizar', 'autorizar-falta-estoque'] } } }),
+      },
+    })
+
+    const tp = await prisma.tipoProcesso.create({ data: { empresaId, codigo: `QA${sufixo}`.slice(0, 20), descricao: 'QA ajuste' } as never })
+    ids.tipoProcesso = tp.id
+    const centro = (codigo: string, descricao: string) =>
+      prisma.centroProducao.create({ data: { empresaId, codigo, descricao, tipo: 'MAQUINA', tipoProcessoId: tp.id } as never })
+    ids.centroA = (await centro(`QA-A${sufixo}`, `Impressora A ${sufixo}`)).id
+    ids.centroB = (await centro(`QA-B${sufixo}`, `Impressora B ${sufixo}`)).id
+    ids.centroGuilhotina = (await centro(`QA-G${sufixo}`, `Guilhotina QA ${sufixo}`)).id
+
+    const sA = await prisma.suporteGrafico.create({ data: { empresaId, codigo: `SA${sufixo}`, descricao: 'Cartão A', tipoSuporte: 'CARTAO' } as never })
+    const sB = await prisma.suporteGrafico.create({ data: { empresaId, codigo: `SB${sufixo}`, descricao: 'Cartão B', tipoSuporte: 'CARTAO' } as never })
+    ids.suporteA = sA.id
+    ids.suporteB = sB.id
+    const prod = await prisma.produto.create({ data: { empresaId, codigo: `QAPAPEL${sufixo}`, nome: 'Cartão B QA' } as never })
+    ids.produto = prod.id
+    await prisma.estoque.create({ data: { empresaId, produtoId: prod.id, quantidade: 100 } as never })
+    const pA = await prisma.precoMateriaPrima.create({
+      data: { empresaId, descricao: 'Cartão A', tipo: 'PAPEL', unidade: 'KG', precoUnitario: 5, suporteId: sA.id, gramatura: 350 } as never,
+    })
+    const pB = await prisma.precoMateriaPrima.create({
+      data: { empresaId, descricao: 'Cartão B', tipo: 'PAPEL', unidade: 'KG', precoUnitario: 6, suporteId: sB.id, gramatura: 350, produtoId: prod.id } as never,
+    })
+    ids.precoA = pA.id
+    ids.precoB = pB.id
+
+    const te = await prisma.tipoEmbalagem.create({
+      data: { empresaId, codigo: `QAE${sufixo}`, descricao: 'QA', formulaLargura: 'L', formulaAltura: 'A', parametros: [] } as never,
+    })
+    ids.tipoEmb = te.id
+    const orc = await prisma.orcamentoGrafico.create({
+      data: { empresaId, numero: Number(sufixo), tipoEmbalagemId: te.id, medidas: { L: 100, A: 100 }, quantidade: 4000, criadoPorId: usuarioId } as never,
+    })
+    ids.orcamento = orc.id
+    const item = await prisma.itemOrcamentoGrafico.create({
+      data: { orcamentoId: orc.id, empresaId, sequencia: 1, tipoEmbalagemId: te.id, medidas: { L: 100, A: 100 }, quantidade: 4000, descricao: 'Rótulo QA' } as never,
+    })
+    ids.item = item.id
+    const plano = await prisma.planoCalculoGrafico.create({
+      data: {
+        itemId: item.id, empresaId, sequencia: 1, nome: 'Capa', suporteId: sA.id, suporteProducaoId: sA.id, gramatura: 350,
+        formatoLarguraMm: 650, formatoAlturaMm: 1225, numCores: 4, maquinaId: ids.centroA,
+        resultadoCalculo: {
+          encaixe: { folhasNecessarias: 1000, aproveitamento: 3, layout: { folhaLarguraMm: 650, folhaAlturaMm: 1225 } },
+          tinta: { detalhePorCor: [{ cor: 'Pantone 01', consumoKg: 1.5 }] },
+          maquinas: { detalhePorEtapa: [{ etapa: 'Impressão', setupMin: 30, operacaoMin: 60 }] },
+          acabamentosCentros: { detalhePorEtapa: [{ etapa: `Guilhotina QA ${sufixo}`, setupMin: 5, operacaoMin: 20 }] },
+        },
+      } as never,
+    })
+    ids.plano = plano.id
+
+    const pedido = await prisma.pedidoProposta.create({
+      data: {
+        empresaId, numero: Number(sufixo), origem: 'INTERNA', tipoPedido: 'NOVO', mercado: 'QA', criadoPorId: usuarioId,
+        orcamentoGraficoId: orc.id, orcamentoConcluidoEm: new Date(),
+      } as never,
+    })
+    ids.pedido = pedido.id
+
+    const op = await prisma.ordemProducao.create({
+      data: { empresaId, numero: 900_000_000 + Number(sufixo), quantidade: 4000, unidadeMedida: 'UN', status: 'PROGRAMADA', orcamentoItemId: item.id, origemImportacao: 'NATIVA_CALCULO' } as never,
+    })
+    ids.op = op.id
+    const itemCompleto = await prisma.itemOrcamentoGrafico.findFirstOrThrow({ where: { id: item.id }, include: { orcamento: true, planos: true } })
+    await prisma.$transaction((tx) =>
+      criarFilhasDaOp(tx, { opId: op.id, empresaId, item: itemCompleto, planos: itemCompleto.planos, quantidade: 4000, descricaoItem: 'Rótulo QA', avisos: [], dadosOp: null }),
+    )
+  })
+
+  afterAll(async () => {
+    await prisma.logAjusteProducaoOp.deleteMany({ where: { pedidoPropostaId: ids.pedido } }).catch(() => undefined)
+    await prisma.ajusteProducaoOp.deleteMany({ where: { ordemProducaoId: ids.op } }).catch(() => undefined)
+    await prisma.reservaProducao.deleteMany({ where: { ordemProducaoId: ids.op } }).catch(() => undefined)
+    if (ids.op) await prisma.ordemProducao.delete({ where: { id: ids.op } }).catch(() => undefined)
+    if (ids.pedido) await prisma.pedidoProposta.delete({ where: { id: ids.pedido } }).catch(() => undefined)
+    if (ids.item) await prisma.itemOrcamentoGrafico.delete({ where: { id: ids.item } }).catch(() => undefined)
+    if (ids.orcamento) await prisma.orcamentoGrafico.delete({ where: { id: ids.orcamento } }).catch(() => undefined)
+    if (ids.tipoEmb) await prisma.tipoEmbalagem.delete({ where: { id: ids.tipoEmb } }).catch(() => undefined)
+    await prisma.precoMateriaPrima.deleteMany({ where: { id: { in: [ids.precoA, ids.precoB].filter(Boolean) } } }).catch(() => undefined)
+    if (ids.produto) {
+      await prisma.estoque.deleteMany({ where: { produtoId: ids.produto } }).catch(() => undefined)
+      await prisma.produto.delete({ where: { id: ids.produto } }).catch(() => undefined)
+    }
+    await prisma.suporteGrafico.deleteMany({ where: { id: { in: [ids.suporteA, ids.suporteB].filter(Boolean) } } }).catch(() => undefined)
+    await prisma.centroProducao.deleteMany({ where: { id: { in: [ids.centroA, ids.centroB, ids.centroGuilhotina].filter(Boolean) } } }).catch(() => undefined)
+    if (ids.tipoProcesso) await prisma.tipoProcesso.delete({ where: { id: ids.tipoProcesso } }).catch(() => undefined)
+    await prisma.parametro.deleteMany({ where: { empresaId, chave: { startsWith: `pcp.permissoes.${supervisorId}` } } }).catch(() => undefined)
+    await prisma.usuarioEmpresa.deleteMany({ where: { usuarioId: { in: [supervisorId, supSemPermissaoId].filter(Boolean) } } }).catch(() => undefined)
+    await prisma.usuario.deleteMany({ where: { id: { in: [usuarioId, supervisorId, supSemPermissaoId].filter(Boolean) } } }).catch(() => undefined)
+    await prisma.$disconnect()
+  })
+
+  it('a OP nasce com papel A, tinta e 2 etapas', async () => {
+    const m = await materiais()
+    expect(m.map((x) => x.tipoMaterial).sort()).toEqual(['PAPEL', 'TINTA'])
+    expect((await etapas()).length).toBe(2)
+  })
+
+  it('visão mostra orçado × produção por campo', async () => {
+    const v = await obterVisaoProducao(empresaId, ids.pedido, ids.op)
+    expect(v.alvos.map((a) => a.escopo)).toEqual(['ITEM', 'PLANO'])
+    const plano = v.alvos[1]
+    expect(plano.fixos.find((c) => c.campo === 'gramatura')?.orcado).toBe(350)
+    expect(plano.dinamicos.map((c) => c.campo)).toContain('tinta:Pantone 01')
+  })
+
+  it('exige justificativa (padrão da empresa)', async () => {
+    await expect(
+      ajustarProducao({ ...base(), alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'tinta:Pantone 01', valor: 3 }] }),
+    ).rejects.toMatchObject({ code: 'JUSTIFICATIVA_OBRIGATORIA' })
+  })
+
+  it('simular não grava nada e avisa a falta de estoque', async () => {
+    const antes = await materiais()
+    const r = await ajustarProducao({
+      ...base(), simular: true,
+      alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'suporteProducaoId', valor: ids.suporteB }],
+    })
+    expect(r.simulado).toBe(true)
+    expect(r.diferenca.materiais.adicionados.length).toBe(1)
+    expect(r.diferenca.materiais.removidos.length).toBe(1)
+    expect(r.faltas.length).toBe(1)
+    expect(r.faltas[0].disponivel).toBe(100)
+    expect(await ajusteContagem()).toBe(0)
+    expect((await materiais()).map((x) => x.id)).toEqual(antes.map((x) => x.id))
+  })
+
+  const ajusteContagem = () => prisma.ajusteProducaoOp.count({ where: { ordemProducaoId: ids.op, ativo: true } })
+
+  it('falta de estoque bloqueia sem autorização e nada é gravado', async () => {
+    const snap = await snapshotOrcamento()
+    await expect(
+      ajustarProducao({
+        ...base(), justificativa: 'Falta do cartão A no estoque',
+        alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'suporteProducaoId', valor: ids.suporteB }],
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'FALTA_ESTOQUE' })
+    expect(await ajusteContagem()).toBe(0)
+    expect(await snapshotOrcamento()).toBe(snap)
+  })
+
+  it('supervisor sem a permissão não autoriza; credencial errada é recusada', async () => {
+    const alteracoes = [{ escopo: 'PLANO' as const, alvoId: ids.plano, campo: 'suporteProducaoId', valor: ids.suporteB }]
+    await expect(
+      ajustarProducao({ ...base(), alteracoes, justificativa: 'Troca de cartão', autorizacao: { email: emailSemPerm, senha } }),
+    ).rejects.toMatchObject({ code: 'AUTORIZACAO_SEM_PERMISSAO' })
+    await expect(
+      ajustarProducao({ ...base(), alteracoes, justificativa: 'Troca de cartão', autorizacao: { email: emailSup, senha: 'errada' } }),
+    ).rejects.toMatchObject({ code: 'AUTORIZACAO_INVALIDA' })
+    expect(await ajusteContagem()).toBe(0)
+  })
+
+  it('com supervisor autorizado aplica, loga e não toca o orçamento', async () => {
+    const snap = await snapshotOrcamento()
+    const r = await ajustarProducao({
+      ...base(), justificativa: 'Cartão A em falta, usar cartão B',
+      alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'suporteProducaoId', valor: ids.suporteB }],
+      autorizacao: { email: emailSup, senha },
+    })
+    expect(r.autorizadoPor).toBe(supervisorId)
+    const m = await materiais()
+    const papel = m.filter((x) => x.tipoMaterial === 'PAPEL')
+    expect(papel.length).toBe(1)
+    expect(papel[0].descricaoProduto).toContain('Cartão B')
+    expect(await ajusteContagem()).toBe(1)
+    expect(await snapshotOrcamento()).toBe(snap)
+    const hist = await listarHistoricoAjustes(empresaId, ids.pedido)
+    expect(hist.map((h) => h.acao).sort()).toEqual(['AJUSTAR', 'AUTORIZAR_FALTA'])
+    const aj = hist.find((h) => h.acao === 'AJUSTAR')!
+    expect(aj.valorOrcado).toBe(ids.suporteA)
+    expect(aj.valorDepois).toBe(ids.suporteB)
+    expect(aj.autorizadoPor).toBe(`QA Sup ${sufixo}`)
+  })
+
+  it('voltar ao orçado por campo restaura o papel A e desativa o ajuste', async () => {
+    const visao = await obterVisaoProducao(empresaId, ids.pedido, ids.op)
+    const ajusteId = visao.ajustesAtivos[0].id
+    await reverterAjuste({ ...base(), ajusteId, justificativa: 'Chegou o cartão A' })
+    const papel = (await materiais()).filter((x) => x.tipoMaterial === 'PAPEL')
+    expect(papel.length).toBe(1)
+    expect(papel[0].descricaoProduto).toContain('Cartão A')
+    expect(await ajusteContagem()).toBe(0)
+    const hist = await listarHistoricoAjustes(empresaId, ids.pedido)
+    expect(hist.some((h) => h.acao === 'REVERTER_CAMPO')).toBe(true)
+  })
+
+  it('etapa iniciada: tempo muda, máquina não; aviso explica', async () => {
+    const imp = (await etapas()).find((e) => e.centroProducaoId === ids.centroA)!
+    await prisma.etapaOrdemProducao.update({ where: { id: imp.id }, data: { status: 'EM_ANDAMENTO' } })
+    const r = await ajustarProducao({
+      ...base(), justificativa: 'Trocar a máquina e o tempo',
+      alteracoes: [
+        { escopo: 'PLANO', alvoId: ids.plano, campo: 'maquinaId', valor: ids.centroB },
+        { escopo: 'PLANO', alvoId: ids.plano, campo: 'impressao:Impressão', valor: { setupMin: 45, operacaoMin: 90 } },
+      ],
+    })
+    const depois = (await etapas()).find((e) => e.id === imp.id)!
+    expect(depois.centroProducaoId).toBe(ids.centroA)
+    expect(Number(depois.tempoSetupMinutos)).toBe(45)
+    expect(Number(depois.tempoOperacaoCalculado)).toBe(90)
+    expect(r.avisos.join(' ')).toContain('a máquina não mudou')
+    await prisma.etapaOrdemProducao.update({ where: { id: imp.id }, data: { status: 'PENDENTE' } })
+  })
+
+  it('material liberado não cai abaixo do liberado', async () => {
+    const papel = (await materiais()).find((x) => x.tipoMaterial === 'PAPEL')!
+    await prisma.itemOrdemProducao.update({ where: { id: papel.id }, data: { quantidadeLiberada: 200 } })
+    const r = await ajustarProducao({
+      ...base(), justificativa: 'Reduzir folhas',
+      alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'folhas', valor: 100 }],
+    })
+    const depois = (await materiais()).find((x) => x.id === papel.id)!
+    expect(Number(depois.quantidade)).toBe(Number(papel.quantidade))
+    expect(r.avisos.join(' ')).toContain('já tem 200')
+  })
+
+  it('voltar ao orçado da OP inteira zera os ajustes', async () => {
+    const r = await reverterAjuste({ ...base(), tudo: true, justificativa: 'Voltar tudo' })
+    expect(r.ajustesAtivos).toBe(0)
+    expect(await ajusteContagem()).toBe(0)
+    const hist = await listarHistoricoAjustes(empresaId, ids.pedido)
+    expect(hist.filter((h) => h.acao === 'REVERTER_TUDO').length).toBeGreaterThan(0)
+  })
+
+  it('OP de outra empresa não é visível', async () => {
+    await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, ids.op)).rejects.toBeInstanceOf(AjusteProducaoError)
+  })
+
+  it('OP concluída não aceita ajuste', async () => {
+    await prisma.ordemProducao.update({ where: { id: ids.op }, data: { status: 'CONCLUIDA' } })
+    await expect(
+      ajustarProducao({ ...base(), justificativa: 'Teste de OP concluída', alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'gramatura', valor: 300 }] }),
+    ).rejects.toMatchObject({ code: 'OP_ENCERRADA' })
+    await prisma.ordemProducao.update({ where: { id: ids.op }, data: { status: 'PROGRAMADA' } })
+  })
+})

@@ -1718,3 +1718,33 @@ também cria `modulos = '*'`.
   `resolverAutor` ainda não é usado nas telas que mostram "quem apontou"; origem não gravada nos fluxos de supervisor (retroativo, cancelamento, encerramento sem início pelo Gantt).
 - Na Carton Wega (consulta de 16/12/2026): 0 funcionários cadastrados; 1.778 apontamentos `MANUAL_OPERADOR`; 1.464 deles apontam para um Funcionário da VisioFab Logística
   (causa não determinada; o app não envia `funcionarioId`). O registro de dispositivo permite rastrear casos assim daqui para frente.
+
+---
+
+## 22. Ajuste de Produção da OP (Pedidos em Andamento) — fase 1 backend (27/12/2026)
+
+Spec `.kiro/specs/pcp-ajuste-producao-op/`; decisões em `.kiro/steering/pcp-ajuste-producao-op.md`. O PCP adapta a OP ao estoque e
+ao processo do momento SEM alterar o orçamento aprovado.
+
+- **Camada de sobreposição**: tabelas `ajuste_producao_op` (um ajuste ATIVO por campo; índice único parcial) e `log_ajuste_producao_op`
+  (somente inserção: AJUSTAR, REVERTER_CAMPO, REVERTER_TUDO, AUTORIZAR_FALTA, FICHA). Nenhuma escrita em `ItemOrcamentoGrafico`,
+  `PlanoCalculoGrafico`, `resultadoCalculo`, preço ou pedido.
+- **Motor puro** `src/modules/pcp/ajuste-producao/ajuste-producao.motor.ts`: catálogo de campos (fixos e dinâmicos `tinta:<cor>`,
+  `impressao:<etapa>`, `acabamento:<etapa>`), `aplicarAjustes` (cópia em memória), diff, travas de etapa/material.
+- **Aplicação na OP = só a diferença**: o serviço gera a produção "antes" e "depois" com o MESMO gerador da emissão (`criarFilhasDaOp`,
+  agora exportado) numa OP descartável dentro da transação, compara e aplica na OP real apenas o que mudou. Fila, desmembramento e
+  prioridade feitos à mão pelo PCP ficam intactos. Não existe segunda regra de geração.
+- **Travas**: etapa concluída = nada; iniciada, com apontamento ou desmembrada = só tempos (centro não muda, não remove); material consumido
+  = nada; liberado = nunca abaixo do liberado. Conflito vira aviso na resposta.
+- **Estoque**: material que aumenta/entra é conferido (`calcularSaldo`, WMS senão ERP, menos reservas de outras OPs). Só PAPEL tem vínculo
+  (`PrecoMateriaPrima.produtoId` do suporte); demais geram aviso. Falta = 409 `FALTA_ESTOQUE` com a lista; segue só com `autorizacao`
+  `{email, senha}` de supervisor (`validarCredenciaisSupervisor`) que tenha a ação `autorizar-falta-estoque`.
+- **Permissões** (menu `pedidos-andamento`): `ajustar-producao`, `reverter-producao`, `autorizar-falta-estoque`. NEGADAS por padrão
+  (diferente das ações antigas, liberadas com menu não configurado); ADMIN/SUPER_ADMIN passam. Parâmetros por empresa em `Parametro`:
+  `pcp.ajusteProducao.ativo` (padrão true) e `pcp.ajusteProducao.justificativaObrigatoria` (padrão true).
+- **Rotas** (`/api/pcp/pedidos-andamento/:id/producao`): `GET /` (orçado × produção), `GET /historico`, `POST /simular`, `POST /aplicar`,
+  `POST /reverter` (por ajuste), `POST /reverter-tudo`. `opId` obrigatório quando o pedido tem mais de uma OP. Só OP emitida do orçamento
+  (`orcamentoItemId`) e fora de CONCLUIDA/CANCELADA. `PUT /:id/ficha` agora grava antes/depois (orçado × utilizado) no log.
+- **Testes**: motor (16) e integração real `ajuste-producao.integracao-local.test.ts` (13; `INTEGRACAO_LOCAL=1`, Postgres local).
+- **Pendente**: telas do ERP em "modo produção" (front); reservas de produção ativas só geram aviso; troca de máquina não recalcula
+  tempo (o tempo é informado); pontos de emissão/impressão da OP (o usuário informará após o ok desta fase).
