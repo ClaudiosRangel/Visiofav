@@ -165,7 +165,7 @@ export default function LoginTerminalPage() {
           </form>
         )}
         {passo === 1 && (
-          <Link href="/login-operador" className={styles.voltarButton}>
+          <Link href="/login-operador" className={styles.atalho}>
             Sou operador: entrar com meu usuário
           </Link>
         )}

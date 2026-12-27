@@ -54,6 +54,13 @@ function normalizarEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
+/** Menor valor = tentado primeiro: e-mail igual ao digitado, depois o em minúsculas, depois os demais. */
+function prioridadeEmail(emailDoUsuario: string, digitado: string, minusculo: string): number {
+  if (emailDoUsuario === digitado) return 0
+  if (emailDoUsuario === minusculo) return 1
+  return 2
+}
+
 async function tentativasFalhasRecentes(email: string): Promise<{ total: number; maisAntiga: Date | null }> {
   const inicio = new Date(Date.now() - JANELA_BLOQUEIO_MS)
   const registros = await prisma.securityAuditLog.findMany({
@@ -114,12 +121,28 @@ export async function loginOperador(input: {
     throw new LoginOperadorError(429, `Muitas tentativas. Tente novamente em ${minutos} minuto(s).`)
   }
 
-  const usuario = await prisma.usuario.findFirst({
-    where: { email: { equals: email, mode: 'insensitive' } },
-    select: { id: true, nome: true, senha: true, status: true, senhaAlterada: true },
-  })
-  const senhaConfere = bcrypt.compareSync(input.senha, usuario?.senha ?? HASH_FALSO)
-  if (!usuario || !usuario.status || !senhaConfere) {
+  // O e-mail é único só com diferença de maiúsculas (ex.: `Caio@x.com` ADMIN e `caio@x.com` OPERADOR podem
+  // coexistir). Por isso busca TODOS os candidatos e fica com o que tem a senha informada, tentando primeiro
+  // o e-mail exatamente como foi digitado. Quem acerta a senha de uma conta que não é de operador cai no 403
+  // de acesso não habilitado logo abaixo (a conta não tem funcionário com perfil).
+  const digitado = input.email.trim()
+  const candidatos = (
+    await prisma.usuario.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true, nome: true, email: true, senha: true, status: true, senhaAlterada: true },
+      take: 5,
+    })
+  ).sort((a, b) => prioridadeEmail(a.email, digitado, email) - prioridadeEmail(b.email, digitado, email))
+  // Sempre gasta um bcrypt (mesmo sem candidatos) para o tempo de resposta não revelar se o e-mail existe.
+  let usuario: (typeof candidatos)[number] | undefined
+  if (candidatos.length === 0) bcrypt.compareSync(input.senha, HASH_FALSO)
+  for (const candidato of candidatos) {
+    if (bcrypt.compareSync(input.senha, candidato.senha) && candidato.status) {
+      usuario = candidato
+      break
+    }
+  }
+  if (!usuario) {
     await registrarFalha(email, input.ip, input.userAgent)
     throw new LoginOperadorError(401, MSG_CREDENCIAIS_INVALIDAS)
   }

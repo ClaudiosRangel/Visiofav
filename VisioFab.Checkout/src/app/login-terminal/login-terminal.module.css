@@ -132,3 +132,23 @@
   border-radius: 8px;
   cursor: pointer;
 }
+
+/* Atalho entre as duas formas de entrar (terminal do supervisor / operador). É um link, não um botão. */
+.atalho {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 20px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #2563eb;
+  text-align: center;
+  text-decoration: none;
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+}

@@ -84,7 +84,7 @@ export default function LoginOperadorPage() {
             {entrando ? 'Entrando...' : 'Entrar'}
           </button>
         </form>
-        <Link href="/login-terminal" className={styles.voltarButton}>
+        <Link href="/login-terminal" className={styles.atalho}>
           Sou supervisor: ativar o terminal
         </Link>
       </div>

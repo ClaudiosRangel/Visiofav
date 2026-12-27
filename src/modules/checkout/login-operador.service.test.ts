@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs'
 vi.mock('../../lib/prisma', () => ({
   prisma: {
     securityAuditLog: { findMany: vi.fn(), create: vi.fn() },
-    usuario: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    usuario: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     funcionario: { findFirst: vi.fn() },
     usuarioEmpresa: { findUnique: vi.fn() },
     logOperadorCheckout: { create: vi.fn() },
@@ -31,7 +31,7 @@ const EMPRESA = 'empresa-a'
 const entrada = { email: 'Joao@Wega.com ', senha: SENHA, ip: '10.0.0.1' }
 
 const usuarioDb = (over: Record<string, unknown> = {}) => ({
-  id: 'u1', nome: 'João', senha: HASH, status: true, senhaAlterada: false, ...over,
+  id: 'u1', nome: 'João', email: 'joao@wega.com', senha: HASH, status: true, senhaAlterada: false, ...over,
 })
 const funcionarioDb = (over: Record<string, unknown> = {}) => ({
   id: 'f1', nome: 'João', empresaId: EMPRESA, perfilOperacionalId: 'p1',
@@ -42,7 +42,7 @@ const funcionarioDb = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   mp.securityAuditLog.findMany.mockResolvedValue([] as never)
-  mp.usuario.findFirst.mockResolvedValue(usuarioDb() as never)
+  mp.usuario.findMany.mockResolvedValue([usuarioDb()] as never)
   mp.funcionario.findFirst.mockResolvedValue(funcionarioDb() as never)
   mp.usuarioEmpresa.findUnique.mockResolvedValue({ usuarioId: 'u1' } as never)
   flag.mockResolvedValue(true)
@@ -70,28 +70,61 @@ describe('loginOperador', () => {
 
   it('normaliza o e-mail antes de buscar', async () => {
     await loginOperador(entrada)
-    expect(mp.usuario.findFirst).toHaveBeenCalledWith(
+    expect(mp.usuario.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { email: { equals: 'joao@wega.com', mode: 'insensitive' } } }),
     )
   })
 
   it('senha temporária (senhaAlterada=false) marca troca pendente; senha definitiva não', async () => {
     expect((await loginOperador(entrada)).trocaSenhaPendente).toBe(true)
-    mp.usuario.findFirst.mockResolvedValue(usuarioDb({ senhaAlterada: true }) as never)
+    mp.usuario.findMany.mockResolvedValue([usuarioDb({ senhaAlterada: true })] as never)
     expect((await loginOperador(entrada)).trocaSenhaPendente).toBe(false)
   })
 
   it('senha errada e usuário inexistente respondem IGUAL (401) e registram a falha', async () => {
     const erroSenha = await loginOperador({ ...entrada, senha: 'errada' }).catch((e) => e)
-    mp.usuario.findFirst.mockResolvedValue(null as never)
+    mp.usuario.findMany.mockResolvedValue([] as never)
     const erroUsuario = await loginOperador(entrada).catch((e) => e)
     expect(erroSenha).toMatchObject({ statusCode: 401, message: MSG_CREDENCIAIS_INVALIDAS })
     expect(erroUsuario).toMatchObject({ statusCode: 401, message: MSG_CREDENCIAIS_INVALIDAS })
     expect(mp.securityAuditLog.create).toHaveBeenCalledTimes(2)
   })
 
+  describe('e-mails que diferem só por maiúsculas (ex.: Caio@x.com ADMIN e caio@x.com OPERADOR)', () => {
+    const admin = () => usuarioDb({ id: 'u-admin', email: 'Caio@wega.com', senha: bcrypt.hashSync('senha-do-admin', 4), senhaAlterada: true })
+    const operador = () => usuarioDb({ id: 'u-op', email: 'caio@wega.com' })
+
+    it('entra na conta do operador mesmo com o ADMIN de e-mail parecido listado primeiro', async () => {
+      mp.usuario.findMany.mockResolvedValue([admin(), operador()] as never)
+      const r = await loginOperador({ ...entrada, email: 'caio@wega.com' })
+      expect(r.claims.usuarioId).toBe('u-op')
+      expect(mp.funcionario.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ usuarioId: 'u-op' }) }),
+      )
+    })
+
+    it('digitar com maiúscula também chega ao operador quando a senha é a dele', async () => {
+      mp.usuario.findMany.mockResolvedValue([operador(), admin()] as never)
+      const r = await loginOperador({ ...entrada, email: 'Caio@wega.com' })
+      expect(r.claims.usuarioId).toBe('u-op')
+    })
+
+    it('com a senha do ADMIN a conta é reconhecida, mas não vira operador (403, não há funcionário)', async () => {
+      mp.usuario.findMany.mockResolvedValue([admin(), operador()] as never)
+      mp.funcionario.findFirst.mockResolvedValue(null as never)
+      await expect(loginOperador({ ...entrada, email: 'Caio@wega.com', senha: 'senha-do-admin' })).rejects.toMatchObject({
+        statusCode: 403,
+      })
+    })
+
+    it('senha que não confere com nenhuma das contas → 401', async () => {
+      mp.usuario.findMany.mockResolvedValue([admin(), operador()] as never)
+      await expect(loginOperador({ ...entrada, senha: 'errada' })).rejects.toMatchObject({ statusCode: 401 })
+    })
+  })
+
   it('usuário inativo é tratado como credencial inválida', async () => {
-    mp.usuario.findFirst.mockResolvedValue(usuarioDb({ status: false }) as never)
+    mp.usuario.findMany.mockResolvedValue([usuarioDb({ status: false })] as never)
     await expect(loginOperador(entrada)).rejects.toMatchObject({ statusCode: 401 })
   })
 
@@ -101,7 +134,7 @@ describe('loginOperador', () => {
     }))
     mp.securityAuditLog.findMany.mockResolvedValue(falhas as never)
     await expect(loginOperador(entrada)).rejects.toMatchObject({ statusCode: 429 })
-    expect(mp.usuario.findFirst).not.toHaveBeenCalled()
+    expect(mp.usuario.findMany).not.toHaveBeenCalled()
   })
 
   it('falhas de OUTRO e-mail não bloqueiam', async () => {

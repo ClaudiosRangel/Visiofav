@@ -15,7 +15,7 @@ import bcrypt from 'bcryptjs'
 vi.mock('../../lib/prisma', () => ({
   prisma: {
     securityAuditLog: { findMany: vi.fn(), create: vi.fn() },
-    usuario: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    usuario: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     funcionario: { findFirst: vi.fn() },
     usuarioEmpresa: { findUnique: vi.fn() },
     logOperadorCheckout: { create: vi.fn() },
@@ -106,6 +106,7 @@ beforeEach(() => {
   iniciar.mockResolvedValue({ id: ETAPA, status: 'EM_ANDAMENTO' } as never)
   mp.securityAuditLog.findMany.mockResolvedValue([] as never)
   mp.funcionario.findFirst.mockResolvedValue(null as never)
+  mp.usuario.findMany.mockResolvedValue([] as never)
   mp.usuario.findFirst.mockResolvedValue(null as never)
   mp.usuario.findUnique.mockResolvedValue({ status: true } as never)
   mp.perfilOperacional.findFirst.mockResolvedValue({ maquinas: [{ centroProducaoId: MAQUINA.id }], tiposProcesso: [] } as never)
@@ -159,7 +160,7 @@ describe('Modo Terminal (flag desligada): o contrato de sempre', () => {
   })
 
   it('o login do operador não existe para quem não ligou a flag (403) e o token do terminal não serve nele', async () => {
-    mp.usuario.findFirst.mockResolvedValue({ id: 'u1', nome: 'João', senha: HASH, status: true, senhaAlterada: true } as never)
+    mp.usuario.findMany.mockResolvedValue([{ id: 'u1', nome: 'João', email: 'joao@wega.com', senha: HASH, status: true, senhaAlterada: true }] as never)
     mp.funcionario.findFirst.mockResolvedValue({
       id: 'f1', nome: 'João', empresaId: EMPRESA, perfilOperacionalId: 'p1',
       perfilOperacional: { id: 'p1', nome: 'Cortadeira', status: true, setor: 'PCP' },
@@ -180,7 +181,7 @@ describe('Modo Login', () => {
   })
 
   it('fluxo completo: login → /me → iniciar com o operador do token e a máquina do perfil', async () => {
-    mp.usuario.findFirst.mockResolvedValue({ id: 'u1', nome: 'João', senha: HASH, status: true, senhaAlterada: true } as never)
+    mp.usuario.findMany.mockResolvedValue([{ id: 'u1', nome: 'João', email: 'joao@wega.com', senha: HASH, status: true, senhaAlterada: true }] as never)
     mp.funcionario.findFirst.mockResolvedValue({
       id: 'f1', nome: 'João', empresaId: EMPRESA, perfilOperacionalId: 'p1',
       perfilOperacional: { id: 'p1', nome: 'Cortadeira', status: true, setor: 'PCP', configuracao: perfilNoBanco().perfilOperacional.configuracao },
