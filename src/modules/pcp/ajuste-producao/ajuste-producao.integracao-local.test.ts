@@ -476,6 +476,36 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
     expect(await gerarFolhaOpPdf('00000000-0000-4000-8000-000000000000', empresaId)).toBeNull()
   })
 
+  it('emissão com cliente cadastrado (id longo) não estoura o campo de faturamento', async () => {
+    const { emitirOpDoCalculo } = await import('../../orcamento-grafico/orcamento-grafico-op.service')
+    const cli = await prisma.cliente.create({ data: { empresaId, razaoSocial: `Cliente QA ${sufixo}`, cpfCnpj: `QA${sufixo}` } as never })
+    const antesCliente = await prisma.orcamentoGrafico.findUniqueOrThrow({ where: { id: ids.orcamento }, select: { clienteId: true, clienteNome: true } })
+    await prisma.orcamentoGrafico.update({ where: { id: ids.orcamento }, data: { clienteId: cli.id, clienteNome: cli.razaoSocial } })
+    const item3 = await prisma.itemOrcamentoGrafico.create({
+      data: { orcamentoId: ids.orcamento, empresaId, sequencia: 3, tipoEmbalagemId: ids.tipoEmb, medidas: { L: 100, A: 100 }, quantidade: 500, descricao: 'Item com cliente', siglaAcabado: 'X'.repeat(10) } as never,
+    })
+    await prisma.planoCalculoGrafico.create({
+      data: {
+        itemId: item3.id, empresaId, sequencia: 1, nome: 'Capa', suporteId: ids.suporteA, suporteProducaoId: ids.suporteA, gramatura: 350,
+        formatoLarguraMm: 650, formatoAlturaMm: 1225, numCores: 4, maquinaId: ids.centroA,
+        resultadoCalculo: { encaixe: { folhasNecessarias: 100, aproveitamento: 3, layout: { folhaLarguraMm: 650, folhaAlturaMm: 1225 } } },
+      } as never,
+    })
+    await prisma.dadosProgramacaoOp.create({ data: { empresaId, orcamentoItemId: item3.id, dataEntrega: new Date('2027-03-01') } as never })
+    try {
+      const r = await emitirOpDoCalculo(item3.id, {}, usuarioId, empresaId)
+      const op = await prisma.ordemProducao.findUniqueOrThrow({ where: { id: r.op.id } })
+      expect(op.clienteId).toBe(cli.id)
+      expect((op.faturamentoCodCliente ?? '').length).toBeLessThanOrEqual(30)
+    } finally {
+      await prisma.ordemProducao.deleteMany({ where: { orcamentoItemId: item3.id } })
+      await prisma.dadosProgramacaoOp.deleteMany({ where: { orcamentoItemId: item3.id } })
+      await prisma.itemOrcamentoGrafico.delete({ where: { id: item3.id } })
+      await prisma.orcamentoGrafico.update({ where: { id: ids.orcamento }, data: antesCliente })
+      await prisma.cliente.delete({ where: { id: cli.id } })
+    }
+  })
+
   it('OP de outra empresa não é visível', async () => {
     await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, { opId: ids.op })).rejects.toBeInstanceOf(AjusteProducaoError)
   })

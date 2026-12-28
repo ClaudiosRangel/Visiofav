@@ -360,11 +360,14 @@ export async function emitirOpDoCalculo(
   const opReservaFinal = (opcoes.opReserva ?? false) || (dadosOp?.opReserva ?? false)
 
   // 3. Monta o bloco de faturamento (Req 10.6) a partir do orçamento/item.
+  // As colunas de faturamento são curtas (VARCHAR 30): nunca gravar o UUID do cliente/pedido (36 caracteres),
+  // senão a emissão estoura com "valor longo demais" assim que o orçamento tem cliente cadastrado.
+  const pedidoInterno = await numeroDoPedidoDoItem(empresaId, item.id, item.orcamentoId)
   const faturamento = {
-    faturamentoRazaoSocial: item.orcamento.clienteNome ?? null,
-    faturamentoCodCliente: item.orcamento.clienteId ?? null,
-    faturamentoPedidoInterno: item.orcamento.pedidoVendaId ?? null,
-    faturamentoFichaTecnica: item.siglaAcabado ?? null,
+    faturamentoRazaoSocial: item.orcamento.clienteNome ? item.orcamento.clienteNome.slice(0, 200) : null,
+    faturamentoCodCliente: null,
+    faturamentoPedidoInterno: pedidoInterno,
+    faturamentoFichaTecnica: item.siglaAcabado ? item.siglaAcabado.slice(0, 60) : null,
     // Prisma aceita number diretamente em campo Decimal (converte internamente).
     faturamentoQtdPorAcabado: item.conteudoVolume != null ? item.conteudoVolume : null,
   }
@@ -479,6 +482,16 @@ export async function emitirOpDoCalculo(
     op: { id: resultado.opId, numero: resultado.numero, via: resultado.via, revisao: resultado.revisao },
     avisos,
   }
+}
+
+/** Número do pedido/proposta do item (variação de produção usa o pedido de origem). Curto, para caber na coluna. */
+async function numeroDoPedidoDoItem(empresaId: string, itemId: string, orcamentoId: string): Promise<string | null> {
+  const variacao = await prisma.itemVariacaoProducao.findFirst({ where: { empresaId, itemId }, select: { pedidoPropostaId: true } })
+  const pedido = await prisma.pedidoProposta.findFirst({
+    where: variacao ? { id: variacao.pedidoPropostaId, empresaId } : { empresaId, orcamentoGraficoId: orcamentoId },
+    select: { numero: true },
+  })
+  return pedido ? String(pedido.numero).slice(0, 30) : null
 }
 
 // ============================================================================
