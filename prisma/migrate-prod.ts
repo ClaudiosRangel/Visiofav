@@ -6820,6 +6820,18 @@ async function migrarSerieDocumento() {
 
   // Backfill: orçamentos sem série → série padrão da empresa (padrao=true; se não
   // houver padrão marcada, a de nome '').
+  // Orcamentos de producao criados com o numero do orcamento de origem passam para numero negativo proprio.
+  await exec(`
+    UPDATE "orcamento_grafico" o
+       SET "numero" = -(r."rn" + r."base")
+      FROM (
+        SELECT x."id", ROW_NUMBER() OVER (PARTITION BY x."empresa_id" ORDER BY x."criado_em", x."id") AS "rn",
+               COALESCE((SELECT -MIN(y."numero") FROM "orcamento_grafico" y WHERE y."empresa_id" = x."empresa_id" AND y."numero" < 0), 0) AS "base"
+          FROM "orcamento_grafico" x
+         WHERE x."tipo" = 'PRODUCAO' AND x."numero" > 0
+      ) r
+     WHERE o."id" = r."id"
+  `)
   const vinculados = await exec(`
     UPDATE "orcamento_grafico" o
        SET "serie_id" = s."id"
@@ -6829,7 +6841,7 @@ async function migrarSerieDocumento() {
          WHERE "origem" = 'ORCAMENTO' AND ("padrao" = true OR "nome" = '')
          ORDER BY "empresa_id", "padrao" DESC, "ativo" DESC, "criado_em" ASC
       ) s
-     WHERE o."serie_id" IS NULL AND o."empresa_id" = s."empresa_id"
+     WHERE o."serie_id" IS NULL AND o."empresa_id" = s."empresa_id" AND o."numero" > 0
   `)
   console.log(`✅ serie_documento: ${criadas} série(s) padrão criada(s); ${vinculados} orçamento(s) vinculado(s)`)
 

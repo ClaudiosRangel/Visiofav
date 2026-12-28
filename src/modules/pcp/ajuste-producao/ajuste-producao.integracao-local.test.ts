@@ -383,6 +383,8 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
       expect(await snapshotOrcamento()).toBe(snap)
       const orcProd = await prisma.orcamentoGrafico.findUniqueOrThrow({ where: { id: orcProducaoId } })
       expect(orcProd.tipo).toBe('PRODUCAO')
+      expect(orcProd.numero).toBeLessThan(0)
+      expect(orcProd.serieId).toBeNull()
       expect(orcProd.pedidoPropostaId).toBeNull()
       const item = await prisma.itemOrcamentoGrafico.findUniqueOrThrow({ where: { id: v1.itemId }, include: { planos: true } })
       expect(item.quantidade).toBe(1000)

@@ -404,7 +404,7 @@ export async function emitirOpDoCalculo(
           quantidadeExcedente: quantidadeExcedente(quantidade, dadosOp?.excedentePerc ?? null),
           unidadeMedida: 'UN',
           clienteId: item.orcamento.clienteId ?? undefined,
-          referenciaExterna: `${item.orcamento.tipo === 'PRODUCAO' ? 'OGV' : 'OG'}-${item.orcamento.numero}-${item.sequencia}`,
+          referenciaExterna: `${item.orcamento.tipo === 'PRODUCAO' ? 'OGV' : 'OG'}-${Math.abs(item.orcamento.numero)}-${item.sequencia}`,
           observacoes: observacoesOp,
           dataEmissao: new Date(),
           dataEntregaPrevista: dataEntregaDaOp,

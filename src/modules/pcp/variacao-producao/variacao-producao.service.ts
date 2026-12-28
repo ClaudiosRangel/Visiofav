@@ -51,6 +51,16 @@ export function variacaoPrecisaCalcular(v: { quantidadeOrigem: number; criadoEm:
   return item.atualizadoEm.getTime() <= v.criadoEm.getTime() + 500
 }
 
+/** Número do orçamento de produção: negativo e sequencial por empresa (-1, -2...). Fica fora da série comercial. */
+async function proximoNumeroProducao(tx: Prisma.TransactionClient, empresaId: string): Promise<number> {
+  const menor = await tx.orcamentoGrafico.findFirst({
+    where: { empresaId, tipo: TIPO_ORCAMENTO_PRODUCAO },
+    orderBy: { numero: 'asc' },
+    select: { numero: true },
+  })
+  return Math.min(menor?.numero ?? 0, 0) - 1
+}
+
 async function carregarPedido(empresaId: string, pedidoId: string) {
   const pedido = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId, orcamentoConcluidoEm: { not: null } },
@@ -187,7 +197,7 @@ export async function criarVariacao(p: CriarVariacaoParams) {
         const criado = await tx.orcamentoGrafico.create({
           data: {
             empresaId,
-            numero: orcOrigem.numero, // mesmo número do orçamento de origem (sem série: não colide)
+            numero: await proximoNumeroProducao(tx, empresaId), // negativo e próprio: nunca colide com os orçamentos comerciais
             tipo: TIPO_ORCAMENTO_PRODUCAO,
             status: 'PRODUCAO',
             tipoEmbalagemId: orcOrigem.tipoEmbalagemId,
