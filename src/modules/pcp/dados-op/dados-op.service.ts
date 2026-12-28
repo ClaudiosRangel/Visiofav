@@ -2,6 +2,7 @@
  * Dados de programação da OP por item de orçamento (acesso ao banco).
  * empresaId EXPLÍCITO em toda query (o prismaScoped não isola SUPER_ADMIN).
  */
+import { itensDeVariacaoDoPedido } from '../variacao-producao/variacao-producao.service'
 import { normalizarEntregas } from '../../orcamento-grafico/pedido-proposta/entrega-pedido'
 import { prisma } from '../../../lib/prisma'
 import { calcularSaldo } from '../analise-producao/verificacao-estoque.service'
@@ -230,6 +231,10 @@ export interface ItemDoPedido {
   dadosInformados: boolean
   pendencias: string[]
   op: { id: string; numero: number; status: string } | null
+  /** Item derivado so para producao (nao e do orcamento aprovado). */
+  variacao?: boolean
+  /** Variacao com quantidade diferente da origem ainda nao recalculada no editor. */
+  precisaCalcular?: boolean
 }
 
 /** Itens do orçamento do Pedido/Proposta, com a situação dos dados da OP (tela de Pedidos em Andamento). */
@@ -242,6 +247,11 @@ export async function listarItensDoPedido(empresaId: string, pedidoPropostaId: s
     orderBy: { sequencia: 'asc' },
     select: { id: true, sequencia: true, descricao: true, quantidade: true },
   })
+  // Variacoes de producao do pedido (itens derivados, so para producao) entram na mesma lista.
+  const variacoes = await itensDeVariacaoDoPedido(empresaId, pedidoPropostaId)
+  const idsVariacao = new Set(variacoes.map((v) => v.id))
+  const precisaCalcular = new Map(variacoes.map((v) => [v.id, v.precisaCalcular]))
+  itens.push(...variacoes.map((v) => ({ id: v.id, sequencia: v.sequencia, descricao: v.descricao, quantidade: v.quantidade })))
   const ids = itens.map((i) => i.id)
   const [dados, ops] = ids.length
     ? await Promise.all([
@@ -258,6 +268,7 @@ export async function listarItensDoPedido(empresaId: string, pedidoPropostaId: s
       return {
         itemId: i.id, sequencia: i.sequencia, descricao: i.descricao, quantidade: Number(i.quantidade),
         dadosInformados: !!d, pendencias: pendenciasBloqueantes(d), op: opPorItem.get(i.id) ?? null,
+        variacao: idsVariacao.has(i.id), precisaCalcular: precisaCalcular.get(i.id) ?? false,
       }
     }),
   }

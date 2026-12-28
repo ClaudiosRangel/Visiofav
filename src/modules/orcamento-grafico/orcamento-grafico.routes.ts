@@ -3800,7 +3800,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       etapa: z.string().optional(),
     }).parse(request.query)
 
-    const where: any = { empresaId: user.empresaId }
+    const where: any = { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' } }
 
     if (query.status) where.status = query.status
     if (query.clienteId) where.clienteId = query.clienteId
@@ -6173,8 +6173,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const diasAtras = parseInt(query.periodo)
     const dataInicio = new Date(Date.now() - diasAtras * 24 * 60 * 60 * 1000)
 
-    const whereBase = { empresaId: user.empresaId }
-    const wherePeriodo = { empresaId: user.empresaId, criadoEm: { gte: dataInicio } }
+    const whereBase = { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' } }
+    const wherePeriodo = { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' }, criadoEm: { gte: dataInicio } }
 
     // Contagem total e por status
     const [total, convertidos, statusCounts, aprovadosComPreco] = await Promise.all([
@@ -6212,7 +6212,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     // Ranking de clientes por volume (top 10)
     const clientesAprovados = await prisma.orcamentoGrafico.findMany({
-      where: { empresaId: user.empresaId, status: 'APROVADO', precoVenda: { not: null } },
+      where: { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' }, status: 'APROVADO', precoVenda: { not: null } },
       select: { clienteNome: true, clienteId: true, precoVenda: true, margemReal: true },
     })
 

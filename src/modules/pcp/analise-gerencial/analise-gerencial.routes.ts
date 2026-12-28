@@ -166,7 +166,7 @@ export async function analiseGerencialRoutes(app: FastifyInstance) {
     if (!q.success) return reply.status(400).send({ message: 'Parâmetros inválidos (inicio/fim ISO, competencia AAAA-MM)' })
     const { inicio, fim, competencia } = q.data
 
-    const wherePeriodo: Record<string, unknown> = { empresaId: user.empresaId }
+    const wherePeriodo: Record<string, unknown> = { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' } }
     if (inicio || fim) {
       wherePeriodo.criadoEm = {
         ...(inicio ? { gte: new Date(inicio) } : {}),
@@ -270,7 +270,7 @@ export async function analiseGerencialRoutes(app: FastifyInstance) {
     if (!q.success) return reply.status(400).send({ message: 'Parâmetros inválidos (inicio/fim ISO)' })
     const { inicio, fim } = q.data
 
-    const whereOrc: Record<string, unknown> = { empresaId: user.empresaId, pedidoVendaId: { not: null } }
+    const whereOrc: Record<string, unknown> = { empresaId: user.empresaId, tipo: { not: 'PRODUCAO' }, pedidoVendaId: { not: null } }
     if (inicio || fim) {
       whereOrc.criadoEm = { ...(inicio ? { gte: new Date(inicio) } : {}), ...(fim ? { lte: new Date(fim) } : {}) }
     }

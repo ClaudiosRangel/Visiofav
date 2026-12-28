@@ -86,13 +86,15 @@ async function copiarUmaVez(
   itemId: string,
   empresaId: string,
   usuarioId: string | null = null,
+  /** Orçamento de onde o item sai (padrão: o mesmo do destino). Usado pelas variações de produção. */
+  origemOrcamentoId: string = orcamentoId,
 ): Promise<CopiarItemRespostaDTO> {
   const orc = await tx.orcamentoGrafico.findFirst({ where: { id: orcamentoId, empresaId }, select: { id: true } })
   if (!orc) throw naoEncontrado()
 
   // select explícito (sem o binário de encaixe).
   const o = await tx.itemOrcamentoGrafico.findFirst({
-    where: { id: itemId, orcamentoId, empresaId },
+    where: { id: itemId, orcamentoId: origemOrcamentoId, empresaId },
     select: ITEM_SELECT_HIDRATACAO,
   })
   if (!o) throw naoEncontrado()
@@ -125,7 +127,7 @@ async function copiarUmaVez(
   // (número = max+1 da empresa, mesmo lock do calculo-copia.service) na MESMA transação.
   // Falha aqui reverte item, planos e o número consumido.
   const proprio = await tx.itemOrcamentoGrafico.findFirst({
-    where: { id: itemId, orcamentoId, empresaId },
+    where: { id: itemId, orcamentoId: origemOrcamentoId, empresaId },
     select: { calculoGraficoId: true },
   })
   let calculoNovoId: string | null = null
@@ -282,6 +284,18 @@ async function copiarUmaVez(
   await reconsolidar(tx, orcamentoId, empresaId)
 
   return { itemId: criado.id, sequencia, planosCopiados: planos.length }
+}
+
+/** Copia um item (sem recálculo) para OUTRO orçamento, dentro da transação recebida. */
+export async function copiarItemEntreOrcamentos(
+  tx: Prisma.TransactionClient,
+  destinoOrcamentoId: string,
+  origemOrcamentoId: string,
+  itemId: string,
+  empresaId: string,
+  usuarioId: string | null = null,
+): Promise<CopiarItemRespostaDTO> {
+  return copiarUmaVez(tx, destinoOrcamentoId, itemId, empresaId, usuarioId, origemOrcamentoId)
 }
 
 function ehColisaoUnica(err: unknown): boolean {

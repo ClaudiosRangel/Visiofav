@@ -147,6 +147,26 @@ async function carregarContexto(empresaId: string, pedidos: LinhaPedido[]): Prom
     )
   }
 
+  // OPs das variacoes de producao (itens derivados) continuam amarradas ao pedido de origem.
+  const variacoes = pedidoIds.length
+    ? await prisma.itemVariacaoProducao.findMany({ where: { empresaId, pedidoPropostaId: { in: pedidoIds } }, select: { pedidoPropostaId: true, itemId: true } })
+    : []
+  if (variacoes.length) {
+    const extras = await prisma.ordemProducao.findMany({
+      where: { empresaId, orcamentoItemId: { in: variacoes.map((v) => v.itemId) }, status: { not: 'CANCELADA' } },
+      select: { id: true, numero: true, status: true, orcamentoItemId: true },
+      orderBy: { numero: 'asc' },
+    })
+    for (const op of extras) {
+      const v = variacoes.find((x) => x.itemId === op.orcamentoItemId)
+      const orcId = v ? pedidos.find((p) => p.id === v.pedidoPropostaId)?.orcamentoGraficoId : null
+      if (!orcId) continue
+      const lista = opsPorOrc.get(orcId) ?? []
+      if (!lista.some((o) => o.id === op.id)) lista.push({ id: op.id, numero: op.numero, status: op.status })
+      opsPorOrc.set(orcId, lista)
+    }
+  }
+
   return {
     linkPendente: new Set(links.map((l) => l.pedidoPropostaId)),
     orcamentos: new Map(

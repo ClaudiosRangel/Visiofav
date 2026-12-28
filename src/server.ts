@@ -188,6 +188,7 @@ import { configuracaoPcpRoutes } from './modules/pcp/configuracao-pcp.routes'
 import { perfilOperacionalRoutes } from './modules/pcp/perfil-operacional/perfil-operacional.routes'
 import { pedidosAndamentoRoutes } from './modules/pcp/pedidos-andamento/pedidos-andamento.routes'
 import { ajusteProducaoRoutes } from './modules/pcp/ajuste-producao/ajuste-producao.routes'
+import { variacaoProducaoRoutes } from './modules/pcp/variacao-producao/variacao-producao.routes'
 import { permissoesPcpRoutes } from './modules/pcp/permissoes-pcp.routes'
 import { calculoConsumoGraficoRoutes } from './modules/pcp/calculo-consumo-grafico.routes'
 import { agenteApiKeyRoutes } from './modules/pcp/importador-calcgraf/agente-api-key.routes'
@@ -559,6 +560,7 @@ await app.register(dispositivoRoutes, { prefix: '/api/pcp/dispositivos' })
 await app.register(perfilOperacionalRoutes, { prefix: '/api/pcp/perfis-operacionais' })
   await app.register(pedidosAndamentoRoutes, { prefix: '/api/pcp/pedidos-andamento' })
   await app.register(ajusteProducaoRoutes, { prefix: '/api/pcp/pedidos-andamento' })
+  await app.register(variacaoProducaoRoutes, { prefix: '/api/pcp/pedidos-andamento' })
   // permissoesPcpRoutes agora embutido dentro de configuracaoPcpRoutes
   await app.register(calculoConsumoGraficoRoutes, { prefix: '/api/pcp' })
   await app.register(etapaOperacionalRoutes, { prefix: '/api/pcp' })

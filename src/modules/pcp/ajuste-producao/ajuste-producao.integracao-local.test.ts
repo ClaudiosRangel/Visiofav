@@ -366,6 +366,84 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
     }
   })
 
+  it('variação de produção: cópia do item sem tocar no orçamento, com OP própria amarrada ao pedido', async () => {
+    const V = await import('../variacao-producao/variacao-producao.service')
+    const { emitirOpDoCalculo } = await import('../../orcamento-grafico/orcamento-grafico-op.service')
+    const { detalharPedidoEmAndamento } = await import('../pedidos-andamento/pedidos-andamento.service')
+    const snap = await snapshotOrcamento()
+    const orcAntes = await prisma.orcamentoGrafico.findUniqueOrThrow({ where: { id: ids.orcamento }, select: { valorTotalConsolidado: true, custoProducaoConsolidado: true } })
+    const criadas: string[] = []
+    let orcProducaoId = ''
+    try {
+      // 1) cria a variação: outra quantidade e outro código de acabado
+      const v1 = await V.criarVariacao({ empresaId, usuarioId, pedidoId: ids.pedido, itemOrigemId: ids.item, quantidade: 1000, siglaAcabado: 'ACAB-QA-1' })
+      criadas.push(v1.itemId)
+      orcProducaoId = v1.orcamentoProducaoId
+      expect(v1.precisaCalcular).toBe(true)
+      expect(await snapshotOrcamento()).toBe(snap)
+      const orcProd = await prisma.orcamentoGrafico.findUniqueOrThrow({ where: { id: orcProducaoId } })
+      expect(orcProd.tipo).toBe('PRODUCAO')
+      expect(orcProd.pedidoPropostaId).toBeNull()
+      const item = await prisma.itemOrcamentoGrafico.findUniqueOrThrow({ where: { id: v1.itemId }, include: { planos: true } })
+      expect(item.quantidade).toBe(1000)
+      expect(item.siglaAcabado).toBe('ACAB-QA-1')
+      expect(item.planos.length).toBe(1)
+
+      // 2) a OP só sai depois de recalcular (quantidade diferente)
+      await expect(V.exigirVariacaoCalculada(empresaId, v1.itemId)).rejects.toMatchObject({ code: 'VARIACAO_PRECISA_CALCULAR' })
+      await new Promise((r) => setTimeout(r, 700))
+      await prisma.itemOrcamentoGrafico.update({ where: { id: v1.itemId }, data: { descricao: 'Rótulo QA variação (recalculada)' } })
+      await expect(V.exigirVariacaoCalculada(empresaId, v1.itemId)).resolves.toBeUndefined()
+
+      // 3) variação a partir de outra variação
+      const v2 = await V.criarVariacao({ empresaId, usuarioId, pedidoId: ids.pedido, itemOrigemId: v1.itemId, quantidade: 1000, siglaAcabado: 'ACAB-QA-2' })
+      criadas.push(v2.itemId)
+      expect(v2.orcamentoProducaoId).toBe(orcProducaoId)
+      expect(v2.precisaCalcular).toBe(false)
+
+      // 4) comparação com a origem
+      const comp = await V.compararVariacao(empresaId, ids.pedido, v1.itemId)
+      expect(comp.find((c) => c.campo === 'quantidade')).toMatchObject({ origem: '4.000', variacao: '1.000', diferente: true })
+
+      // 5) gera a OP da variação: continua amarrada ao pedido de origem
+      await prisma.dadosProgramacaoOp.create({ data: { empresaId, orcamentoItemId: v1.itemId, dataEntrega: new Date('2027-03-01') } as never })
+      const emitida = await emitirOpDoCalculo(v1.itemId, {}, usuarioId, empresaId)
+      const op = await prisma.ordemProducao.findUniqueOrThrow({ where: { id: emitida.op.id } })
+      expect(op.referenciaExterna).toMatch(/^OGV-/)
+      expect(Number(op.quantidade)).toBe(1000)
+      const lista = await V.listarVariacoes(empresaId, ids.pedido)
+      expect(lista.variacoes.length).toBe(2)
+      expect(lista.variacoes.find((x) => x.itemId === v1.itemId)?.op?.id).toBe(emitida.op.id)
+      const det = await detalharPedidoEmAndamento(empresaId, ids.pedido)
+      expect(det.ops.map((o) => o.id)).toContain(emitida.op.id)
+
+      // 6) a variação aparece na lista de itens do pedido e pode ser ajustada
+      const { listarItensDoPedido } = await import('../dados-op/dados-op.service')
+      const itens = await listarItensDoPedido(empresaId, ids.pedido)
+      expect(itens.itens.filter((i) => i.variacao).length).toBe(2)
+      const visao = await obterVisaoProducao(empresaId, ids.pedido, { itemId: v1.itemId })
+      expect(visao.itens.filter((i) => i.variacao).length).toBe(2)
+      expect(visao.op?.id).toBe(emitida.op.id)
+
+      // 7) exclusão: com OP não pode; sem OP pode
+      await expect(V.excluirVariacao(empresaId, ids.pedido, v1.itemId)).rejects.toMatchObject({ code: 'VARIACAO_COM_OP' })
+      await V.excluirVariacao(empresaId, ids.pedido, v2.itemId)
+      criadas.pop()
+
+      // o orçamento aprovado segue idêntico
+      expect(await snapshotOrcamento()).toBe(snap)
+      const orcDepois = await prisma.orcamentoGrafico.findUniqueOrThrow({ where: { id: ids.orcamento }, select: { valorTotalConsolidado: true, custoProducaoConsolidado: true } })
+      expect(JSON.stringify(orcDepois)).toBe(JSON.stringify(orcAntes))
+    } finally {
+      await prisma.ajusteProducaoOp.deleteMany({ where: { itemOrcamentoId: { in: criadas } } })
+      await prisma.ordemProducao.deleteMany({ where: { orcamentoItemId: { in: criadas } } })
+      await prisma.dadosProgramacaoOp.deleteMany({ where: { orcamentoItemId: { in: criadas } } })
+      await prisma.itemVariacaoProducao.deleteMany({ where: { pedidoPropostaId: ids.pedido } })
+      await prisma.itemOrcamentoGrafico.deleteMany({ where: { id: { in: criadas } } })
+      if (orcProducaoId) await prisma.orcamentoGrafico.deleteMany({ where: { id: orcProducaoId } })
+    }
+  })
+
   it('OP de outra empresa não é visível', async () => {
     await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, { opId: ids.op })).rejects.toBeInstanceOf(AjusteProducaoError)
   })

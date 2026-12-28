@@ -47,7 +47,7 @@ export class AjusteProducaoError extends Error {
   }
 }
 
-export type AcaoAjuste = 'ajustar-producao' | 'reverter-producao' | 'autorizar-falta-estoque'
+export type AcaoAjuste = 'ajustar-producao' | 'reverter-producao' | 'autorizar-falta-estoque' | 'gerenciar-variacao'
 const MENU = 'pedidos-andamento'
 
 /**
@@ -104,11 +104,22 @@ async function carregarContexto(empresaId: string, pedidoId: string, sel: Seleca
   if (!pedido) throw new AjusteProducaoError(404, 'Pedido não encontrado entre os pedidos em andamento.', 'NAO_ENCONTRADO')
   if (!pedido.orcamentoGraficoId) throw new AjusteProducaoError(409, 'Pedido sem orçamento vinculado.', 'SEM_ORCAMENTO')
 
-  const itensLista = await prisma.itemOrcamentoGrafico.findMany({
+  const itensOrc = await prisma.itemOrcamentoGrafico.findMany({
     where: { empresaId, orcamentoId: pedido.orcamentoGraficoId },
     select: { id: true, sequencia: true, descricao: true },
     orderBy: { sequencia: 'asc' },
   })
+  // Variacoes de producao (itens derivados) tambem podem ser ajustadas.
+  const variacoesRows = await prisma.itemVariacaoProducao.findMany({ where: { empresaId, pedidoPropostaId: pedido.id }, select: { itemId: true } })
+  const itensVar = variacoesRows.length
+    ? await prisma.itemOrcamentoGrafico.findMany({
+        where: { empresaId, id: { in: variacoesRows.map((v) => v.itemId) } },
+        select: { id: true, sequencia: true, descricao: true },
+        orderBy: { sequencia: 'asc' },
+      })
+    : []
+  const idsVariacao = new Set(itensVar.map((i) => i.id))
+  const itensLista = [...itensOrc, ...itensVar]
   if (!itensLista.length) throw new AjusteProducaoError(409, 'O orçamento do pedido não tem itens.', 'SEM_ITEM')
   const ops = await prisma.ordemProducao.findMany({
     where: { empresaId, status: { not: 'CANCELADA' }, orcamentoItemId: { in: itensLista.map((i) => i.id) } },
@@ -138,6 +149,7 @@ async function carregarContexto(empresaId: string, pedidoId: string, sel: Seleca
     id: i.id,
     sequencia: i.sequencia,
     descricao: i.descricao,
+    variacao: idsVariacao.has(i.id),
     opNumero: ops.find((o) => o.orcamentoItemId === i.id)?.numero ?? null,
   }))
   return { empresaId, pedido, itens, op, item, ativos }

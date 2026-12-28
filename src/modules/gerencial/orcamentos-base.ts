@@ -54,6 +54,7 @@ export async function carregarOrcamentos(empresaId: string, periodo: Periodo, st
   const linhas = await prisma.orcamentoGrafico.findMany({
     where: {
       empresaId,
+      tipo: { not: 'PRODUCAO' },
       criadoEm: { gte: periodo.inicio, lte: periodo.fim },
       ...(statusIn ? { status: { in: statusIn } } : {}),
     },

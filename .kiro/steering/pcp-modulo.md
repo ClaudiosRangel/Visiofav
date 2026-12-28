@@ -1752,3 +1752,27 @@ ao processo do momento SEM alterar o orçamento aprovado.
 - **Testes**: motor (16) e integração real `ajuste-producao.integracao-local.test.ts` (13; `INTEGRACAO_LOCAL=1`, Postgres local).
 - **Tela**: PCP > Pedidos em Andamento > abrir o pedido > aba "Ajuste de produção" (`AjusteProducaoPanel.tsx`): orçado × produção por campo, simular, aplicar, falta de estoque com senha de supervisor, voltar ao orçado (campo e OP inteira) e histórico.\r\n- **Pendente**: reservas de produção ativas só geram aviso; troca de máquina não recalcula
   tempo (o tempo é informado); pontos de emissão/impressão da OP (o usuário informará após o ok desta fase).
+
+---
+
+## 23. Variações de produção (Pedidos em Andamento) — 28/12/2026
+
+Spec `.kiro/specs/pcp-variacao-producao/`. O operador cria novos cálculos derivados do item aprovado (outra quantidade, outro código de acabado),
+cada um com a sua OP, sem tocar no orçamento (como o "Gerado a partir do cálculo" do Calcgraf; confirmado na base restaurada: orçamento 4477,
+cálculos 13484 -> 13514 -> 13519... em cadeia, cada um com OP própria).
+
+- **Modelo**: a variação é um `ItemOrcamentoGrafico` copiado (planos, folhas, atividades, seleções) para um **orçamento de produção** escondido do
+  Comercial (`orcamento_grafico.tipo = 'PRODUCAO'`, `status = 'PRODUCAO'`, sem série nem pedido/proposta, mesmo número do orçamento de origem). Tabela
+  `item_variacao_producao` amarra ao pedido (`pedido_proposta_id`), ao item de origem e à quantidade de origem. O editor e a emissão da OP funcionam
+  sem mudança (referência da OP: `OGV-<número>-<seq>`).
+- **REGRA**: toda consulta COMERCIAL de `orcamentoGrafico` sem lista de ids/status precisa de `tipo: { not: 'PRODUCAO' }` (lista de orçamentos, funil,
+  `gerencial/orcamentos-base`, `analise-gerencial`). Ao criar uma consulta nova assim, repetir o filtro.
+- **Recalcular**: variação com quantidade diferente da origem só gera OP depois de recalculada e salva no editor (409 `VARIACAO_PRECISA_CALCULAR`).
+- **Amarração**: `pedidos-andamento` inclui as OPs das variações na situação do pedido; `/pcp/dados-op/pedido/:id/itens` lista as variações
+  (`variacao`, `precisaCalcular`); o ajuste de produção também vale sobre elas.
+- **Rotas** (`/api/pcp/pedidos-andamento/:id/variacoes`): GET, POST, GET `/:itemId/comparar`, DELETE `/:itemId` (só sem OP). Ação `gerenciar-variacao`
+  no menu `pedidos-andamento` (negada por padrão, ADMIN passa).
+- **Tela**: PCP > Pedidos em Andamento > pedido > aba "Variações" (criar a partir do item ou de outra variação, abrir no editor, comparar, excluir).
+  A OP sai pela aba "Gerar OP".
+- **Pendente**: tela do Gerencial para variações (custo x orçado) e tratamento de "produção x orçado" com variações; acesso do operador de PCP às
+  telas do editor do orçamento depende do módulo do usuário.

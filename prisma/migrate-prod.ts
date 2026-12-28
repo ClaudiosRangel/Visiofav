@@ -6493,6 +6493,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarMatrizFaca()
   await migrarPerfilOperacional()
   await migrarAjusteProducaoOp()
+  await migrarVariacaoProducao()
 }
 
 /**
@@ -7966,4 +7967,26 @@ async function migrarAjusteProducaoOp() {
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "log_ajuste_producao_op_empresa_pedido_idx" ON "log_ajuste_producao_op"("empresa_id","pedido_proposta_id","criado_em")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "log_ajuste_producao_op_op_idx" ON "log_ajuste_producao_op"("ordem_producao_id")`)
   console.log('OK Ajuste de producao da OP (PCP)')
+}
+
+/**
+ * PCP - Variacao de producao (spec pcp-variacao-producao). Aditivo e idempotente.
+ */
+async function migrarVariacaoProducao() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "item_variacao_producao" (
+    "id" TEXT NOT NULL,
+    "empresa_id" TEXT NOT NULL,
+    "pedido_proposta_id" TEXT NOT NULL,
+    "orcamento_producao_id" TEXT NOT NULL,
+    "item_id" TEXT NOT NULL,
+    "item_origem_id" TEXT NOT NULL,
+    "quantidade_origem" INTEGER NOT NULL,
+    "observacao" TEXT,
+    "criado_por_id" TEXT NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "item_variacao_producao_pkey" PRIMARY KEY ("id")
+  )`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "item_variacao_producao_item_id_key" ON "item_variacao_producao"("item_id")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "item_variacao_producao_empresa_pedido_idx" ON "item_variacao_producao"("empresa_id","pedido_proposta_id")`)
+  console.log('OK Variacao de producao (PCP)')
 }

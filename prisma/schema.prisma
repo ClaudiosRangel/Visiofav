@@ -9464,3 +9464,21 @@ model LogAjusteProducaoOp {
   @@index([ordemProducaoId])
   @@map("log_ajuste_producao_op")
 }
+
+// PCP - Variacao de producao (spec pcp-variacao-producao): item novo, derivado do item aprovado, so para producao.
+// Mora num orcamento de producao escondido do Comercial (orcamento_grafico.tipo = 'PRODUCAO').
+model ItemVariacaoProducao {
+  id                  String   @id @default(uuid())
+  empresaId           String   @map("empresa_id")
+  pedidoPropostaId    String   @map("pedido_proposta_id")
+  orcamentoProducaoId String   @map("orcamento_producao_id")
+  itemId              String   @unique @map("item_id")
+  itemOrigemId        String   @map("item_origem_id")
+  quantidadeOrigem    Int      @map("quantidade_origem")
+  observacao          String?  @db.Text
+  criadoPorId         String   @map("criado_por_id")
+  criadoEm            DateTime @default(now()) @map("criado_em")
+
+  @@index([empresaId, pedidoPropostaId])
+  @@map("item_variacao_producao")
+}

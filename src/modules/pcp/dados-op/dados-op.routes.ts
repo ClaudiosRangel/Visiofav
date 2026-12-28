@@ -11,6 +11,7 @@
  *  POST /item/:itemId/gerar-op     (salva, se vierem dados) e emite a OP do item
  *  GET  /pedido/:pedidoId/itens    itens do orçamento do pedido, com a situação dos dados da OP
  */
+import { exigirVariacaoCalculada, VariacaoProducaoError } from '../variacao-producao/variacao-producao.service'
 import { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { authenticate } from '../../../middleware/authenticate'
@@ -25,6 +26,7 @@ type Usuario = { id: string; empresaId: string; perfil?: string }
 function tratarErro(err: unknown, reply: FastifyReply) {
   if (err instanceof DadosOpError) return reply.status(err.statusCode).send({ message: err.message, code: err.code, erros: err.erros })
   if (err instanceof EmissaoOpError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+  if (err instanceof VariacaoProducaoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
   if (err instanceof z.ZodError) return reply.status(400).send({ message: 'Dados inválidos.', code: 'DADOS_INVALIDOS' })
   throw err
 }
@@ -96,6 +98,7 @@ export async function dadosOpRoutes(app: FastifyInstance) {
       const { itemId } = idItem.parse(request.params)
       if (!(await podeEscrever(user))) return reply.status(403).send({ message: 'Sem permissão para gerar a OP.', code: 'PERMISSAO_NEGADA' })
       const body = z.object({ dados: dadosSchema.optional(), opReserva: z.boolean().optional() }).parse(request.body ?? {})
+      await exigirVariacaoCalculada(user.empresaId, itemId)
       if (body.dados) await salvarDadosOp(user.empresaId, itemId, user.id, body.dados)
       const r = await emitirOpDoCalculo(itemId, { opReserva: body.opReserva }, user.id, user.empresaId)
       return reply.status(201).send({ op: r.op, avisos: r.avisos })
