@@ -3,8 +3,13 @@
  *  - pedido_proposta (+ anexos, logs, etapas de Pré-Impressão e links de aprovação de arte, por CASCADE);
  *  - solicitacao_orcamento_rep (Portal do Representante);
  *  - orcamento_grafico (+ itens, planos, tiragens e histórico de troca de suporte, por CASCADE).
- * NÃO toca: calculo_grafico (Biblioteca de Cálculos), clientes, produtos (nem fichas/dimensões),
- * cadastros do orçamento, pedidos de venda e OPs.
+ * Também limpa: variações de produção (item_variacao_producao), ajustes de produção (ajuste_producao_op e seu log) e os
+ *   Dados da OP dos itens (dados_programacao_op). Os orçamentos de produção das variações saem junto com orcamento_grafico.
+ * NUNCA apaga OPs: nem as importadas de PDF, nem as da Programação, nem as emitidas do orçamento. O script confere que a
+ *   quantidade de OPs é a mesma antes e depois, e desfaz tudo se mudar. OP emitida do orçamento que ficar sem o item continua
+ *   existindo (a folha dela volta ao layout simples); para remover uma OP de teste, use a exclusão pela tela de OPs.
+ * NÃO toca: calculo_grafico (Biblioteca de Cálculos; as cópias criadas por variações ficam lá), clientes, produtos (nem
+ *   fichas/dimensões), cadastros do orçamento e pedidos de venda.
  *
  * Segurança: sem --apply só conta (transação somente leitura). Com --apply grava antes um backup JSON de
  * todas as linhas afetadas em cartoon/backups/ (pasta fora do git) e apaga numa transação única, conferindo
@@ -39,11 +44,17 @@ const TABELAS = [
   ['folha_calculo_grafico', `SELECT f.* FROM folha_calculo_grafico f JOIN item_orcamento_grafico i ON i.id=f.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
   ['atividade_folha_grafico', `SELECT a.* FROM atividade_folha_grafico a JOIN item_orcamento_grafico i ON i.id=a.item_id JOIN orcamento_grafico o ON o.id=i.orcamento_id WHERE o.empresa_id=$1`],
   // Sem FK: apagados explicitamente.
+  ['item_variacao_producao', `SELECT * FROM item_variacao_producao WHERE empresa_id=$1`],
+  ['ajuste_producao_op', `SELECT * FROM ajuste_producao_op WHERE empresa_id=$1`],
+  ['log_ajuste_producao_op', `SELECT * FROM log_ajuste_producao_op WHERE empresa_id=$1`],
+  ['dados_programacao_op', `SELECT * FROM dados_programacao_op WHERE empresa_id=$1`],
   ['orcamento_grafico_agente', `SELECT * FROM orcamento_grafico_agente WHERE empresa_id=$1`],
   ['log_valor_orcamento_grafico', `SELECT l.* FROM log_valor_orcamento_grafico l JOIN orcamento_grafico o ON o.id=l.orcamento_id WHERE o.empresa_id=$1`],
 ]
 
-const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
+// Banco local (teste) não tem SSL; Neon/produção exige.
+const ehLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(url)
+const c = new pg.Client({ connectionString: url, ssl: ehLocal ? false : { rejectUnauthorized: false } })
 await c.connect()
 try {
   const emp = await c.query(`SELECT razao_social FROM empresa WHERE id=$1`, [empresaId])
@@ -52,6 +63,19 @@ try {
 
   await c.query(APPLY ? 'BEGIN' : 'BEGIN READ ONLY')
   const dados = {}
+  const contarOps = async () => {
+    const r = await c.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE origem_importacao = 'PDF_GPRINT')::int AS pdf,
+              COUNT(*) FILTER (WHERE orcamento_item_id IS NOT NULL)::int AS do_orcamento,
+              COUNT(*) FILTER (WHERE status IN ('PROGRAMADA','LIBERADA','EM_PRODUCAO'))::int AS na_programacao
+         FROM ordem_producao WHERE empresa_id=$1`,
+      [empresaId],
+    )
+    return r.rows[0]
+  }
+  const opsAntes = await contarOps()
+  console.log(`  OPs (NAO serao apagadas): total ${opsAntes.total}, importadas de PDF ${opsAntes.pdf}, emitidas do orcamento ${opsAntes.do_orcamento}, na programacao ${opsAntes.na_programacao}`)
   for (const [t, sql] of TABELAS) {
     dados[t] = (await c.query(sql, [empresaId])).rows
     console.log(`  ${t.padEnd(32)} ${dados[t].length}`)
@@ -71,6 +95,10 @@ try {
   // Referências cruzadas sem FK entre as três raízes: soltar antes de apagar.
   await c.query(`UPDATE pedido_proposta SET orcamento_grafico_id=NULL, pre_calculo_orcamento_id=NULL WHERE empresa_id=$1`, [empresaId])
   await c.query(`UPDATE orcamento_grafico SET pedido_proposta_id=NULL WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM item_variacao_producao WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM log_ajuste_producao_op WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM ajuste_producao_op WHERE empresa_id=$1`, [empresaId])
+  await c.query(`DELETE FROM dados_programacao_op WHERE empresa_id=$1`, [empresaId])
   const r1 = await c.query(`DELETE FROM solicitacao_orcamento_rep WHERE empresa_id=$1`, [empresaId])
   const r2 = await c.query(`DELETE FROM pedido_proposta WHERE empresa_id=$1`, [empresaId])
   await c.query(`DELETE FROM orcamento_grafico_agente WHERE empresa_id=$1`, [empresaId])
@@ -78,6 +106,11 @@ try {
   const r3 = await c.query(`DELETE FROM orcamento_grafico WHERE empresa_id=$1`, [empresaId])
   console.log(`Apagados: solicitações ${r1.rowCount}, pedidos/propostas ${r2.rowCount}, orçamentos ${r3.rowCount}`)
 
+  const opsDepois = await contarOps()
+  if (JSON.stringify(opsDepois) !== JSON.stringify(opsAntes)) {
+    throw new Error(`As OPs mudaram (${JSON.stringify(opsAntes)} -> ${JSON.stringify(opsDepois)}); transacao desfeita`)
+  }
+  console.log(`OPs preservadas: ${opsDepois.total}`)
   for (const [t, sql] of TABELAS) {
     const n = (await c.query(sql, [empresaId])).rowCount
     if (n !== 0) throw new Error(`Sobrou ${n} em ${t}; transação desfeita`)
