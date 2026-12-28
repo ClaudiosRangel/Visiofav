@@ -748,7 +748,7 @@ function justificativaValida(texto: string | undefined | null, obrigatoria: bool
 }
 
 async function garantirAtivo(empresaId: string): Promise<void> {
-  if (!(await parametroBool(empresaId, 'pcp.ajusteProducao.ativo', true))) {
+  if (!(await parametroBool(empresaId, 'pcp.ajusteProducaoAtivo', true))) {
     throw new AjusteProducaoError(403, 'O ajuste de produção está desativado para esta empresa.', 'AJUSTE_DESATIVADO')
   }
 }
@@ -772,7 +772,7 @@ export async function ajustarProducao(params: {
   const { empresaId, usuarioId, pedidoId, opId, alteracoes } = params
   await garantirAtivo(empresaId)
   if (!alteracoes.length) throw new AjusteProducaoError(400, 'Nenhuma alteração informada.', 'SEM_ALTERACOES')
-  const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducao.justificativaObrigatoria', true)
+  const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducaoJustificativa', true)
   const justificativa = justificativaValida(params.justificativa, obrigatoria && !params.simular)
   const ctx = await carregarContexto(empresaId, pedidoId, opId)
   const temPlanos = ctx.item.planos.length > 0
@@ -832,7 +832,7 @@ export async function reverterAjuste(params: {
 }): Promise<ResultadoAjuste> {
   const { empresaId, usuarioId, pedidoId, opId } = params
   await garantirAtivo(empresaId)
-  const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducao.justificativaObrigatoria', true)
+  const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducaoJustificativa', true)
   const justificativa = justificativaValida(params.justificativa, obrigatoria && !params.simular)
   const ctx = await carregarContexto(empresaId, pedidoId, opId)
   if (!ctx.ativos.length) throw new AjusteProducaoError(409, 'Esta OP não tem ajustes ativos.', 'SEM_AJUSTES')

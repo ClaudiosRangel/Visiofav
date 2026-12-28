@@ -1741,10 +1741,10 @@ ao processo do momento SEM alterar o orçamento aprovado.
   `{email, senha}` de supervisor (`validarCredenciaisSupervisor`) que tenha a ação `autorizar-falta-estoque`.
 - **Permissões** (menu `pedidos-andamento`): `ajustar-producao`, `reverter-producao`, `autorizar-falta-estoque`. NEGADAS por padrão
   (diferente das ações antigas, liberadas com menu não configurado); ADMIN/SUPER_ADMIN passam. Parâmetros por empresa em `Parametro`:
-  `pcp.ajusteProducao.ativo` (padrão true) e `pcp.ajusteProducao.justificativaObrigatoria` (padrão true).
+  `pcp.ajusteProducaoAtivo` e `pcp.ajusteProducaoJustificativa` (padrão true; liga/desliga em PCP > Configuração, card "Ajuste de Produção da OP").
 - **Rotas** (`/api/pcp/pedidos-andamento/:id/producao`): `GET /` (orçado × produção), `GET /historico`, `POST /simular`, `POST /aplicar`,
   `POST /reverter` (por ajuste), `POST /reverter-tudo`. `opId` obrigatório quando o pedido tem mais de uma OP. Só OP emitida do orçamento
   (`orcamentoItemId`) e fora de CONCLUIDA/CANCELADA. `PUT /:id/ficha` agora grava antes/depois (orçado × utilizado) no log.
 - **Testes**: motor (16) e integração real `ajuste-producao.integracao-local.test.ts` (13; `INTEGRACAO_LOCAL=1`, Postgres local).
-- **Pendente**: telas do ERP em "modo produção" (front); reservas de produção ativas só geram aviso; troca de máquina não recalcula
+- **Tela**: PCP > Pedidos em Andamento > abrir o pedido > aba "Ajuste de produção" (`AjusteProducaoPanel.tsx`): orçado × produção por campo, simular, aplicar, falta de estoque com senha de supervisor, voltar ao orçado (campo e OP inteira) e histórico.\r\n- **Pendente**: reservas de produção ativas só geram aviso; troca de máquina não recalcula
   tempo (o tempo é informado); pontos de emissão/impressão da OP (o usuário informará após o ok desta fase).

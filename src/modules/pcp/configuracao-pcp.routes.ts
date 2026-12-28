@@ -31,6 +31,9 @@ const FLAGS_PCP = [
   // Checkout em Modo Login (operador entra com a própria conta; perfil operacional define o escopo).
   // Desligada = Modo Terminal atual (supervisor + PIN). Ver spec checkout-perfil-operacional.
   'pcp.checkoutModoLogin',
+  // Ajuste de producao da OP (Pedidos em Andamento). Padrao: ligados.
+  'pcp.ajusteProducaoAtivo',
+  'pcp.ajusteProducaoJustificativa',
 ] as const
 
 const patchConfigSchema = z.object({
@@ -44,6 +47,8 @@ const patchConfigSchema = z.object({
   usaCoresStatusProgramacao: z.boolean().optional(),
   integracaoWmsAutomatica: z.boolean().optional(),
   checkoutModoLogin: z.boolean().optional(),
+  ajusteProducaoAtivo: z.boolean().optional(),
+  ajusteProducaoJustificativa: z.boolean().optional(),
 })
 
 /**
@@ -108,6 +113,8 @@ export async function configuracaoPcpRoutes(app: FastifyInstance) {
       integracaoWmsAutomatica: true,
       // Default FALSE: sem ligar, o Checkout segue exatamente no Modo Terminal de hoje.
       checkoutModoLogin: false,
+      ajusteProducaoAtivo: true,
+      ajusteProducaoJustificativa: true,
     }
 
     for (const param of parametros) {

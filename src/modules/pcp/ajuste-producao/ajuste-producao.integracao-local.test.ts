@@ -294,6 +294,22 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
     expect(hist.filter((h) => h.acao === 'REVERTER_TUDO').length).toBeGreaterThan(0)
   })
 
+  it('parâmetros da empresa: justificativa opcional e ajuste desligado', async () => {
+    const chaveJ = 'pcp.ajusteProducaoJustificativa'
+    const chaveA = 'pcp.ajusteProducaoAtivo'
+    const alteracoes = [{ escopo: 'PLANO' as const, alvoId: ids.plano, campo: 'tinta:Pantone 01', valor: 2 }]
+    try {
+      await prisma.parametro.upsert({ where: { empresaId_chave: { empresaId, chave: chaveJ } }, create: { empresaId, chave: chaveJ, valor: 'false' }, update: { valor: 'false' } })
+      const r = await ajustarProducao({ ...base(), alteracoes })
+      expect(r.simulado).toBe(false)
+      await reverterAjuste({ ...base(), tudo: true })
+      await prisma.parametro.upsert({ where: { empresaId_chave: { empresaId, chave: chaveA } }, create: { empresaId, chave: chaveA, valor: 'false' }, update: { valor: 'false' } })
+      await expect(ajustarProducao({ ...base(), alteracoes, justificativa: 'Teste desligado' })).rejects.toMatchObject({ code: 'AJUSTE_DESATIVADO' })
+    } finally {
+      await prisma.parametro.deleteMany({ where: { empresaId, chave: { in: [chaveJ, chaveA] } } })
+    }
+  })
+
   it('OP de outra empresa não é visível', async () => {
     await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, ids.op)).rejects.toBeInstanceOf(AjusteProducaoError)
   })

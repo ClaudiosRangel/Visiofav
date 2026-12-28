@@ -8,5 +8,5 @@
 - [x] 6. Log antes/depois na Ficha Master (`alterarFicha`)
 - [x] 7. Testes do serviço (diferença, travas, estoque, isolamento por empresa)
 - [x] 8. Rodar `migrate-prod.ts` 2x, testes, commit e push
-- [ ] 9. (front) Telas em modo produção — repositório `VisioFab.Wms.Front`
+- [x] 9. (front) Telas em modo produção — repositório `VisioFab.Wms.Front`
 - [ ] 10. Pontos de emissão/impressão da OP (a serem informados pelo usuário após o ok)
