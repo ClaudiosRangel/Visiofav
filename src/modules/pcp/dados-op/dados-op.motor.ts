@@ -9,6 +9,8 @@
 export const PRIORIDADES = ['BAIXA', 'NORMAL', 'ALTA', 'URGENTE'] as const
 export type Prioridade = (typeof PRIORIDADES)[number]
 export const TIPOS_OP = ['NOVO', 'REPETICAO', 'ALTERACAO', 'PILOTO'] as const
+export const PASTAS = ['PADRAO', 'CONTRATUAL', 'AMOSTRA'] as const
+export type Pasta = (typeof PASTAS)[number]
 export type TipoOp = (typeof TIPOS_OP)[number]
 export const FACA_SITUACOES = ['NOVA', 'EXISTENTE', 'NAO_INFORMADA'] as const
 export type FacaSituacao = (typeof FACA_SITUACOES)[number]
@@ -43,6 +45,7 @@ export interface DadosOpEntrada {
   excedentePerc?: number | null
   opReserva?: boolean
   tipoColagem?: string | null
+  pasta?: string | null
   observacoes?: string | null
 }
 
@@ -61,6 +64,7 @@ export interface DadosOp {
   excedentePerc: number | null
   opReserva: boolean
   tipoColagem: string | null
+  pasta: Pasta | null
   observacoes: string | null
 }
 
@@ -157,6 +161,7 @@ export function normalizarDados(e: DadosOpEntrada): DadosOp {
     excedentePerc: (excedente as number | null),
     opReserva: !!e.opReserva,
     tipoColagem: texto(e.tipoColagem, 100),
+    pasta: (PASTAS as readonly string[]).includes(String(e.pasta)) ? (e.pasta as Pasta) : null,
     observacoes: texto(e.observacoes, 4000),
   }
 }

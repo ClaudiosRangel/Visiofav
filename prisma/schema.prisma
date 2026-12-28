@@ -9267,6 +9267,8 @@ model DadosProgramacaoOp {
   excedentePerc       Decimal?  @map("excedente_perc") @db.Decimal(6, 2)
   opReserva           Boolean   @default(false) @map("op_reserva")
   tipoColagem         String?   @map("tipo_colagem") @db.VarChar(100)
+  /// PADRAO | CONTRATUAL | AMOSTRA: pasta de impressao a seguir (impressa na OP).
+  pasta               String?   @db.VarChar(12)
   observacoes         String?   @db.Text
   atualizadoPorId     String?   @map("atualizado_por_id")
   criadoEm            DateTime  @default(now()) @map("criado_em")

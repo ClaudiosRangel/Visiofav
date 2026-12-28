@@ -10,6 +10,7 @@
 
 import PDFDocument from 'pdfkit'
 import { prisma } from '../../lib/prisma'
+import { gerarFolhaOpPdf } from '../pcp/folha-op/folha-op.service'
 
 // ─── Helpers de formatação ──────────────────────────────────────────────────
 
@@ -105,6 +106,13 @@ const COR_LINHA = '#cccccc'
 // ─── Função principal ───────────────────────────────────────────────────────
 
 export async function gerarOpPdf(opId: string, empresaId: string): Promise<Buffer> {
+  // OP emitida do orçamento: folha completa e automática (layout do pré-cálculo). As demais seguem o layout abaixo.
+  const folha = await gerarFolhaOpPdf(opId, empresaId)
+  if (folha) return folha
+  return gerarOpPdfSimples(opId, empresaId)
+}
+
+async function gerarOpPdfSimples(opId: string, empresaId: string): Promise<Buffer> {
   // Buscar OP com todos os relacionamentos (select explícito, sem pdfData)
   const op = await prisma.ordemProducao.findFirst({
     where: { id: opId, empresaId },

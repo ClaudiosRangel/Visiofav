@@ -8,7 +8,7 @@ import { prisma } from '../../../lib/prisma'
 import { calcularSaldo } from '../analise-producao/verificacao-estoque.service'
 import { operacaoDoPedido } from '../../orcamento-grafico/fluxo-operacao/fluxo-operacao.motor'
 import {
-  DadosOpError, avisosNaoBloqueantes, normalizarDados, pendenciasBloqueantes, sugerirCartao,
+  DadosOpError, PASTAS, type Pasta, avisosNaoBloqueantes, normalizarDados, pendenciasBloqueantes, sugerirCartao,
   type DadosOp, type DadosOpEntrada, type SugestaoCartao, type TipoOp,
 } from './dados-op.motor'
 
@@ -27,7 +27,7 @@ export function linhaParaDados(r: {
   prioridade: string; dataEntrega: Date | null; entregas: unknown; tipoOp: string | null; facaSituacao: string
   numeroMatriz: string | null; cartaoSituacao: string; cartaoDescricao: string | null
   cartaoKgEstoque: unknown; cartaoKgEncomendado: unknown; cartaoOrigem: string; excedentePerc: unknown
-  opReserva: boolean; tipoColagem: string | null; observacoes: string | null
+  opReserva: boolean; tipoColagem: string | null; pasta?: string | null; observacoes: string | null
 }): DadosOp {
   const entregas = Array.isArray(r.entregas)
     ? (r.entregas as Array<{ data?: string; quantidade?: number }>)
@@ -49,6 +49,7 @@ export function linhaParaDados(r: {
     excedentePerc: num(r.excedentePerc),
     opReserva: r.opReserva,
     tipoColagem: r.tipoColagem,
+    pasta: (PASTAS as readonly string[]).includes(String(r.pasta)) ? (r.pasta as Pasta) : null,
     observacoes: r.observacoes,
   }
 }
@@ -81,7 +82,7 @@ function pesoPapelKg(resultado: unknown): number | null {
 const PADRAO: DadosOp = {
   prioridade: 'NORMAL', dataEntrega: null, entregas: [], tipoOp: null, facaSituacao: 'NAO_INFORMADA', numeroMatriz: null,
   cartaoSituacao: 'NAO_INFORMADO', cartaoDescricao: null, cartaoKgEstoque: null, cartaoKgEncomendado: null,
-  cartaoOrigem: 'MANUAL', excedentePerc: null, opReserva: false, tipoColagem: null, observacoes: null,
+  cartaoOrigem: 'MANUAL', excedentePerc: null, opReserva: false, tipoColagem: null, pasta: null, observacoes: null,
 }
 
 const TIPO_POR_OPERACAO: Record<string, TipoOp> = { NOVO: 'NOVO', REPETICAO: 'REPETICAO', ALTERACAO: 'ALTERACAO', MOSTRUARIO: 'PILOTO' }
@@ -164,6 +165,7 @@ export async function salvarDadosOp(empresaId: string, itemId: string, usuarioId
     excedentePerc: d.excedentePerc,
     opReserva: d.opReserva,
     tipoColagem: d.tipoColagem,
+    pasta: d.pasta,
     observacoes: d.observacoes,
     atualizadoPorId: usuarioId,
   }

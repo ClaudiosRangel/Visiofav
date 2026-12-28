@@ -444,6 +444,36 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
     }
   })
 
+  it('folha da OP: PDF automático, com os ajustes de produção e sem escrever nada à mão', async () => {
+    const { gerarFolhaOpPdf } = await import('../folha-op/folha-op.service')
+    const { gerarOpPdf } = await import('../../ordem-producao/op-pdf-gerado.service')
+    const { extrairTextoPdf } = await import('../importacao-op/pdf-extractor.service')
+    const texto = async (buf: Buffer | null) => {
+      expect(buf).not.toBeNull()
+      expect(buf!.subarray(0, 4).toString()).toBe('%PDF')
+      return (await extrairTextoPdf(buf!)).texto.replace(/\s+/g, ' ')
+    }
+    const antes = await texto(await gerarFolhaOpPdf(ids.op, empresaId))
+    expect(antes).toContain('ORDEM DE PRODUÇÃO')
+    expect(antes).toContain('O.P.:')
+    expect(antes).toContain('Seguir pasta padrão')
+    expect(antes).toContain('Pantone 01')
+    expect(antes).toContain('1,50')
+
+    // o que o PCP ajustou aparece na folha; o orçamento não muda
+    await ajustarProducao({
+      ...base(), justificativa: 'Mais tinta para a folha',
+      alteracoes: [{ escopo: 'PLANO', alvoId: ids.plano, campo: 'tinta:Pantone 01', valor: 4 }],
+    })
+    const depois = await texto(await gerarOpPdf(ids.op, empresaId))
+    expect(depois).toContain('4,00')
+    expect(depois).not.toContain('1,50')
+    await reverterAjuste({ ...base(), tudo: true, justificativa: 'Voltar tudo' })
+
+    // OP que não veio do orçamento usa o layout antigo
+    expect(await gerarFolhaOpPdf('00000000-0000-4000-8000-000000000000', empresaId)).toBeNull()
+  })
+
   it('OP de outra empresa não é visível', async () => {
     await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, { opId: ids.op })).rejects.toBeInstanceOf(AjusteProducaoError)
   })

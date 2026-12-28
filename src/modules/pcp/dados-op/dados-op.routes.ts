@@ -57,6 +57,7 @@ const dadosSchema = z.object({
   excedentePerc: z.coerce.number().nullable().optional(),
   opReserva: z.boolean().optional(),
   tipoColagem: z.string().nullable().optional(),
+  pasta: z.string().nullable().optional(),
   observacoes: z.string().nullable().optional(),
 })
 

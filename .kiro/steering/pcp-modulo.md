@@ -1776,3 +1776,17 @@ cálculos 13484 -> 13514 -> 13519... em cadeia, cada um com OP própria).
   A OP sai pela aba "Gerar OP".
 - **Pendente**: tela do Gerencial para variações (custo x orçado) e tratamento de "produção x orçado" com variações; acesso do operador de PCP às
   telas do editor do orçamento depende do módulo do usuário.
+
+---
+
+## 24. Folha da OP (impressão automática) — 28/12/2026
+
+Spec `.kiro/specs/pcp-folha-op/`. A OP emitida do orçamento imprime uma folha no visual do Relatório de Pré-cálculo, com as observações
+que o operador escrevia à mão geradas pelo sistema (serviço, bobina e estoque, micro, corte, montagem, pasta, observação por atividade).
+
+- `src/modules/pcp/folha-op/`: motor puro, serviço de carga e render (pdfkit). `GET /ordens-producao/:id/pdf-gerado` usa a folha quando a OP
+  tem `orcamentoItemId`; OP importada de PDF segue no layout antigo.
+- A folha lê os ajustes de produção e as variações (nada é gravado no orçamento).
+- Campo novo **Pasta de impressão** em Dados da OP (`dados_programacao_op.pasta`).
+- Botão "Imprimir OP" em Pedidos em Andamento > Gerar OP.
+- **Pendente**: vários materiais por plano como dado estruturado; observações por atividade vindas de outros setores; ajustes de layout.
