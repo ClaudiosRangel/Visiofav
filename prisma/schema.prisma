@@ -9422,7 +9422,7 @@ model AjusteProducaoOp {
   id               String    @id @default(uuid())
   empresaId        String    @map("empresa_id")
   pedidoPropostaId String    @map("pedido_proposta_id")
-  ordemProducaoId  String    @map("ordem_producao_id")
+  ordemProducaoId  String?   @map("ordem_producao_id")
   itemOrcamentoId  String    @map("item_orcamento_id")
   escopo           String    @db.VarChar(10) // ITEM | PLANO
   alvoId           String    @default("") @map("alvo_id") @db.VarChar(40) // id do plano; vazio no ITEM
@@ -9436,7 +9436,7 @@ model AjusteProducaoOp {
   revertidoPorId   String?   @map("revertido_por_id")
   revertidoEm      DateTime? @map("revertido_em")
 
-  @@index([empresaId, ordemProducaoId, ativo])
+  @@index([empresaId, itemOrcamentoId, ativo])
   @@index([pedidoPropostaId])
   @@map("ajuste_producao_op")
 }

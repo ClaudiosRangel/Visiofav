@@ -87,7 +87,16 @@ const INCLUDE_ITEM = {
   planos: true,
 } as const
 
-async function carregarContexto(empresaId: string, pedidoId: string, opId?: string) {
+interface Selecao {
+  opId?: string
+  itemId?: string
+}
+
+/**
+ * Resolve pedido → item de orçamento → (OP, se já existir) → ajustes ativos. O ajuste é do ITEM: vale antes da OP
+ * (a OP já nasce com ele, ver emitirOpDoCalculo) e depois dela (a diferença é aplicada na OP existente).
+ */
+async function carregarContexto(empresaId: string, pedidoId: string, sel: Selecao = {}) {
   const pedido = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId, orcamentoConcluidoEm: { not: null } },
     select: { id: true, orcamentoGraficoId: true },
@@ -95,44 +104,43 @@ async function carregarContexto(empresaId: string, pedidoId: string, opId?: stri
   if (!pedido) throw new AjusteProducaoError(404, 'Pedido não encontrado entre os pedidos em andamento.', 'NAO_ENCONTRADO')
   if (!pedido.orcamentoGraficoId) throw new AjusteProducaoError(409, 'Pedido sem orçamento vinculado.', 'SEM_ORCAMENTO')
 
-  const [pvs, itens] = await Promise.all([
-    prisma.pedidoVenda.findMany({ where: { empresaId, orcamentoOrigemId: pedido.orcamentoGraficoId }, select: { id: true } }),
-    prisma.itemOrcamentoGrafico.findMany({ where: { empresaId, orcamentoId: pedido.orcamentoGraficoId }, select: { id: true } }),
-  ])
-  const filtros: Array<Record<string, unknown>> = []
-  if (pvs.length) filtros.push({ pedidoVendaId: { in: pvs.map((p) => p.id) } })
-  if (itens.length) filtros.push({ orcamentoItemId: { in: itens.map((i) => i.id) } })
-  const ops = filtros.length
-    ? await prisma.ordemProducao.findMany({
-        where: { empresaId, status: { not: 'CANCELADA' }, OR: filtros as never },
-        select: { id: true, empresaId: true, numero: true, status: true, orcamentoItemId: true, quantidade: true },
-        orderBy: { numero: 'asc' },
-      })
-    : []
-  if (!ops.length) throw new AjusteProducaoError(409, 'O pedido ainda não tem OP gerada.', 'SEM_OP')
-
-  const op = opId ? ops.find((o) => o.id === opId) : ops.length === 1 ? ops[0] : undefined
-  if (opId && !op) throw new AjusteProducaoError(404, 'OP não pertence a este pedido.', 'OP_NAO_ENCONTRADA')
-  if (!op) {
-    throw new AjusteProducaoError(400, 'O pedido tem mais de uma OP. Informe qual.', 'OP_OBRIGATORIA', {
-      ops: ops.map((o) => ({ id: o.id, numero: o.numero, status: o.status })),
-    })
-  }
-  if (!op.orcamentoItemId) {
-    throw new AjusteProducaoError(409, 'Esta OP não foi emitida do orçamento (ex.: importada de PDF). Só a Ficha Master pode ser alterada.', 'OP_SEM_ORCAMENTO')
-  }
-  // Tudo daqui em diante usa o empresaId da OP real.
-  const empresaOp = op.empresaId
-  const item = await prisma.itemOrcamentoGrafico.findFirst({
-    where: { id: op.orcamentoItemId, empresaId: empresaOp },
-    include: { orcamento: true, planos: { where: { empresaId: empresaOp }, orderBy: { sequencia: 'asc' } } },
+  const itensLista = await prisma.itemOrcamentoGrafico.findMany({
+    where: { empresaId, orcamentoId: pedido.orcamentoGraficoId },
+    select: { id: true, sequencia: true, descricao: true },
+    orderBy: { sequencia: 'asc' },
   })
-  if (!item) throw new AjusteProducaoError(404, 'Item de orçamento da OP não encontrado.', 'ITEM_NAO_ENCONTRADO')
+  if (!itensLista.length) throw new AjusteProducaoError(409, 'O orçamento do pedido não tem itens.', 'SEM_ITEM')
+  const ops = await prisma.ordemProducao.findMany({
+    where: { empresaId, status: { not: 'CANCELADA' }, orcamentoItemId: { in: itensLista.map((i) => i.id) } },
+    select: { id: true, empresaId: true, numero: true, status: true, orcamentoItemId: true, quantidade: true },
+    orderBy: { numero: 'asc' },
+  })
+
+  let itemId = sel.itemId
+  if (!itemId && sel.opId) {
+    itemId = ops.find((o) => o.id === sel.opId)?.orcamentoItemId ?? undefined
+    if (!itemId) throw new AjusteProducaoError(404, 'OP não pertence a este pedido.', 'OP_NAO_ENCONTRADA')
+  }
+  if (!itemId) itemId = itensLista[0].id
+  if (!itensLista.some((i) => i.id === itemId)) throw new AjusteProducaoError(404, 'Item não pertence a este pedido.', 'ITEM_NAO_ENCONTRADO')
+  const op = ops.find((o) => o.orcamentoItemId === itemId) ?? null
+
+  const item = await prisma.itemOrcamentoGrafico.findFirst({
+    where: { id: itemId, empresaId },
+    include: { orcamento: true, planos: { where: { empresaId }, orderBy: { sequencia: 'asc' } } },
+  })
+  if (!item) throw new AjusteProducaoError(404, 'Item de orçamento não encontrado.', 'ITEM_NAO_ENCONTRADO')
   const ativos = await prisma.ajusteProducaoOp.findMany({
-    where: { empresaId: empresaOp, ordemProducaoId: op.id, ativo: true },
+    where: { empresaId, itemOrcamentoId: itemId, ativo: true },
     orderBy: { criadoEm: 'asc' },
   })
-  return { pedido, op, item, ativos }
+  const itens = itensLista.map((i) => ({
+    id: i.id,
+    sequencia: i.sequencia,
+    descricao: i.descricao,
+    opNumero: ops.find((o) => o.orcamentoItemId === i.id)?.numero ?? null,
+  }))
+  return { empresaId, pedido, itens, op, item, ativos }
 }
 
 type Contexto = Awaited<ReturnType<typeof carregarContexto>>
@@ -207,7 +215,7 @@ interface Gerado {
  * emissão) numa OP descartável que é apagada em seguida. Nada fica no banco.
  */
 async function gerarProducao(tx: Tx, ctx: Contexto, ajustes: AjusteAplicavel[], dadosOp: Awaited<ReturnType<typeof carregarDadosParaEmissao>>): Promise<Gerado> {
-  const empresaId = ctx.op.empresaId
+  const empresaId = ctx.empresaId
   const visao = aplicarAjustes(ctx.item as never, ctx.item.planos as never, ajustes) as unknown as {
     item: typeof ctx.item
     planos: typeof ctx.item.planos
@@ -318,10 +326,10 @@ export interface FaltaEstoque {
 
 /** Papel: liga ao produto de estoque pelo suporte (PrecoMateriaPrima.produtoId). Demais materiais: sem vínculo (aviso). */
 async function conferirEstoque(ctx: Contexto, diff: Diferenca, avisos: string[]): Promise<FaltaEstoque[]> {
-  const empresaId = ctx.op.empresaId
+  const empresaId = ctx.empresaId
   const precisam: Array<{ m: GeradoMaterial; necessario: number }> = []
   const itensReais = await prisma.itemOrdemProducao.findMany({
-    where: { ordemProducaoId: ctx.op.id },
+    where: { ordemProducaoId: ctx.op?.id ?? '' },
     select: { descricaoProduto: true, tipoMaterial: true, quantidadeLiberada: true },
   })
   const liberadoPor = new Map<string, number>()
@@ -356,7 +364,7 @@ async function conferirEstoque(ctx: Contexto, diff: Diferenca, avisos: string[])
       semVinculo.push(m.descricaoProduto)
       continue
     }
-    const saldo = await calcularSaldo(empresaId, preco.produtoId, ctx.op.id)
+    const saldo = await calcularSaldo(empresaId, preco.produtoId, ctx.op?.id)
     const disponivel = Math.max(0, saldo.fisico - saldo.reservado)
     if (disponivel + 1e-9 < necessario) {
       faltas.push({
@@ -385,8 +393,8 @@ async function proximaPosicaoFila(tx: Tx, empresaId: string, centroId: string): 
 
 /** Aplica à OP real só a diferença. Respeita as travas (etapa/material) e devolve avisos do que ficou de fora. */
 async function aplicarDiferencaNaOp(tx: Tx, ctx: Contexto, diff: Diferenca, avisos: string[]): Promise<void> {
-  const empresaId = ctx.op.empresaId
-  const opId = ctx.op.id
+  const empresaId = ctx.empresaId
+  const opId = ctx.op!.id
 
   // Quantidade da OP.
   if (diff.quantidade) {
@@ -587,10 +595,10 @@ class SimulacaoConcluida extends Error {
 const json = (v: unknown) => (v === undefined || v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue))
 
 async function validarAutorizacao(ctx: Contexto, auth: Autorizacao): Promise<string> {
-  const v = await validarCredenciaisSupervisor({ usuario: auth.email, senha: auth.senha, empresaId: ctx.op.empresaId })
+  const v = await validarCredenciaisSupervisor({ usuario: auth.email, senha: auth.senha, empresaId: ctx.empresaId })
   if (!v.valido || !v.supervisorId) throw new AjusteProducaoError(401, v.erro ?? 'Credenciais inválidas.', 'AUTORIZACAO_INVALIDA')
   const u = await prisma.usuario.findUnique({ where: { id: v.supervisorId }, select: { perfil: true } })
-  if (!(await acaoDeAjusteLiberada(ctx.op.empresaId, v.supervisorId, u?.perfil, 'autorizar-falta-estoque'))) {
+  if (!(await acaoDeAjusteLiberada(ctx.empresaId, v.supervisorId, u?.perfil, 'autorizar-falta-estoque'))) {
     throw new AjusteProducaoError(403, 'Este supervisor não tem permissão para autorizar produção com falta de material.', 'AUTORIZACAO_SEM_PERMISSAO')
   }
   return v.supervisorId
@@ -606,8 +614,8 @@ async function executar(params: {
   simular: boolean
 }): Promise<ResultadoAjuste> {
   const { ctx, usuarioId, depois, logs, justificativa, autorizacao, simular } = params
-  const empresaId = ctx.op.empresaId
-  if (!statusOpPermiteAjuste(ctx.op.status)) {
+  const empresaId = ctx.empresaId
+  if (ctx.op && !statusOpPermiteAjuste(ctx.op.status)) {
     throw new AjusteProducaoError(409, `A OP está ${ctx.op.status === 'CONCLUIDA' ? 'concluída' : 'cancelada'} e não pode mais ser ajustada.`, 'OP_ENCERRADA')
   }
   const dadosOp = await carregarDadosParaEmissao(empresaId, ctx.item.id)
@@ -630,7 +638,8 @@ async function executar(params: {
         }
 
         if (!simular) {
-          await aplicarDiferencaNaOp(tx, ctx, diff, avisos)
+          if (ctx.op) await aplicarDiferencaNaOp(tx, ctx, diff, avisos)
+          else avisos.push('A OP ainda não foi gerada: o ajuste será usado quando a OP for emitida.')
           await persistirAjustes(tx, ctx, usuarioId, depois, logs, justificativa, faltas, autorizadoPor)
         } else if (faltas.length) {
           avisos.push('Há falta de material: para aplicar, será exigida a autorização de um supervisor.')
@@ -666,7 +675,7 @@ async function persistirAjustes(
   faltas: FaltaEstoque[],
   autorizadoPor: string | null,
 ): Promise<void> {
-  const empresaId = ctx.op.empresaId
+  const empresaId = ctx.empresaId
   const ativosPorChave = new Map(ctx.ativos.map((a) => [chaveAjuste(a.escopo, a.alvoId, a.campo), a]))
   const idPorChave = new Map<string, string>()
 
@@ -688,7 +697,7 @@ async function persistirAjustes(
         data: {
           empresaId,
           pedidoPropostaId: ctx.pedido.id,
-          ordemProducaoId: ctx.op.id,
+          ordemProducaoId: ctx.op?.id ?? null,
           itemOrcamentoId: ctx.item.id,
           escopo: d.escopo,
           alvoId: d.alvoId,
@@ -708,7 +717,7 @@ async function persistirAjustes(
       data: {
         empresaId,
         pedidoPropostaId: ctx.pedido.id,
-        ordemProducaoId: ctx.op.id,
+        ordemProducaoId: ctx.op?.id ?? null,
         ajusteId: l.ajusteId ?? idPorChave.get(chaveAjuste(l.escopo, l.alvoId, l.campo)) ?? null,
         acao: l.acao,
         escopo: l.escopo,
@@ -728,7 +737,7 @@ async function persistirAjustes(
       data: {
         empresaId,
         pedidoPropostaId: ctx.pedido.id,
-        ordemProducaoId: ctx.op.id,
+        ordemProducaoId: ctx.op?.id ?? null,
         acao: 'AUTORIZAR_FALTA',
         justificativa,
         faltas: json(faltas),
@@ -764,17 +773,18 @@ export async function ajustarProducao(params: {
   usuarioId: string
   pedidoId: string
   opId?: string
+  itemId?: string
   alteracoes: EntradaAjuste[]
   justificativa?: string
   autorizacao?: Autorizacao
   simular?: boolean
 }): Promise<ResultadoAjuste> {
-  const { empresaId, usuarioId, pedidoId, opId, alteracoes } = params
+  const { empresaId, usuarioId, pedidoId, opId, itemId, alteracoes } = params
   await garantirAtivo(empresaId)
   if (!alteracoes.length) throw new AjusteProducaoError(400, 'Nenhuma alteração informada.', 'SEM_ALTERACOES')
   const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducaoJustificativa', true)
   const justificativa = justificativaValida(params.justificativa, obrigatoria && !params.simular)
-  const ctx = await carregarContexto(empresaId, pedidoId, opId)
+  const ctx = await carregarContexto(empresaId, pedidoId, { opId, itemId })
   const temPlanos = ctx.item.planos.length > 0
 
   const depois = new Map<string, AjusteDef>()
@@ -795,7 +805,7 @@ export async function ajustarProducao(params: {
       if (!origem) throw new AjusteInvalidoError('Plano não encontrado neste item.', 'ALVO_INVALIDO')
       const valor = normalizarValor(alt.campo, alt.valor)
       const orcado = lerValor(alt.campo, origem.tipo, origem.alvo)
-      await validarReferencias(ctx.op.empresaId, alt.campo, valor, orcado)
+      await validarReferencias(ctx.empresaId, alt.campo, valor, orcado)
       const chave = chaveAjuste(escopo, alvoId, alt.campo)
       const atual = depois.get(chave)
       const valorAntes = atual ? atual.valorProducao : orcado
@@ -824,17 +834,18 @@ export async function reverterAjuste(params: {
   usuarioId: string
   pedidoId: string
   opId?: string
+  itemId?: string
   ajusteId?: string
   tudo?: boolean
   justificativa?: string
   autorizacao?: Autorizacao
   simular?: boolean
 }): Promise<ResultadoAjuste> {
-  const { empresaId, usuarioId, pedidoId, opId } = params
+  const { empresaId, usuarioId, pedidoId, opId, itemId } = params
   await garantirAtivo(empresaId)
   const obrigatoria = await parametroBool(empresaId, 'pcp.ajusteProducaoJustificativa', true)
   const justificativa = justificativaValida(params.justificativa, obrigatoria && !params.simular)
-  const ctx = await carregarContexto(empresaId, pedidoId, opId)
+  const ctx = await carregarContexto(empresaId, pedidoId, { opId, itemId })
   if (!ctx.ativos.length) throw new AjusteProducaoError(409, 'Esta OP não tem ajustes ativos.', 'SEM_AJUSTES')
 
   const depois = new Map<string, AjusteDef>()
@@ -861,8 +872,8 @@ export async function reverterAjuste(params: {
 // Consultas: visão (orçado × produção), histórico, catálogo
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function obterVisaoProducao(empresaId: string, pedidoId: string, opId?: string) {
-  const ctx = await carregarContexto(empresaId, pedidoId, opId)
+export async function obterVisaoProducao(empresaId: string, pedidoId: string, sel: Selecao = {}) {
+  const ctx = await carregarContexto(empresaId, pedidoId, sel)
   const temPlanos = ctx.item.planos.length > 0
   const visao = aplicarAjustes(ctx.item as never, ctx.item.planos as never, paraAplicavel(ctx.ativos)) as unknown as {
     item: typeof ctx.item
@@ -903,8 +914,10 @@ export async function obterVisaoProducao(empresaId: string, pedidoId: string, op
   })
 
   return {
-    op: { id: ctx.op.id, numero: ctx.op.numero, status: ctx.op.status },
-    podeAjustar: statusOpPermiteAjuste(ctx.op.status),
+    itemId: ctx.item.id,
+    itens: ctx.itens,
+    op: ctx.op ? { id: ctx.op.id, numero: ctx.op.numero, status: ctx.op.status } : null,
+    podeAjustar: ctx.op ? statusOpPermiteAjuste(ctx.op.status) : true,
     alvos,
     ajustesAtivos: ctx.ativos.map((a) => ({
       id: a.id, escopo: a.escopo, alvoId: a.alvoId, campo: a.campo, rotulo: rotuloDoCampo(a.campo),

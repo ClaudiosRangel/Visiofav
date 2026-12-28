@@ -54,12 +54,14 @@ const alteracaoSchema = z.object({
 })
 const corpoAjusteSchema = z.object({
   opId: z.string().uuid().optional(),
+  itemId: z.string().uuid().optional(),
   alteracoes: z.array(alteracaoSchema).min(1).max(50),
   justificativa: z.string().max(1000).optional(),
   autorizacao: autorizacaoSchema.optional(),
 })
 const corpoReverterSchema = z.object({
   opId: z.string().uuid().optional(),
+  itemId: z.string().uuid().optional(),
   ajusteId: z.string().uuid(),
   justificativa: z.string().max(1000).optional(),
   autorizacao: autorizacaoSchema.optional(),
@@ -67,6 +69,7 @@ const corpoReverterSchema = z.object({
 })
 const corpoReverterTudoSchema = z.object({
   opId: z.string().uuid().optional(),
+  itemId: z.string().uuid().optional(),
   justificativa: z.string().max(1000).optional(),
   autorizacao: autorizacaoSchema.optional(),
   simular: z.boolean().optional(),
@@ -82,8 +85,8 @@ export async function ajusteProducaoRoutes(app: FastifyInstance) {
     if (await negarVer(user, reply)) return
     try {
       const { id } = idSchema.parse(request.params)
-      const { opId } = z.object({ opId: z.string().uuid().optional() }).parse(request.query)
-      return await obterVisaoProducao(user.empresaId, id, opId)
+      const sel = z.object({ opId: z.string().uuid().optional(), itemId: z.string().uuid().optional() }).parse(request.query)
+      return await obterVisaoProducao(user.empresaId, id, sel)
     } catch (err) {
       return tratarErro(err, reply)
     }

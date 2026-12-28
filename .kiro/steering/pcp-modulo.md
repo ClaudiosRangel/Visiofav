@@ -1726,6 +1726,10 @@ também cria `modulos = '*'`.
 Spec `.kiro/specs/pcp-ajuste-producao-op/`; decisões em `.kiro/steering/pcp-ajuste-producao-op.md`. O PCP adapta a OP ao estoque e
 ao processo do momento SEM alterar o orçamento aprovado.
 
+- **Vale ANTES e DEPOIS da OP (28/12/2026)**: o ajuste é do ITEM do orçamento (`item_orcamento_id`), não da OP. Antes da OP, só grava o ajuste;
+  `emitirOpDoCalculo` aplica os ajustes ativos em memória (`aplicarAjustes`) e a OP já nasce com eles (e a reemissão também). Depois da OP, a
+  diferença é aplicada na OP existente. `ordem_producao_id` é opcional e preenchido na emissão. A visão devolve `itens` e `op` (nula sem OP);
+  as rotas aceitam `itemId` (ou `opId`); sem nenhum, usa o 1º item.
 - **Camada de sobreposição**: tabelas `ajuste_producao_op` (um ajuste ATIVO por campo; índice único parcial) e `log_ajuste_producao_op`
   (somente inserção: AJUSTAR, REVERTER_CAMPO, REVERTER_TUDO, AUTORIZAR_FALTA, FICHA). Nenhuma escrita em `ItemOrcamentoGrafico`,
   `PlanoCalculoGrafico`, `resultadoCalculo`, preço ou pedido.

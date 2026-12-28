@@ -141,7 +141,7 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
 
   afterAll(async () => {
     await prisma.logAjusteProducaoOp.deleteMany({ where: { pedidoPropostaId: ids.pedido } }).catch(() => undefined)
-    await prisma.ajusteProducaoOp.deleteMany({ where: { ordemProducaoId: ids.op } }).catch(() => undefined)
+    await prisma.ajusteProducaoOp.deleteMany({ where: { pedidoPropostaId: ids.pedido } }).catch(() => undefined)
     await prisma.reservaProducao.deleteMany({ where: { ordemProducaoId: ids.op } }).catch(() => undefined)
     if (ids.op) await prisma.ordemProducao.delete({ where: { id: ids.op } }).catch(() => undefined)
     if (ids.pedido) await prisma.pedidoProposta.delete({ where: { id: ids.pedido } }).catch(() => undefined)
@@ -169,7 +169,7 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
   })
 
   it('visão mostra orçado × produção por campo', async () => {
-    const v = await obterVisaoProducao(empresaId, ids.pedido, ids.op)
+    const v = await obterVisaoProducao(empresaId, ids.pedido, { opId: ids.op })
     expect(v.alvos.map((a) => a.escopo)).toEqual(['ITEM', 'PLANO'])
     const plano = v.alvos[1]
     expect(plano.fixos.find((c) => c.campo === 'gramatura')?.orcado).toBe(350)
@@ -245,7 +245,7 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
   })
 
   it('voltar ao orçado por campo restaura o papel A e desativa o ajuste', async () => {
-    const visao = await obterVisaoProducao(empresaId, ids.pedido, ids.op)
+    const visao = await obterVisaoProducao(empresaId, ids.pedido, { opId: ids.op })
     const ajusteId = visao.ajustesAtivos[0].id
     await reverterAjuste({ ...base(), ajusteId, justificativa: 'Chegou o cartão A' })
     const papel = (await materiais()).filter((x) => x.tipoMaterial === 'PAPEL')
@@ -310,8 +310,64 @@ describe.skipIf(!rodar)('ajuste de produção — integração real', () => {
     }
   })
 
+  it('ajuste ANTES da OP: vale na emissão e depois continua ajustável', async () => {
+    const item2 = await prisma.itemOrcamentoGrafico.create({
+      data: { orcamentoId: ids.orcamento, empresaId, sequencia: 2, tipoEmbalagemId: ids.tipoEmb, medidas: { L: 100, A: 100 }, quantidade: 2000, descricao: 'Rótulo QA 2' } as never,
+    })
+    const plano2 = await prisma.planoCalculoGrafico.create({
+      data: {
+        itemId: item2.id, empresaId, sequencia: 1, nome: 'Capa', suporteId: ids.suporteA, suporteProducaoId: ids.suporteA, gramatura: 350,
+        formatoLarguraMm: 650, formatoAlturaMm: 1225, numCores: 4, maquinaId: ids.centroA,
+        resultadoCalculo: {
+          encaixe: { folhasNecessarias: 500, aproveitamento: 3, layout: { folhaLarguraMm: 650, folhaAlturaMm: 1225 } },
+          tinta: { detalhePorCor: [{ cor: 'Pantone 01', consumoKg: 1.5 }] },
+          maquinas: { detalhePorEtapa: [{ etapa: 'Impressão', setupMin: 30, operacaoMin: 60 }] },
+        },
+      } as never,
+    })
+    await prisma.dadosProgramacaoOp.create({ data: { empresaId, orcamentoItemId: item2.id, dataEntrega: new Date('2027-03-01') } as never })
+    const snapItem2 = async () => JSON.stringify(await prisma.planoCalculoGrafico.findUnique({ where: { id: plano2.id } }))
+    const antes = await snapItem2()
+    try {
+      // 1) Ajusta sem OP.
+      const visao0 = await obterVisaoProducao(empresaId, ids.pedido, { itemId: item2.id })
+      expect(visao0.op).toBeNull()
+      expect(visao0.itens.length).toBe(2)
+      const r = await ajustarProducao({
+        ...base(), opId: undefined, itemId: item2.id, justificativa: 'Mais tinta por causa do papel',
+        alteracoes: [{ escopo: 'PLANO', alvoId: plano2.id, campo: 'tinta:Pantone 01', valor: 4 }],
+      })
+      expect(r.avisos.join(' ')).toContain('ainda não foi gerada')
+      const aj = await prisma.ajusteProducaoOp.findFirstOrThrow({ where: { itemOrcamentoId: item2.id, ativo: true } })
+      expect(aj.ordemProducaoId).toBeNull()
+      expect(await snapItem2()).toBe(antes)
+
+      // 2) A OP já nasce com o ajuste.
+      const { emitirOpDoCalculo } = await import('../../orcamento-grafico/orcamento-grafico-op.service')
+      const emitida = await emitirOpDoCalculo(item2.id, {}, usuarioId, empresaId)
+      const tintas = await prisma.itemOrdemProducao.findMany({ where: { ordemProducaoId: emitida.op.id, tipoMaterial: 'TINTA' } })
+      expect(tintas.map((x) => Number(x.quantidade))).toEqual([4])
+      expect((await prisma.ajusteProducaoOp.findUniqueOrThrow({ where: { id: aj.id } })).ordemProducaoId).toBe(emitida.op.id)
+      expect(await snapItem2()).toBe(antes)
+
+      // 3) Depois da OP, ajusta de novo: só a diferença chega à OP.
+      await ajustarProducao({
+        ...base(), opId: undefined, itemId: item2.id, justificativa: 'Mudou a estratégia',
+        alteracoes: [{ escopo: 'PLANO', alvoId: plano2.id, campo: 'tinta:Pantone 01', valor: 6 }],
+      })
+      const tintas2 = await prisma.itemOrdemProducao.findMany({ where: { ordemProducaoId: emitida.op.id, tipoMaterial: 'TINTA' } })
+      expect(tintas2.map((x) => Number(x.quantidade))).toEqual([6])
+      expect(await snapItem2()).toBe(antes)
+    } finally {
+      await prisma.ajusteProducaoOp.deleteMany({ where: { itemOrcamentoId: item2.id } })
+      await prisma.ordemProducao.deleteMany({ where: { orcamentoItemId: item2.id } })
+      await prisma.dadosProgramacaoOp.deleteMany({ where: { orcamentoItemId: item2.id } })
+      await prisma.itemOrcamentoGrafico.delete({ where: { id: item2.id } })
+    }
+  })
+
   it('OP de outra empresa não é visível', async () => {
-    await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, ids.op)).rejects.toBeInstanceOf(AjusteProducaoError)
+    await expect(obterVisaoProducao(outraEmpresaId, ids.pedido, { opId: ids.op })).rejects.toBeInstanceOf(AjusteProducaoError)
   })
 
   it('OP concluída não aceita ajuste', async () => {

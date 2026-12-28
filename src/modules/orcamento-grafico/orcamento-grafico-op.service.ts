@@ -59,6 +59,7 @@ import { proximoNumeroOp } from '../ordem-producao/ordem-producao.service'
 import { consumoMaterialOp } from './consumo-op.service'
 import { verificarFolhaNasMaquinas } from '../pcp/formato-maquina.service'
 import { carregarDadosParaEmissao } from '../pcp/dados-op/dados-op.service'
+import { aplicarAjustes } from '../pcp/ajuste-producao/ajuste-producao.motor'
 import {
   dataParaDate, entregasParaOp, montarObservacoesOp, pendenciasBloqueantes, primeiraEntrega, quantidadeExcedente,
   type ContextoTags, type DadosOp,
@@ -246,7 +247,7 @@ export async function emitirOpDoCalculo(
   empresaId: string,
 ): Promise<ResultadoEmissaoOp> {
   // 1. Carrega item + planos + orçamento pai, SEMPRE por empresaId (Req 9.8).
-  const item = await prisma.itemOrcamentoGrafico.findFirst({
+  const itemOrcado = await prisma.itemOrcamentoGrafico.findFirst({
     where: { id: itemId, empresaId },
     include: {
       orcamento: {
@@ -264,15 +265,30 @@ export async function emitirOpDoCalculo(
     },
   })
 
-  if (!item) {
+  if (!itemOrcado) {
     throw new EmissaoOpError('Item de orçamento não encontrado para esta empresa.', 404)
   }
 
   // Defesa extra de isolamento: o orçamento pai tem de ser da MESMA empresa.
-  if (item.orcamento.empresaId !== empresaId) {
+  if (itemOrcado.orcamento.empresaId !== empresaId) {
     throw new EmissaoOpError('Item de orçamento não encontrado para esta empresa.', 404)
   }
 
+  // Ajustes de producao feitos ANTES da emissao (PCP > Pedidos em Andamento): a OP ja nasce com eles.
+  // O orcamento nao e alterado; so a copia em memoria usada para gerar a OP (spec pcp-ajuste-producao-op).
+  const ajustesDoItem = await prisma.ajusteProducaoOp.findMany({
+    where: { empresaId, itemOrcamentoId: itemId, ativo: true },
+    select: { escopo: true, alvoId: true, campo: true, valorProducao: true },
+  })
+  const item = ajustesDoItem.length
+    ? (() => {
+        const v = aplicarAjustes(itemOrcado as never, itemOrcado.planos as never, ajustesDoItem as never) as unknown as {
+          item: typeof itemOrcado
+          planos: typeof itemOrcado.planos
+        }
+        return { ...v.item, planos: v.planos }
+      })()
+    : itemOrcado
   // Formato da folha × máquinas: bloqueia a emissão (sem liberação) quando alguma folha do item
   // ou dos planos não cabe na máquina de impressão ou nas dos acabamentos.
   const bloqueiosFormato = await bloqueiosDeFormatoDoItem(empresaId, item as any)
@@ -447,6 +463,12 @@ export async function emitirOpDoCalculo(
       descricaoItem,
       avisos,
       dadosOp,
+    })
+
+    // Ajustes feitos antes da OP passam a apontar para ela (rastreio; o vinculo real e o item).
+    await tx.ajusteProducaoOp.updateMany({
+      where: { empresaId, itemOrcamentoId: itemId, ativo: true, ordemProducaoId: null },
+      data: { ordemProducaoId: opId },
     })
 
     return { opId, numero, via, revisao }

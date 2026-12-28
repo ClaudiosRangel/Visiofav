@@ -17,7 +17,7 @@ Fora do escopo: emissão/impressão da OP e demais pontos que o usuário informa
 3. **Alvos ajustáveis.** Item (quantidade da OP, descrição), plano/folha (suporte de produção, gramatura, máquina de
    impressão, nº de cores, formato, folhas, aproveitamento, formato da folha), tintas por cor, etapas de impressão e de
    acabamento (tempos, inclusão e remoção), e a Ficha Master do pedido.
-4. **Quando editar.** OP que não esteja `CONCLUIDA` nem `CANCELADA`. Só OP emitida do orçamento (`orcamentoItemId`).
+4. **Quando editar.** OP que não esteja `CONCLUIDA` nem `CANCELADA`. Também vale ANTES da OP: o ajuste fica no item e a OP já nasce com ele na emissão.
 5. **Travas.** Etapa `CONCLUIDA`: nada muda. Etapa iniciada ou com apontamento: só tempos; não troca de centro nem remove.
    Material com consumo: nada muda. Material liberado: só aumenta (nunca abaixo do liberado). Conflitos viram aviso.
 6. **Efeito mínimo.** O sistema aplica na OP somente a **diferença** entre a produção antes e depois do ajuste.

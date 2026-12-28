@@ -1,5 +1,9 @@
 # Ajuste de Produção da OP — Design
 
+## Antes e depois da OP (28/12/2026)
+O ajuste pertence ao ITEM do orçamento. Sem OP, só grava o ajuste (e confere estoque); a emissão (`emitirOpDoCalculo`) aplica os ajustes
+ativos na cópia em memória, então a OP nasce ajustada. Com OP, aplica-se a diferença. `ordem_producao_id` é opcional.
+
 ## Camada de sobreposição (sem tocar o orçamento)
 - `ajuste_producao_op`: um registro por campo ajustado e **ativo**. Chave lógica: `(ordemProducaoId, escopo, alvoId, campo)`.
   Colunas: `valorOrcado` (Json), `valorProducao` (Json), `justificativa`, `ativo`, autoria, datas de criação e reversão.

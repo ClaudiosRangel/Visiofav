@@ -7921,7 +7921,7 @@ async function migrarAjusteProducaoOp() {
     "id" TEXT NOT NULL,
     "empresa_id" TEXT NOT NULL,
     "pedido_proposta_id" TEXT NOT NULL,
-    "ordem_producao_id" TEXT NOT NULL,
+    "ordem_producao_id" TEXT,
     "item_orcamento_id" TEXT NOT NULL,
     "escopo" VARCHAR(10) NOT NULL,
     "alvo_id" VARCHAR(40) NOT NULL DEFAULT '',
@@ -7938,8 +7938,11 @@ async function migrarAjusteProducaoOp() {
   )`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "ajuste_producao_op_empresa_op_ativo_idx" ON "ajuste_producao_op"("empresa_id","ordem_producao_id","ativo")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "ajuste_producao_op_pedido_idx" ON "ajuste_producao_op"("pedido_proposta_id")`)
-  // Um unico ajuste ATIVO por campo da OP (reverter desativa e permite novo ajuste).
-  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "ajuste_producao_op_ativo_unico" ON "ajuste_producao_op"("ordem_producao_id","escopo","alvo_id","campo") WHERE "ativo"`)
+  // O ajuste vale para o ITEM (antes e depois da OP): a coluna da OP passa a ser opcional.
+  await prisma.$executeRawUnsafe(`ALTER TABLE "ajuste_producao_op" ALTER COLUMN "ordem_producao_id" DROP NOT NULL`)
+  // Um unico ajuste ATIVO por campo do item (reverter desativa e permite novo ajuste).
+  await prisma.$executeRawUnsafe(`DROP INDEX IF EXISTS "ajuste_producao_op_ativo_unico"`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "ajuste_producao_op_item_ativo_unico" ON "ajuste_producao_op"("item_orcamento_id","escopo","alvo_id","campo") WHERE "ativo"`)
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "log_ajuste_producao_op" (
     "id" TEXT NOT NULL,
     "empresa_id" TEXT NOT NULL,
