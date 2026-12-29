@@ -226,6 +226,7 @@ import { propostaPublicaRoutes } from './modules/portal-rep/solicitacao/portal-r
 import { dadosOpRoutes } from './modules/pcp/dados-op/dados-op.routes'
 import { pedidoPropostaRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-proposta.routes'
 import { pedidoStatusRoutes } from './modules/orcamento-grafico/pedido-proposta/pedido-status.routes'
+import { conferenciaCalculoRoutes, pinAprovacaoRoutes } from './modules/orcamento-grafico/handoff-comercial/conferencia-calculo.routes'
 import { aprovacaoArteRoutes } from './modules/orcamento-grafico/pedido-proposta/aprovacao-arte.routes'
 import { aprovacaoArtePublicaRoutes } from './modules/orcamento-grafico/pedido-proposta/aprovacao-arte-publica.routes'
 import { preImpressaoRoutes } from './modules/orcamento-grafico/pedido-proposta/pre-impressao.routes'
@@ -604,6 +605,8 @@ await app.register(perfilOperacionalRoutes, { prefix: '/api/pcp/perfis-operacion
   await app.register(dadosOpRoutes, { prefix: '/api/pcp/dados-op' })
   await app.register(pedidoPropostaRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(pedidoStatusRoutes, { prefix: '/api/orcamento-grafico' })
+  await app.register(conferenciaCalculoRoutes, { prefix: '/api/orcamento-grafico/comercial' })
+  await app.register(pinAprovacaoRoutes, { prefix: '/api/usuarios' })
   await app.register(aprovacaoArteRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(preImpressaoRoutes, { prefix: '/api/orcamento-grafico' })
   await app.register(centralProdutoRoutes, { prefix: '/api/comercial/central-produto' })

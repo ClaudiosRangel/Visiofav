@@ -18,6 +18,7 @@ import { PedidoPropostaError } from './pedido-proposta-estado.service'
 import { converterOrcamentoEmPedido } from '../handoff-comercial/converter-orcamento.service'
 import { liberarPedidoParaPcp } from '../handoff-comercial/liberar-pedido-pcp.service'
 import { liberacaoPermitidaPorAmostra } from '../handoff-comercial/amostra.service'
+import { avaliarConferenciaParaEfetivar } from '../handoff-comercial/conferencia-calculo.service'
 
 const PERFIS_SUPERVISOR = ['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR']
 
@@ -82,6 +83,11 @@ export async function liberarPedidoDePedidoProposta(
     pendentes.push({ fase: 'CALCULO', motivo: 'O cálculo do orçamento ainda não foi validado (assinado).' })
   }
 
+  // Conferencia do calculo apos o aceite (so quando a empresa exige).
+  if (rfq.orcamentoGraficoId && orcamento) {
+    const conf = await avaliarConferenciaParaEfetivar(empresaId, rfq.orcamentoGraficoId)
+    if (!conf.liberada) pendentes.push({ fase: 'CONFERENCIA_CALCULO', motivo: conf.motivo ?? 'Calculo ainda nao conferido.' })
+  }
   // Fase 4 — amostra aprovada quando exigida.
   if (rfq.exigeAmostra && rfq.orcamentoGraficoId) {
     const amostra = await liberacaoPermitidaPorAmostra(empresaId, {

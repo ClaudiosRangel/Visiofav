@@ -10,6 +10,11 @@ import { prisma } from '../../../lib/prisma'
 import { garantirPrazoLivreNoPedido, PrazoOrcamentoError } from '../prazo-orcamento.service'
 import { DataEntregaError, parseDataEntrega } from './data-entrega'
 import { aplicarEstadoTerminal, podeConferirCalculo } from './pedido-derivados'
+import {
+  podeSolicitarConferencia,
+  situacaoDaConferencia,
+  situacaoParaExibir,
+} from '../handoff-comercial/conferencia-calculo.motor'
 import { encaminharAutomaticoSeFluxoIniciaNoOrcamento } from '../fluxo-operacao/orcamento-automatico.service'
 import {
   validarTransicao,
@@ -290,6 +295,49 @@ export async function atualizarPedidoProposta(
   })
 }
 
+/** Campos do orcamento necessarios para derivar a conferencia do calculo no pedido. */
+const selectOrcParaConferencia = {
+  status: true,
+  valorTotalConsolidado: true,
+  conferenciaCalculoStatus: true,
+  conferenciaCalculoValor: true,
+  conferenciaSolicitadaEm: true,
+  conferenciaCalculoEm: true,
+  conferenciaCalculoPorId: true,
+} as const
+
+/**
+ * Conferencia do calculo vista pelo Comercial: `conferenciaCalculo` = EM_CONFERENCIA | CONCLUIDA | null,
+ * `conferenciaInvalidada` (o total mudou depois de conferido) e `podeSolicitarConferencia`.
+ */
+function camposConferencia(
+  estadoPedido: string,
+  orc: {
+    status: string
+    valorTotalConsolidado: unknown
+    conferenciaCalculoStatus: string | null
+    conferenciaCalculoValor: unknown
+    conferenciaSolicitadaEm: Date | null
+    conferenciaCalculoEm: Date | null
+    conferenciaCalculoPorId: string | null
+  } | null,
+) {
+  if (!orc) {
+    return { conferenciaCalculo: null, conferenciaInvalidada: false, podeSolicitarConferencia: false, conferenciaCalculoEm: null }
+  }
+  const bruta = situacaoDaConferencia({
+    status: orc.conferenciaCalculoStatus,
+    valorAtual: orc.valorTotalConsolidado as number | string | null,
+    valorConferido: orc.conferenciaCalculoValor as number | string | null,
+  })
+  return {
+    conferenciaCalculo: situacaoParaExibir(bruta),
+    conferenciaInvalidada: bruta === 'INVALIDADA',
+    podeSolicitarConferencia: podeSolicitarConferencia({ estadoPedido, statusOrcamento: orc.status, situacao: bruta }),
+    conferenciaCalculoEm: bruta === 'CONCLUIDA' ? orc.conferenciaCalculoEm : null,
+  }
+}
+
 /** Campos retornados em detalhe/listagem — NUNCA inclui bytea dos anexos. */
 const anexoMetaSelect = {
   id: true,
@@ -306,9 +354,14 @@ export async function obterPedidoProposta(empresaId: string, id: string) {
   })
   if (!p) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
   const orc = p.orcamentoGraficoId
-    ? await prisma.orcamentoGrafico.findFirst({ where: { id: p.orcamentoGraficoId, empresaId }, select: { status: true } })
+    ? await prisma.orcamentoGrafico.findFirst({ where: { id: p.orcamentoGraficoId, empresaId }, select: selectOrcParaConferencia })
     : null
-  return { ...aplicarEstadoTerminal(p), podeConferirCalculo: podeConferirCalculo(p, orc?.status ?? null), orcamentoStatus: orc?.status ?? null }
+  return {
+    ...aplicarEstadoTerminal(p),
+    podeConferirCalculo: podeConferirCalculo(p, orc?.status ?? null),
+    orcamentoStatus: orc?.status ?? null,
+    ...camposConferencia(p.estado, orc),
+  }
 }
 
 export interface ListarFiltros {
@@ -364,13 +417,17 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
   // Orçamentos vinculados (status) para saber se o cálculo já pode ser conferido. Isolado por empresa.
   const idsOrc = [...new Set(linhas.map((l) => l.orcamentoGraficoId).filter((x): x is string => !!x))]
   const orcamentos = idsOrc.length
-    ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: idsOrc } }, select: { id: true, status: true } })
+    ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: idsOrc } }, select: { id: true, ...selectOrcParaConferencia } })
     : []
-  const statusOrc = new Map(orcamentos.map((o) => [o.id, o.status]))
-  return linhas.map((l) => ({
-    ...aplicarEstadoTerminal(l),
-    podeConferirCalculo: podeConferirCalculo(l, l.orcamentoGraficoId ? statusOrc.get(l.orcamentoGraficoId) : null),
-  }))
+  const porOrc = new Map(orcamentos.map((o) => [o.id, o]))
+  return linhas.map((l) => {
+    const o = l.orcamentoGraficoId ? porOrc.get(l.orcamentoGraficoId) ?? null : null
+    return {
+      ...aplicarEstadoTerminal(l),
+      podeConferirCalculo: podeConferirCalculo(l, o?.status ?? null),
+      ...camposConferencia(l.estado, o),
+    }
+  })
 }
 
 /**

@@ -19,6 +19,7 @@ import { resolverProdutoDoItemGrafico } from './sku-sob-demanda.service'
 import { amostraExigida, type ConfigAmostra } from './amostra.puro'
 import { avaliarGateMargem, type RegraGate } from './gate-margem.puro'
 import { valorDoItemParaPedido } from '../reforma-tributaria-orcamento.service'
+import { avaliarConferenciaParaEfetivar } from './conferencia-calculo.service'
 
 export class ConversaoError extends Error {
   constructor(public statusCode: number, message: string, public code?: string) {
@@ -101,6 +102,11 @@ export async function converterOrcamentoEmPedido(
   }
   if (orcamento.status !== 'APROVADO') {
     throw new ConversaoError(400, 'Só é possível converter orçamentos APROVADOS')
+  }
+  // Conferencia do calculo (so quando a empresa exige): o pedido so e efetivado com o calculo conferido.
+  const conferencia = await avaliarConferenciaParaEfetivar(empresaId, orcamentoId)
+  if (!conferencia.liberada) {
+    throw new ConversaoError(409, conferencia.motivo ?? 'Calculo ainda nao conferido.', 'CONFERENCIA_CALCULO_PENDENTE')
   }
   if (!orcamento.clienteId) {
     throw new ConversaoError(400, 'Orçamento sem cliente: vincule um cliente antes de converter', 'SEM_CLIENTE')

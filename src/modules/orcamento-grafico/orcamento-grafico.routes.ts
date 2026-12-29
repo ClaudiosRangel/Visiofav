@@ -4062,7 +4062,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
 
     const existe = await prisma.orcamentoGrafico.findFirst({
       where: { id, empresaId: user.empresaId },
-      select: { id: true },
+      select: { id: true, numero: true, pedidoPropostaId: true },
     })
     if (!existe) return reply.status(404).send({ message: 'Orçamento não encontrado' })
 
@@ -4070,6 +4070,32 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       where: { id },
       data: { imagemFaca: body.imagemFaca } as never,
     })
+    // A faca e do produto do pedido: grava tambem no Pedido/Proposta (a Ficha Master e a Pre-impressao leem de la)
+    // e registra no historico. Quem insere, altera ou retira pode ser o Orcamento ou a Pre-impressao.
+    const pedido = await prisma.pedidoProposta.findFirst({
+      where: existe.pedidoPropostaId
+        ? { id: existe.pedidoPropostaId, empresaId: user.empresaId }
+        : { orcamentoGraficoId: id, empresaId: user.empresaId },
+      select: { id: true, estado: true },
+    })
+    if (pedido) {
+      await prisma.pedidoProposta.updateMany({
+        where: { id: pedido.id, empresaId: user.empresaId },
+        data: { imagemFaca: body.imagemFaca } as never,
+      })
+      await prisma.logPedidoProposta.create({
+        data: {
+          pedidoPropostaId: pedido.id,
+          empresaId: user.empresaId,
+          estadoAnterior: pedido.estado,
+          estadoNovo: pedido.estado,
+          usuarioId: user.id,
+          tipoEvento: 'IMAGEM_FACA_ORCAMENTO',
+          origem: `usuario:${user.id}`,
+          motivo: body.imagemFaca ? `Imagem da faca inserida/alterada pelo Orcamento (orcamento ${existe.numero}).` : `Imagem da faca retirada pelo Orcamento (orcamento ${existe.numero}).`,
+        } as never,
+      })
+    }
     return { ok: true }
   })
 

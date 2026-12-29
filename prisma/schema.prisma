@@ -236,6 +236,8 @@ model Usuario {
   senhaAlterada Boolean  @default(false) @map("senha_alterada")
   avatarUrl     String?  @map("avatar_url") @db.Text
   ultimoAcesso  DateTime? @map("ultimo_acesso")
+  // PIN de aprovacao (6 digitos, hash bcrypt) usado para assinar a conferencia do calculo. Distinto do PIN do Checkout.
+  pinAprovacaoHash String? @map("pin_aprovacao_hash") @db.VarChar(200)
   criadoEm      DateTime @default(now()) @map("criado_em")
   atualizadoEm  DateTime @updatedAt @map("atualizado_em")
 
@@ -4793,6 +4795,15 @@ model OrcamentoGrafico {
   etapaCalculo     String?       @map("etapa_calculo") @db.VarChar(16)
   validadoPorId    String?       @map("validado_por_id")
   validadoEm       DateTime?     @map("validado_em")
+  // Conferencia do calculo APOS o aceite do cliente (spec comercial-conferencia-calculo).
+  // EM_CONFERENCIA (Comercial pediu) -> CONFERIDO (orcamentista assinou com o PIN de aprovacao).
+  // null = sem conferencia pedida. O valor conferido fica gravado: se o total mudar depois, a conferencia deixa de valer.
+  conferenciaCalculoStatus       String?   @map("conferencia_calculo_status") @db.VarChar(16)
+  conferenciaSolicitadaEm        DateTime? @map("conferencia_solicitada_em")
+  conferenciaSolicitadaPorId     String?   @map("conferencia_solicitada_por_id")
+  conferenciaCalculoEm           DateTime? @map("conferencia_calculo_em")
+  conferenciaCalculoPorId        String?   @map("conferencia_calculo_por_id")
+  conferenciaCalculoValor        Decimal?  @map("conferencia_calculo_valor") @db.Decimal(14, 2)
   validadeAte      DateTime?     @map("validade_ate")
   motivoRecusa     String?       @map("motivo_recusa") @db.Text
   aprovadoEm       DateTime?     @map("aprovado_em")

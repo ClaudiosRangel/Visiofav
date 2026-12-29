@@ -66,7 +66,7 @@ export async function fluxoOperacaoRoutes(app: FastifyInstance) {
     if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeEditarCadastros'))) {
       return reply.status(403).send({ error: 'Sem permissão para editar a configuração.', message: 'Sem permissão para editar a configuração.' })
     }
-    const body = z.object({ preOrcamentoVisivel: z.boolean().optional() }).parse(request.body)
+    const body = z.object({ preOrcamentoVisivel: z.boolean().optional(), exigirConferenciaCalculo: z.boolean().optional() }).parse(request.body)
     return salvarConfiguracaoComercial(user.empresaId, body)
   })
 

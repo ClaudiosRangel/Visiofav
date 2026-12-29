@@ -10,8 +10,11 @@ import { prisma } from '../../../lib/prisma'
 
 export const CHAVE_PRE_ORCAMENTO_VISIVEL = 'comercial.preOrcamentoVisivel'
 
+export const CHAVE_EXIGIR_CONFERENCIA_CALCULO = 'comercial.exigirConferenciaCalculo'
 export interface ConfiguracaoComercial {
   preOrcamentoVisivel: boolean
+  /** So efetiva o pedido depois da conferencia do calculo pelo orcamento. Padrao desligado. */
+  exigirConferenciaCalculo: boolean
 }
 
 export async function preOrcamentoVisivel(empresaId: string): Promise<boolean> {
@@ -23,7 +26,11 @@ export async function preOrcamentoVisivel(empresaId: string): Promise<boolean> {
 }
 
 export async function obterConfiguracaoComercial(empresaId: string): Promise<ConfiguracaoComercial> {
-  return { preOrcamentoVisivel: await preOrcamentoVisivel(empresaId) }
+  const exige = await prisma.parametro.findUnique({
+    where: { empresaId_chave: { empresaId, chave: CHAVE_EXIGIR_CONFERENCIA_CALCULO } },
+    select: { valor: true },
+  })
+  return { preOrcamentoVisivel: await preOrcamentoVisivel(empresaId), exigirConferenciaCalculo: exige?.valor === 'true' }
 }
 
 export async function salvarConfiguracaoComercial(
@@ -35,6 +42,14 @@ export async function salvarConfiguracaoComercial(
     await prisma.parametro.upsert({
       where: { empresaId_chave: { empresaId, chave: CHAVE_PRE_ORCAMENTO_VISIVEL } },
       create: { empresaId, chave: CHAVE_PRE_ORCAMENTO_VISIVEL, valor },
+      update: { valor },
+    })
+  }
+  if (dados.exigirConferenciaCalculo !== undefined) {
+    const valor = dados.exigirConferenciaCalculo ? 'true' : 'false'
+    await prisma.parametro.upsert({
+      where: { empresaId_chave: { empresaId, chave: CHAVE_EXIGIR_CONFERENCIA_CALCULO } },
+      create: { empresaId, chave: CHAVE_EXIGIR_CONFERENCIA_CALCULO, valor },
       update: { valor },
     })
   }

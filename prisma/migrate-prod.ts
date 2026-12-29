@@ -6494,6 +6494,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarPerfilOperacional()
   await migrarAjusteProducaoOp()
   await migrarVariacaoProducao()
+  await migrarConferenciaCalculo()
 }
 
 /**
@@ -8002,4 +8003,19 @@ async function migrarVariacaoProducao() {
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "item_variacao_producao_empresa_pedido_idx" ON "item_variacao_producao"("empresa_id","pedido_proposta_id")`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "pasta" VARCHAR(12)`)
   console.log('OK Variacao de producao (PCP)')
+}
+
+/**
+ * Comercial - conferencia do calculo apos o aceite do cliente + PIN de aprovacao do usuario
+ * (spec comercial-conferencia-calculo). Aditivo e idempotente.
+ */
+async function migrarConferenciaCalculo() {
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_calculo_status" VARCHAR(16)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_solicitada_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_solicitada_por_id" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_calculo_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_calculo_por_id" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_calculo_valor" DECIMAL(14,2)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "usuario" ADD COLUMN IF NOT EXISTS "pin_aprovacao_hash" VARCHAR(200)`)
+  console.log('OK Conferencia do calculo (Comercial)')
 }
