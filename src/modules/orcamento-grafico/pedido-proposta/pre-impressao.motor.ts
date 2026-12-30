@@ -15,7 +15,8 @@ export class PreImpressaoError extends Error {
 }
 
 /** Ordem fixa das etapas do board. */
-export const ETAPAS: EtapaPre[] = ['MOCKUP', 'ARTE', 'PADRAO', 'FICHA_TECNICA']
+// FICHA_TECNICA saiu do board: a ficha tecnica e a Ficha Master, preenchida ao longo dos setores.
+export const ETAPAS: EtapaPre[] = ['MOCKUP', 'ARTE', 'PADRAO']
 
 export const STATUS_VALIDOS: StatusEtapa[] = ['PENDENTE', 'EM_ANDAMENTO', 'CONCLUIDA']
 
@@ -32,16 +33,16 @@ export const ETAPA_LABEL: Record<EtapaPre, string> = {
  * As 4 etapas sempre existem no board; "relevantes" filtra por tipo de pedido.
  *  - COMPLETA (produto novo): as 4.
  *  - PARCIAL (alteração): sem Mockup.
- *  - CONFERENCIA (repetição): conferir Arte e Ficha Técnica.
+ *  - CONFERENCIA (repetição): conferir a Arte.
  */
 export function etapasRelevantes(caminho: Caminho): EtapaPre[] {
   switch (caminho) {
     case 'COMPLETA':
-      return ['MOCKUP', 'ARTE', 'PADRAO', 'FICHA_TECNICA']
+      return ['MOCKUP', 'ARTE', 'PADRAO']
     case 'PARCIAL':
-      return ['ARTE', 'PADRAO', 'FICHA_TECNICA']
+      return ['ARTE', 'PADRAO']
     case 'CONFERENCIA':
-      return ['ARTE', 'FICHA_TECNICA']
+      return ['ARTE']
   }
 }
 

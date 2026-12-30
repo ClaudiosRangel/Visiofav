@@ -408,6 +408,7 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
       tipoPedidoManual: true, tipoPedidoDivergente: true, classificacaoAConfirmar: true,
       exigeProva: true,
       orcamentoConcluidoEm: true,
+      liberadoPcpEm: true, preImpressaoVerificadaEm: true,
     },
   })
   // Orçamentos vinculados (status) para saber se o cálculo já pode ser conferido. Isolado por empresa.

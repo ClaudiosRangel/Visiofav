@@ -42,7 +42,7 @@ export async function exigeAssinaturaLiberacao(empresaId: string): Promise<boole
  * Valida a "assinatura do setor" = senha do próprio usuário + perfil permitido.
  * Lança LiberacaoError (401 senha, 403 perfil). Não loga a senha.
  */
-async function validarAssinaturaSetor(empresaId: string, usuarioId: string, senha?: string): Promise<string> {
+export async function validarAssinaturaSetor(empresaId: string, usuarioId: string, senha?: string): Promise<string> {
   const usuario = await prisma.usuario.findFirst({
     where: { id: usuarioId },
     select: { id: true, nome: true, perfil: true, senha: true },

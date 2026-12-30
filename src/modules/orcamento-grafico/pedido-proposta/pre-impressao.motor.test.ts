@@ -28,20 +28,20 @@ describe('P1 — etapasRelevantes subconjunto de ETAPAS', () => {
     }
   })
   it('COMPLETA tem as 4; PARCIAL sem mockup; CONFERENCIA arte+ficha', () => {
-    expect(etapasRelevantes('COMPLETA')).toEqual(['MOCKUP', 'ARTE', 'PADRAO', 'FICHA_TECNICA'])
-    expect(etapasRelevantes('PARCIAL')).toEqual(['ARTE', 'PADRAO', 'FICHA_TECNICA'])
-    expect(etapasRelevantes('CONFERENCIA')).toEqual(['ARTE', 'FICHA_TECNICA'])
+    expect(etapasRelevantes('COMPLETA')).toEqual(['MOCKUP', 'ARTE', 'PADRAO'])
+    expect(etapasRelevantes('PARCIAL')).toEqual(['ARTE', 'PADRAO'])
+    expect(etapasRelevantes('CONFERENCIA')).toEqual(['ARTE'])
   })
 })
 
 describe('P2 — boardConcluido', () => {
   it('true só quando todas as relevantes CONCLUIDA', () => {
     // CONFERENCIA: só ARTE+FICHA precisam estar concluídas
-    expect(boardConcluido('CONFERENCIA', { ARTE: 'CONCLUIDA', FICHA_TECNICA: 'CONCLUIDA' })).toBe(true)
-    expect(boardConcluido('CONFERENCIA', { ARTE: 'CONCLUIDA', FICHA_TECNICA: 'PENDENTE' })).toBe(false)
+    expect(boardConcluido('CONFERENCIA', { ARTE: 'CONCLUIDA' })).toBe(true)
+    expect(boardConcluido('CONFERENCIA', { ARTE: 'PENDENTE' })).toBe(false)
     // COMPLETA: mockup pendente derruba
-    expect(boardConcluido('COMPLETA', { MOCKUP: 'PENDENTE', ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA', FICHA_TECNICA: 'CONCLUIDA' })).toBe(false)
-    expect(boardConcluido('COMPLETA', { MOCKUP: 'CONCLUIDA', ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA', FICHA_TECNICA: 'CONCLUIDA' })).toBe(true)
+    expect(boardConcluido('COMPLETA', { MOCKUP: 'PENDENTE', ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA' })).toBe(false)
+    expect(boardConcluido('COMPLETA', { MOCKUP: 'CONCLUIDA', ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA' })).toBe(true)
   })
 
   it('property: concluído ⟺ relevantes todas CONCLUIDA', () => {
@@ -49,9 +49,10 @@ describe('P2 — boardConcluido', () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...CAMINHOS),
-        fc.record({ MOCKUP: arbStatus, ARTE: arbStatus, PADRAO: arbStatus, FICHA_TECNICA: arbStatus }),
+        fc.record({ MOCKUP: arbStatus, ARTE: arbStatus, PADRAO: arbStatus }),
         (c, st) => {
-          const esperado = etapasRelevantes(c).every((e) => st[e] === 'CONCLUIDA')
+          const porEtapa: Partial<Record<string, string>> = st
+          const esperado = etapasRelevantes(c).every((e) => porEtapa[e] === 'CONCLUIDA')
           expect(boardConcluido(c, st)).toBe(esperado)
         },
       ),
@@ -76,20 +77,21 @@ import { resumoEtapasTooltip } from './pre-impressao.motor'
 describe('resumoEtapasTooltip', () => {
   it('marca a etapa ATUAL como a 1ª relevante não concluída (caminho COMPLETA)', () => {
     const r = resumoEtapasTooltip('COMPLETA', { MOCKUP: 'CONCLUIDA', ARTE: 'EM_ANDAMENTO' })
-    expect(r.map((e) => e.etapa)).toEqual(['MOCKUP', 'ARTE', 'PADRAO', 'FICHA_TECNICA'])
+    expect(r.map((e) => e.etapa)).toEqual(['MOCKUP', 'ARTE', 'PADRAO'])
     expect(r.find((e) => e.etapa === 'ARTE')?.atual).toBe(true)
     expect(r.find((e) => e.etapa === 'MOCKUP')?.atual).toBe(false)
     expect(r.every((e) => e.relevante)).toBe(true)
   })
 
-  it('CONFERENCIA: só ARTE e FICHA_TECNICA são relevantes; atual é a 1ª não concluída', () => {
-    const r = resumoEtapasTooltip('CONFERENCIA', { ARTE: 'CONCLUIDA' })
+  it('CONFERENCIA: só a ARTE é relevante; atual é a 1ª não concluída', () => {
+    const r = resumoEtapasTooltip('CONFERENCIA', { ARTE: 'EM_ANDAMENTO' })
     expect(r.find((e) => e.etapa === 'MOCKUP')?.relevante).toBe(false)
-    expect(r.find((e) => e.etapa === 'FICHA_TECNICA')?.atual).toBe(true)
+    expect(r.find((e) => e.etapa === 'ARTE')?.atual).toBe(true)
+    expect(r.some((e) => (e.etapa as string) === 'FICHA_TECNICA')).toBe(false)
   })
 
   it('tudo concluído: nenhuma etapa marcada como atual', () => {
-    const r = resumoEtapasTooltip('PARCIAL', { ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA', FICHA_TECNICA: 'CONCLUIDA' })
+    const r = resumoEtapasTooltip('PARCIAL', { ARTE: 'CONCLUIDA', PADRAO: 'CONCLUIDA' })
     expect(r.some((e) => e.atual)).toBe(false)
   })
 })

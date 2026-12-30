@@ -5022,6 +5022,13 @@ model PedidoProposta {
   // AprovaÃ§Ã£o de arte registrada manualmente (Req 2.7)
   aprovacaoArteEm    DateTime? @map("aprovacao_arte_em")
   aprovacaoArteForma String?   @map("aprovacao_arte_forma") @db.VarChar(16) // REPRESENTANTE|EMAIL|PRESENCIAL
+  // Verificacao obrigatoria da Pre-impressao (faca e arte: nova, existente ou alteracao). Sem ela o Comercial nao conclui.
+  preImpressaoVerificadaEm    DateTime? @map("pre_impressao_verificada_em")
+  preImpressaoVerificadaPorId String?   @map("pre_impressao_verificada_por_id")
+  preImpressaoVerificacao     Json?     @map("pre_impressao_verificacao")
+  // Liberacao ao PCP pelo Comercial: so depois dela a OP pode ser gerada (spec comercial-efetivacao-liberacao-pedido).
+  liberadoPcpEm    DateTime? @map("liberado_pcp_em")
+  liberadoPcpPorId String?   @map("liberado_pcp_por_id")
 
   criadoPorId  String   @map("criado_por_id")
   criadoEm     DateTime @default(now()) @map("criado_em")

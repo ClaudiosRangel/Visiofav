@@ -19,6 +19,7 @@ import { verificarAcessoMenu } from '../permissoes-pcp.routes'
 import { verificarPermissaoComercial } from '../../orcamento-grafico/permissoes-comercial.routes'
 import { emitirOpDoCalculo, EmissaoOpError } from '../../orcamento-grafico/orcamento-grafico-op.service'
 import { DadosOpError } from './dados-op.motor'
+import { exigirLiberacaoPcp, LiberacaoPcpPendenteError } from '../../orcamento-grafico/handoff-comercial/liberacao-pcp-gate.service'
 import { consultarSaldoCartao, listarItensDoPedido, obterDadosOp, salvarDadosOp } from './dados-op.service'
 
 type Usuario = { id: string; empresaId: string; perfil?: string }
@@ -27,6 +28,7 @@ function tratarErro(err: unknown, reply: FastifyReply) {
   if (err instanceof DadosOpError) return reply.status(err.statusCode).send({ message: err.message, code: err.code, erros: err.erros })
   if (err instanceof EmissaoOpError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
   if (err instanceof VariacaoProducaoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+  if (err instanceof LiberacaoPcpPendenteError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
   if (err instanceof z.ZodError) return reply.status(400).send({ message: 'Dados inválidos.', code: 'DADOS_INVALIDOS' })
   throw err
 }
@@ -99,6 +101,7 @@ export async function dadosOpRoutes(app: FastifyInstance) {
       const { itemId } = idItem.parse(request.params)
       if (!(await podeEscrever(user))) return reply.status(403).send({ message: 'Sem permissão para gerar a OP.', code: 'PERMISSAO_NEGADA' })
       const body = z.object({ dados: dadosSchema.optional(), opReserva: z.boolean().optional() }).parse(request.body ?? {})
+      await exigirLiberacaoPcp(user.empresaId, itemId)
       await exigirVariacaoCalculada(user.empresaId, itemId)
       if (body.dados) await salvarDadosOp(user.empresaId, itemId, user.id, body.dados)
       const r = await emitirOpDoCalculo(itemId, { opReserva: body.opReserva }, user.id, user.empresaId)

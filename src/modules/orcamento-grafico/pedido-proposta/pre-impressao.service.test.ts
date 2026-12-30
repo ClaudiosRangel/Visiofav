@@ -30,12 +30,12 @@ beforeEach(() => {
 })
 
 describe('garantirBoard', () => {
-  it('cria as 4 etapas quando não existem (idempotente)', async () => {
+  it('cria as 3 etapas quando não existem (idempotente)', async () => {
     const r = await garantirBoard(EMPRESA, PEDIDO)
-    expect(r.criadas).toBe(4)
+    expect(r.criadas).toBe(3)
     expect(prismaMock.etapaPreImpressao.createMany).toHaveBeenCalledOnce()
     const arg = prismaMock.etapaPreImpressao.createMany.mock.calls[0][0]
-    expect(arg.data).toHaveLength(4)
+    expect(arg.data).toHaveLength(3)
     expect(arg.data.every((d) => d.empresaId === EMPRESA)).toBe(true)
   })
 

@@ -1,5 +1,6 @@
 import { prisma } from '../../../lib/prisma'
 import { exigirOrcamentoDaEmpresa, paraNumero, type DbClient } from './hierarquia-common'
+import { situacaoDaConferencia, situacaoParaExibir } from '../handoff-comercial/conferencia-calculo.motor'
 
 /**
  * GET /:id/itens-resumo (Fase 1) — leitura leve dos itens do orçamento para o Grid_Itens.
@@ -23,6 +24,10 @@ export interface ItemResumoDTO {
   pedido: { id: string; numero: number } | null
   /** custoProducao != null && valorTotal != null (mesma regra do totalizador). */
   temCalculo: boolean
+  /** Conferência do cálculo pedida pelo Comercial (vale para os itens do orçamento): EM_CONFERENCIA | CONCLUIDA | null. */
+  conferenciaCalculo: 'EM_CONFERENCIA' | 'CONCLUIDA' | null
+  /** Conferido, mas o total mudou depois (precisa conferir de novo). */
+  conferenciaInvalidada: boolean
 }
 
 /** Item "com custo calculado" ⇔ custoProducao e valorTotal não nulos (regra única do Fechamento/Resumo). */
@@ -119,6 +124,27 @@ export async function listarItensResumo(
     pedido = null
   }
 
+  // Conferencia do calculo (pedida pelo Comercial apos o aceite). Falha de leitura nao derruba a grade.
+  let conferenciaCalculo: 'EM_CONFERENCIA' | 'CONCLUIDA' | null = null
+  let conferenciaInvalidada = false
+  try {
+    const orc = await db.orcamentoGrafico.findFirst({
+      where: { id: orcamentoId, empresaId },
+      select: { valorTotalConsolidado: true, conferenciaCalculoStatus: true, conferenciaCalculoValor: true },
+    })
+    if (orc) {
+      const bruta = situacaoDaConferencia({
+        status: orc.conferenciaCalculoStatus,
+        valorAtual: orc.valorTotalConsolidado as never,
+        valorConferido: orc.conferenciaCalculoValor as never,
+      })
+      conferenciaCalculo = situacaoParaExibir(bruta)
+      conferenciaInvalidada = bruta === 'INVALIDADA'
+    }
+  } catch {
+    conferenciaCalculo = null
+  }
+
   const mapaCalculo = new Map(calculos.map((c) => [c.id, c]))
   const mapaProduto = new Map(produtos.map((p) => [p.id, p]))
   const mapaEmbalagem = new Map(embalagens.map((e) => [e.id, e.descricao]))
@@ -146,6 +172,8 @@ export async function listarItensResumo(
       op: mapaOp.get(i.id) ?? null,
       pedido,
       temCalculo,
+      conferenciaCalculo,
+      conferenciaInvalidada,
     }
   })
 }

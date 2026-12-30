@@ -95,7 +95,7 @@ async function montar(user: PortalRepUser, filtros: Filtros) {
     const etapasPed = ped ? etapas.filter((e) => e.pedidoPropostaId === ped.id) : []
     const operacao = ped ? operacaoDoPedido(ped) : 'NOVO'
     const algumaIniciada = etapasPed.some((e) => e.status !== 'PENDENTE')
-    const relevantes = new Set(['ARTE', 'PADRAO', 'FICHA_TECNICA', 'MOCKUP'])
+    const relevantes = new Set(['ARTE', 'PADRAO', 'MOCKUP'])
     const entrada: EntradaFluxo = {
       solicitacaoStatus: s.status,
       solicitacaoMotivoRecusa: s.motivoRecusa,

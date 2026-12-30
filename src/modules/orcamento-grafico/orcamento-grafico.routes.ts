@@ -29,8 +29,6 @@ async function bloqueioFormatoDoOrcamento(
 }
 import { atualizarReformaDoOrcamento } from './reforma-tributaria-orcamento.service'
 import { aplicarPapelAvulsoDigitado } from './papel-avulso'
-import { exigirEtapasConcluidasParaLiberarPedidoVenda } from './fluxo-operacao/fluxo-pedido.service'
-import { FluxoOperacaoError } from './fluxo-operacao/fluxo-operacao.motor'
 import {
   condicaoVendaDoPrazoDoOrcamento,
   conferirParcelamentoDoOrcamento,
@@ -66,6 +64,9 @@ import {
   emitirOpEmLote,
   EmissaoOpError,
 } from './orcamento-grafico-op.service'
+import { exigirLiberacaoPcp, LiberacaoPcpPendenteError } from './handoff-comercial/liberacao-pcp-gate.service'
+import { fotoDaFicha, registrarAlteracaoFicha } from './pedido-proposta/ficha-master-log.service'
+import { obterFichaRascunho } from './pedido-proposta/pre-impressao.service'
 import type { ResultadoOrcamento } from './orcamento-grafico-calculo.service'
 import {
   obterCalculoGrafico,
@@ -148,7 +149,7 @@ import {
   gerarEncaixeSvg, gerarEncaixePdf, EncaixeError,
   salvarEncaixeArquivo, obterEncaixeArquivoInfo, obterEncaixeArquivoBinario, removerEncaixeArquivo,
 } from './handoff-comercial/encaixe-download.service'
-import { liberarPedidoParaPcp, LiberacaoError, exigeAssinaturaLiberacao } from './handoff-comercial/liberar-pedido-pcp.service'
+import { exigeAssinaturaLiberacao } from './handoff-comercial/liberar-pedido-pcp.service'
 import { montarJornadaPedido, JornadaError } from './handoff-comercial/jornada-pedido.service'
 import { listarPainelJornadas } from './handoff-comercial/jornada-lista.service'
 import { descritivoDaFolha } from './orcamento-grafico-relatorio.service'
@@ -4079,10 +4080,18 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       select: { id: true, estado: true },
     })
     if (pedido) {
+      const fichaAntes = await obterFichaRascunho(user.empresaId, pedido.id).catch(() => null)
       await prisma.pedidoProposta.updateMany({
         where: { id: pedido.id, empresaId: user.empresaId },
         data: { imagemFaca: body.imagemFaca } as never,
       })
+      if (fichaAntes) {
+        const fotoAntes = fotoDaFicha(fichaAntes)
+        await registrarAlteracaoFicha({
+          empresaId: user.empresaId, pedidoId: pedido.id, usuarioId: user.id, setor: 'ORCAMENTO',
+          antes: fotoAntes, depois: fotoDaFicha({ ...fichaAntes, imagemFaca: body.imagemFaca }),
+        }).catch((e) => console.error('[ficha-master] log da faca falhou (ignorado):', (e as Error)?.message))
+      }
       await prisma.logPedidoProposta.create({
         data: {
           pedidoPropostaId: pedido.id,
@@ -5053,26 +5062,12 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     throw err
   }
   // ─── Liberação do pedido (vindo de orçamento gráfico) para o PCP (R7) ─────
-  app.post('/pedidos/:pedidoId/liberar-pcp', async (request, reply) => {
-    const user = request.user as { id: string; empresaId: string; perfil?: string }
-    const { pedidoId } = z.object({ pedidoId: z.string().uuid() }).parse(request.params)
-    // Assinatura do setor (B6): senha do usuário, exigida conforme config.
-    const body = z.object({ senha: z.string().optional() }).parse(request.body ?? {})
-    if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeLiberarPcp'))) {
-      return reply.status(403).send({ message: 'Sem permissão para liberar pedidos ao PCP.' })
-    }
-    try {
-      await exigirEtapasConcluidasParaLiberarPedidoVenda(user.empresaId, pedidoId)
-      return reply.status(200).send(await liberarPedidoParaPcp(user.empresaId, pedidoId, user.id, { senha: body.senha }))
-    } catch (err) {
-      if (err instanceof FluxoOperacaoError) {
-        return reply.status(err.statusCode).send({ message: err.message, error: err.message, code: err.code })
-      }
-      if (err instanceof LiberacaoError) {
-        return reply.status(err.statusCode).send({ message: err.message, code: err.code })
-      }
-      throw err
-    }
+  app.post('/pedidos/:pedidoId/liberar-pcp', async (_request, reply) => {
+    // A liberacao para o PCP (geracao da OP) passou para o Comercial: Pedidos/Propostas > Liberar para PCP.
+    return reply.status(409).send({
+      message: 'A liberação para o PCP é feita pelo Comercial, em Pedidos/Propostas (Liberar para PCP).',
+      code: 'LIBERACAO_NO_COMERCIAL',
+    })
   })
 
   // ─── Consulta de CNPJ na Receita (interno — Novo Orçamento) ──────────────
@@ -8757,6 +8752,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     const { emails, ...opcoes } = body
 
     try {
+      // A OP so e gerada depois que o Comercial libera o pedido para o PCP.
+      await exigirLiberacaoPcp(user.empresaId, itemId)
       const resultado = await emitirOpDoCalculo(itemId, opcoes, user.id, user.empresaId)
       const avisos = [...resultado.avisos]
       if (emails && emails.length > 0) {
@@ -8767,6 +8764,7 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       return { op: resultado.op, avisos }
     } catch (err) {
       if (err instanceof EmissaoOpError) return reply.status(err.statusCode).send({ message: err.message })
+      if (err instanceof LiberacaoPcpPendenteError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
       throw err
     }
   })
@@ -8787,12 +8785,24 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       })
       .parse(request.body)
 
-    const resultados = await emitirOpEmLote(
-      body.itemIds,
+    const liberados: string[] = []
+    const bloqueados: Array<{ itemId: string; status: 'erro'; motivo: string }> = []
+    for (const itemId of body.itemIds) {
+      try {
+        await exigirLiberacaoPcp(user.empresaId, itemId)
+        liberados.push(itemId)
+      } catch (e) {
+        if (!(e instanceof LiberacaoPcpPendenteError)) throw e
+        bloqueados.push({ itemId, status: 'erro', motivo: e.message })
+      }
+    }
+    const emitidos = await emitirOpEmLote(
+      liberados,
       body.opcoes ?? {},
       user.id,
       user.empresaId,
     )
+    const resultados = [...emitidos, ...bloqueados]
     return { resultados }
   })
 

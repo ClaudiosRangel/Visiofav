@@ -25,11 +25,17 @@ import {
   concluirPreCalculo,
 } from './pre-impressao.service'
 import { PreImpressaoError, ETAPAS, STATUS_VALIDOS } from './pre-impressao.motor'
+import { VerificacaoError } from './pre-impressao-verificacao.motor'
+import { desfazerVerificacao, obterVerificacao, verificarPreImpressao } from './pre-impressao-verificacao.service'
+import { fotoDaFicha, listarHistoricoFicha, registrarAlteracaoFicha } from './ficha-master-log.service'
 
 type Usuario = { id: string; empresaId: string; perfil?: string }
 
 function tratarErro(err: unknown, reply: any) {
   if (err instanceof PreImpressaoError) {
+    return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+  }
+  if (err instanceof VerificacaoError) {
     return reply.status(err.statusCode).send({ message: err.message, code: err.code })
   }
   if (err instanceof z.ZodError) {
@@ -147,10 +153,20 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
       }
-      if (setor !== 'PRE_IMPRESSAO' && body.imagemFaca !== undefined) {
-        return reply.status(403).send({ message: 'Somente a Pré-impressão altera a imagem da faca.', code: 'FACA_SOMENTE_PRE_IMPRESSAO' })
+      // No Comercial a Ficha Master so recebe a Sigla Acabado (rota propria); os demais campos sao dos outros setores.
+      if (setor === 'COMERCIAL') {
+        return reply.status(403).send({ message: 'No Comercial a Ficha Master recebe só a Sigla Acabado. Os demais dados são preenchidos pelo Orçamento, pela Pré-impressão e pelo PCP.', code: 'FICHA_COMERCIAL_SO_SIGLA' })
       }
-      return await salvarFichaRascunho(user.empresaId, id, user.id, body)
+      if (setor !== 'PRE_IMPRESSAO' && setor !== 'ORCAMENTO' && body.imagemFaca !== undefined) {
+        return reply.status(403).send({ message: 'A imagem da faca é alterada pela Pré-impressão ou pelo Orçamento.', code: 'FACA_SOMENTE_PRE_IMPRESSAO' })
+      }
+      const antes = await obterFichaRascunho(user.empresaId, id)
+      const depois = await salvarFichaRascunho(user.empresaId, id, user.id, body)
+      await registrarAlteracaoFicha({
+        empresaId: user.empresaId, pedidoId: id, usuarioId: user.id, setor,
+        antes: fotoDaFicha(antes), depois: fotoDaFicha(depois),
+      }).catch((e) => console.error('[ficha-master] log falhou (ignorado):', (e as Error)?.message))
+      return depois
     } catch (err) {
       return tratarErro(err, reply)
     }
@@ -164,9 +180,73 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
       }
-      return await definirSiglaPedido(user.empresaId, id, body.siglaAcabado)
+      const antesSigla = await obterFichaRascunho(user.empresaId, id).catch(() => null)
+      const r = await definirSiglaPedido(user.empresaId, id, body.siglaAcabado)
+      if (antesSigla) {
+        const setorSigla = ((request.query as { setor?: string } | undefined)?.setor ?? 'COMERCIAL') as 'COMERCIAL' | 'ORCAMENTO' | 'PRE_IMPRESSAO'
+        const fotoAntes = fotoDaFicha(antesSigla)
+        await registrarAlteracaoFicha({
+          empresaId: user.empresaId, pedidoId: id, usuarioId: user.id, setor: setorSigla,
+          antes: fotoAntes, depois: { ...fotoAntes, siglaAcabado: body.siglaAcabado ?? null },
+        }).catch((e) => console.error('[ficha-master] log da sigla falhou (ignorado):', (e as Error)?.message))
+      }
+      return r
     } catch (err) {
       if (err instanceof SiglaAcabadoError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+      return tratarErro(err, reply)
+    }
+  })
+
+  // Historico da Ficha Master (todos os setores).
+  app.get('/pedidos-proposta/:id/ficha-historico', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return { historico: await listarHistoricoFicha(user.empresaId, id) }
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+
+  // Verificacao obrigatoria da Pre-impressao (faca e arte). Sem fluxo-guard: pode ser feita em qualquer etapa,
+  // porque o Comercial depende dela para concluir.
+  app.get('/pedidos-proposta/:id/pre-impressao/verificacao', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await obterVerificacao(user.empresaId, id)
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+  app.post('/pedidos-proposta/:id/pre-impressao/verificar', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await verificarPreImpressao(user.empresaId, id, user.id, request.body)
+    } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+  app.post('/pedidos-proposta/:id/pre-impressao/desfazer-verificacao', async (request, reply) => {
+    const user = request.user as Usuario
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const body = z.object({ motivo: z.string().max(500) }).parse(request.body ?? {})
+    try {
+      if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
+        return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
+      }
+      return await desfazerVerificacao(user.empresaId, id, user.id, body.motivo)
+    } catch (err) {
       return tratarErro(err, reply)
     }
   })

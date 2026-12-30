@@ -79,3 +79,21 @@ Faturar antes de despachar exige que a mercadoria saia acompanhada da NF-e. Se u
 
 ## Pontos em aberto
 - Nenhum de regra de negócio no momento. Falta aprovar o início da fase 1.
+
+## Ajustes do Comercial (29/12/2026)
+Decisões do usuário:
+1. **Liberar para PCP e efetivar a venda são ações distintas.** Liberar para PCP (Pedido/Proposta) gera de fato as OPs dos itens
+   do orçamento e grava `PedidoProposta.liberadoPcpEm/liberadoPcpPorId`. Sem a liberação nenhuma tela gera OP
+   (`handoff-comercial/liberacao-pcp-gate.service.ts`: PCP > Pedidos em Andamento "Gerar OP", orçamento "Emitir OP" e lote).
+   O botão de Vendas saiu; a rota antiga de Vendas responde 409 `LIBERACAO_NO_COMERCIAL`.
+2. **Pré-impressão obrigatória.** Toda proposta (representante ou direta) passa pela verificação de faca e arte
+   (NOVA | EXISTENTE | ALTERACAO), gravada em `preImpressaoVerificadaEm/PorId/Verificacao`. Sem ela o Comercial não conclui a
+   etapa dele. A etapa não pode mais ser pulada nos Fluxos por Operação. A tela mostra a faca e a arte já cadastradas no produto.
+3. **Etapa Ficha Técnica saiu da Pré-impressão**: a ficha técnica é a Ficha Master, construída ao longo dos setores.
+4. **Ficha Master única** (`FichaMasterPedidoPanel`) em Comercial, Orçamento, Pré-impressão e PCP. Todos veem tudo; Comercial
+   altera só a Sigla Acabado; Orçamento e Pré-impressão alteram dados técnicos e faca; PCP altera dados técnicos. Toda alteração
+   vai para o histórico (`log_ajuste_producao_op`, ação FICHA) com o setor.
+5. **Conferência de cálculo na relação de itens** do orçamento: selo "Conferir cálculo"/"Cálculo conferido" por item.
+
+Pendente (próxima rodada, PCP > Pedidos em Andamento): acompanhar as fases da Pré-impressão (somente leitura) e os
+preenchimentos da Ficha Master.

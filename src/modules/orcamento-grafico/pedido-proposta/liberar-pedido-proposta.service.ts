@@ -1,26 +1,34 @@
 /**
- * Liberação do Pedido/Proposta (RFQ) para PCP/Faturamento.
- * Spec comercial-pedido-proposta (Task 6).
+ * Liberar para o PCP (Pedido/Proposta, Comercial). Spec comercial-efetivacao-liberacao-pedido.
  *
- * Só libera quando TODAS as Fases_Exigidas estão resolvidas:
- *   1. orçamento vinculado existe e está orçado (status APROVADO = aceite do cliente);
- *   2. RFQ no estado ACEITO;
- *   3. OrcamentoGrafico.etapaCalculo == VALIDADO (cálculo conferido/assinado);
- *   4. se exigeAmostra, AprovacaoAmostra do orçamento APROVADA.
- * + perfil Supervisor_Comercial (ADMIN/SUPER_ADMIN/SUPERVISOR).
+ * Liberar para o PCP e efetivar a venda sao acoes DISTINTAS:
+ *   - efetivar (efetivacao.service) cria o Pedido de Venda;
+ *   - liberar para o PCP GERA AS OPs dos itens do orcamento e destrava a geracao de OP no PCP
+ *     (variacoes, reemissao). Sem a liberacao, nenhuma tela gera OP (ver liberacao-pcp-gate.service).
  *
- * Resolvidas as fases, COMPÕE a cadeia existente:
- *   converterOrcamentoEmPedido(orçamento) → liberarPedidoParaPcp(pedido).
- * Isolamento por empresaId EXPLÍCITO.
+ * So libera quando as fases estao resolvidas:
+ *   1. orcamento vinculado aprovado pelo cliente (APROVADO, ou ja efetivado = CONVERTIDO);
+ *   2. calculo validado (etapaCalculo VALIDADO);
+ *   3. conferencia do calculo concluida (quando a empresa exige);
+ *   4. Pre-impressao verificada (faca e arte);
+ *   5. amostra aprovada, quando exigida.
+ * + perfil Supervisor_Comercial (ADMIN/SUPER_ADMIN/SUPERVISOR) e assinatura com a senha (quando a empresa exige).
+ *
+ * Isolamento por empresaId EXPLICITO.
  */
 import { prisma } from '../../../lib/prisma'
 import { PedidoPropostaError } from './pedido-proposta-estado.service'
-import { converterOrcamentoEmPedido } from '../handoff-comercial/converter-orcamento.service'
-import { liberarPedidoParaPcp } from '../handoff-comercial/liberar-pedido-pcp.service'
+import {
+  LiberacaoError,
+  exigeAssinaturaLiberacao,
+  validarAssinaturaSetor,
+} from '../handoff-comercial/liberar-pedido-pcp.service'
 import { liberacaoPermitidaPorAmostra } from '../handoff-comercial/amostra.service'
 import { avaliarConferenciaParaEfetivar } from '../handoff-comercial/conferencia-calculo.service'
+import { emitirOpEmLote } from '../orcamento-grafico-op.service'
 
 const PERFIS_SUPERVISOR = ['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR']
+const ENCERRADOS = ['CANCELADO', 'PERDIDO']
 
 export interface FasePendente {
   fase: string
@@ -28,9 +36,10 @@ export interface FasePendente {
 }
 
 export interface LiberarResult {
-  pedidoVendaId: string
-  numeroPedido: number
-  opsEmitidas: unknown[]
+  /** Pedido de Venda ligado, quando a venda ja foi efetivada (pode ser null: sao acoes distintas). */
+  pedidoVendaId: string | null
+  numeroPedido: number | null
+  opsEmitidas: Array<{ itemId: string; status: string; numero?: number; motivo?: string }>
 }
 
 export async function liberarPedidoDePedidoProposta(
@@ -40,24 +49,27 @@ export async function liberarPedidoDePedidoProposta(
   perfil: string | undefined,
   opcoes?: { senha?: string },
 ): Promise<LiberarResult> {
-  // Perfil Supervisor_Comercial (Req 8.7).
   if (!perfil || !PERFIS_SUPERVISOR.includes(perfil)) {
-    throw new PedidoPropostaError(
-      403,
-      'Apenas supervisor/comercial pode liberar o pedido para produção.',
-      'SEM_PERMISSAO_LIBERACAO',
-    )
+    throw new PedidoPropostaError(403, 'Apenas supervisor/comercial pode liberar o pedido para o PCP.', 'SEM_PERMISSAO_LIBERACAO')
   }
 
   const rfq = await prisma.pedidoProposta.findFirst({
     where: { id: pedidoId, empresaId },
-    select: { id: true, estado: true, exigeAmostra: true, orcamentoGraficoId: true },
+    select: {
+      id: true, numero: true, estado: true, exigeAmostra: true, orcamentoGraficoId: true,
+      liberadoPcpEm: true, preImpressaoVerificadaEm: true,
+    },
   })
   if (!rfq) throw new PedidoPropostaError(404, 'Pedido/Proposta não encontrado.', 'NAO_ENCONTRADO')
+  if (ENCERRADOS.includes(rfq.estado)) {
+    throw new PedidoPropostaError(409, 'O pedido está encerrado (perdido ou cancelado).', 'PEDIDO_ENCERRADO')
+  }
+  if (rfq.liberadoPcpEm) {
+    throw new PedidoPropostaError(409, 'Este pedido já foi liberado para o PCP.', 'JA_LIBERADO')
+  }
 
   const pendentes: FasePendente[] = []
 
-  // Fase 1 — orçamento vinculado existe e está orçado (APROVADO).
   let orcamento: { id: string; status: string; etapaCalculo: string | null; pedidoVendaId: string | null } | null = null
   if (!rfq.orcamentoGraficoId) {
     pendentes.push({ fase: 'ORCAMENTO', motivo: 'Pedido ainda não foi encaminhado ao orçamento.' })
@@ -68,27 +80,24 @@ export async function liberarPedidoDePedidoProposta(
     })
     if (!orcamento) {
       pendentes.push({ fase: 'ORCAMENTO', motivo: 'Orçamento vinculado não encontrado.' })
-    } else if (orcamento.status !== 'APROVADO' && !(orcamento.status === 'CONVERTIDO' && orcamento.pedidoVendaId)) {
-      pendentes.push({ fase: 'ORCAMENTO', motivo: 'O orçamento ainda não foi aprovado (orçado/aceite do cliente).' })
+    } else if (orcamento.status !== 'APROVADO' && orcamento.status !== 'CONVERTIDO') {
+      pendentes.push({ fase: 'ACEITE_CLIENTE', motivo: 'O cliente ainda não aprovou o orçamento.' })
     }
   }
 
-  // Fase 2 — RFQ aceito pelo cliente.
-  if (rfq.estado !== 'ACEITO') {
-    pendentes.push({ fase: 'ACEITE_CLIENTE', motivo: 'O cliente ainda não aceitou a proposta.' })
-  }
-
-  // Fase 3 — cálculo validado/conferido.
   if (orcamento && orcamento.etapaCalculo && orcamento.etapaCalculo !== 'VALIDADO') {
     pendentes.push({ fase: 'CALCULO', motivo: 'O cálculo do orçamento ainda não foi validado (assinado).' })
   }
 
-  // Conferencia do calculo apos o aceite (so quando a empresa exige).
-  if (rfq.orcamentoGraficoId && orcamento) {
-    const conf = await avaliarConferenciaParaEfetivar(empresaId, rfq.orcamentoGraficoId)
-    if (!conf.liberada) pendentes.push({ fase: 'CONFERENCIA_CALCULO', motivo: conf.motivo ?? 'Calculo ainda nao conferido.' })
+  if (orcamento) {
+    const conf = await avaliarConferenciaParaEfetivar(empresaId, orcamento.id)
+    if (!conf.liberada) pendentes.push({ fase: 'CONFERENCIA_CALCULO', motivo: conf.motivo ?? 'Cálculo ainda não conferido.' })
   }
-  // Fase 4 — amostra aprovada quando exigida.
+
+  if (!rfq.preImpressaoVerificadaEm) {
+    pendentes.push({ fase: 'PRE_IMPRESSAO', motivo: 'A Pré-impressão ainda não verificou a faca e a arte.' })
+  }
+
   if (rfq.exigeAmostra && rfq.orcamentoGraficoId) {
     const amostra = await liberacaoPermitidaPorAmostra(empresaId, {
       id: rfq.orcamentoGraficoId,
@@ -101,31 +110,62 @@ export async function liberarPedidoDePedidoProposta(
   }
 
   if (pendentes.length > 0) {
-    const err = new PedidoPropostaError(
-      409,
-      'Há fases pendentes para liberar o pedido.',
-      'FASES_PENDENTES',
-    ) as PedidoPropostaError & { fasesPendentes?: FasePendente[] }
+    const err = new PedidoPropostaError(409, 'Há fases pendentes para liberar o pedido para o PCP.', 'FASES_PENDENTES') as PedidoPropostaError & {
+      fasesPendentes?: FasePendente[]
+    }
     err.fasesPendentes = pendentes
     throw err
   }
 
-  // Todas as fases resolvidas → compõe a cadeia existente.
-  // Pedido ja efetivado no Pedido/Proposta: reaproveita o Pedido de Venda e so libera ao PCP.
-  const jaEfetivadoId = orcamento?.status === 'CONVERTIDO' ? orcamento.pedidoVendaId : null
-  const conv = jaEfetivadoId
-    ? {
-        pedidoVendaId: jaEfetivadoId,
-        numeroPedido: (await prisma.pedidoVenda.findFirst({ where: { id: jaEfetivadoId, empresaId }, select: { numero: true } }))?.numero ?? 0,
-      }
-    : await converterOrcamentoEmPedido(empresaId, rfq.orcamentoGraficoId!, usuarioId)
-  const lib = await liberarPedidoParaPcp(empresaId, conv.pedidoVendaId, usuarioId, { senha: opcoes?.senha })
-
-  return {
-    pedidoVendaId: conv.pedidoVendaId,
-    numeroPedido: conv.numeroPedido,
-    opsEmitidas: lib.opsEmitidas,
+  // Assinatura do setor (senha do proprio usuario), quando a empresa exige.
+  let assinadoPor: string | null = null
+  if (await exigeAssinaturaLiberacao(empresaId)) {
+    try {
+      assinadoPor = await validarAssinaturaSetor(empresaId, usuarioId, opcoes?.senha)
+    } catch (e) {
+      if (e instanceof LiberacaoError) throw new PedidoPropostaError(e.statusCode, e.message, e.code ?? 'ASSINATURA_INVALIDA')
+      throw e
+    }
   }
+
+  // Marca a liberacao (condicional: evita liberacao dupla em cliques simultaneos).
+  const marcado = await prisma.pedidoProposta.updateMany({
+    where: { id: rfq.id, empresaId, liberadoPcpEm: null },
+    data: { liberadoPcpEm: new Date(), liberadoPcpPorId: usuarioId } as never,
+  })
+  if (marcado.count === 0) {
+    throw new PedidoPropostaError(409, 'Este pedido já foi liberado para o PCP.', 'JA_LIBERADO')
+  }
+
+  // Gera as OPs dos itens do orcamento (idempotente por item: OP existente nao e duplicada).
+  const itens = await prisma.itemOrcamentoGrafico.findMany({
+    where: { orcamentoId: orcamento!.id, empresaId },
+    orderBy: { sequencia: 'asc' },
+    select: { id: true },
+  })
+  const r = itens.length ? await emitirOpEmLote(itens.map((i) => i.id), {}, usuarioId, empresaId) : []
+  const opsEmitidas = r.map((x) => ({ itemId: x.itemId, status: x.status, numero: x.numero, motivo: x.motivo }))
+
+  const ok = opsEmitidas.filter((o) => o.status === 'ok').map((o) => o.numero)
+  await prisma.logPedidoProposta.create({
+    data: {
+      pedidoPropostaId: rfq.id,
+      empresaId,
+      estadoAnterior: rfq.estado,
+      estadoNovo: rfq.estado,
+      usuarioId,
+      tipoEvento: 'LIBERADO_PCP',
+      origem: `usuario:${usuarioId}`,
+      motivo: `Liberado para o PCP${assinadoPor ? ` (assinado por ${assinadoPor})` : ''}. OP(s): ${ok.length ? ok.join(', ') : 'nenhuma emitida'}.`,
+      dados: { opsEmitidas } as never,
+    } as never,
+  })
+
+  const pv = orcamento!.pedidoVendaId
+    ? await prisma.pedidoVenda.findFirst({ where: { id: orcamento!.pedidoVendaId, empresaId }, select: { id: true, numero: true } })
+    : null
+
+  return { pedidoVendaId: pv?.id ?? null, numeroPedido: pv?.numero ?? null, opsEmitidas }
 }
 
 /** Expõe a lista de fases pendentes p/ a rota montar o corpo do 409. */

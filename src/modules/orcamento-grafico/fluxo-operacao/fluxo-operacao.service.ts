@@ -17,6 +17,11 @@ function chave(operacao: Operacao) {
   return `comercial.fluxo.${operacao}`
 }
 
+/** A Pre-impressao e obrigatoria em toda operacao: toda proposta passa pela verificacao de faca e arte. */
+function comPreImpressaoObrigatoria<T extends { etapas: Array<{ etapa: string; ativa: boolean }> }>(f: T): T {
+  return { ...f, etapas: f.etapas.map((e) => (e.etapa === 'PRE_IMPRESSAO' ? { ...e, ativa: true } : e)) }
+}
+
 export async function obterFluxo(empresaId: string, operacao: Operacao): Promise<FluxoComEstado> {
   const param = await prisma.parametro.findUnique({
     where: { empresaId_chave: { empresaId, chave: chave(operacao) } },
@@ -24,12 +29,12 @@ export async function obterFluxo(empresaId: string, operacao: Operacao): Promise
   if (param?.valor) {
     try {
       const v = validarEtapas(JSON.parse(param.valor))
-      if (v.ok) return { operacao, etapas: v.etapas, personalizado: true }
+      if (v.ok) return comPreImpressaoObrigatoria({ operacao, etapas: v.etapas, personalizado: true })
     } catch {
       // valor corrompido: cai no padrão
     }
   }
-  return { ...fluxoPadrao(operacao), personalizado: false }
+  return comPreImpressaoObrigatoria({ ...fluxoPadrao(operacao), personalizado: false })
 }
 
 export async function listarFluxos(empresaId: string): Promise<FluxoComEstado[]> {
@@ -40,6 +45,10 @@ export async function salvarFluxo(empresaId: string, operacao: Operacao, etapas:
   const v = validarEtapas(etapas)
   if (!v.ok) {
     throw new FluxoOperacaoError(400, v.erros[0] ?? 'Fluxo inválido.', 'FLUXO_INVALIDO', v.erros)
+  }
+  if (v.etapas.some((e) => e.etapa === 'PRE_IMPRESSAO' && !e.ativa)) {
+    const msg = 'A Pré-impressão é obrigatória: toda proposta passa pela verificação de faca e arte.'
+    throw new FluxoOperacaoError(400, msg, 'PRE_IMPRESSAO_OBRIGATORIA', [msg])
   }
   const valor = JSON.stringify(v.etapas)
   await prisma.parametro.upsert({

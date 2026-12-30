@@ -8027,5 +8027,10 @@ async function migrarConferenciaCalculo() {
  */
 async function migrarEfetivacaoPedido() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "situacao_liberacao" VARCHAR(20)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "pre_impressao_verificada_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "pre_impressao_verificada_por_id" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "pre_impressao_verificacao" JSONB`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "liberado_pcp_em" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "liberado_pcp_por_id" TEXT`)
   console.log('OK Efetivacao do pedido (Comercial)')
 }

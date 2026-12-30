@@ -25,6 +25,8 @@ import {
 } from './fluxo-operacao.motor'
 import { obterFluxo } from './fluxo-operacao.service'
 import { concluirCalculoComOrcamento, EtapaCalculoError } from '../handoff-comercial/etapa-calculo.service'
+import { exigirPreImpressaoVerificada } from '../pedido-proposta/pre-impressao-verificacao.service'
+import { VerificacaoError } from '../pedido-proposta/pre-impressao-verificacao.motor'
 
 export const FLUXO_CONCLUIDO = 'CONCLUIDO' as const
 export type EtapaAtualPedido = EtapaFluxo | typeof FLUXO_CONCLUIDO
@@ -245,6 +247,15 @@ export async function concluirEtapaAtual(
     throw new FluxoOperacaoError(409, 'O fluxo deste pedido já foi concluído.', 'FLUXO_CONCLUIDO')
   }
   const atual = ctx.etapaAtual as EtapaFluxo
+  // O Comercial so conclui depois do ok da Pre-impressao (faca e arte verificadas).
+  if (atual === 'COMERCIAL') {
+    try {
+      await exigirPreImpressaoVerificada(empresaId, pedidoId)
+    } catch (e) {
+      if (e instanceof VerificacaoError) throw new FluxoOperacaoError(e.statusCode, e.message, e.code)
+      throw e
+    }
+  }
   const orcamentoConcluir = atual === 'ORCAMENTO' ? await exigirOrcamentoConcluivel(empresaId, pedidoId, usuarioId) : null
   const novo: EtapaAtualPedido = ctx.proxima ?? FLUXO_CONCLUIDO
   // Update condicional: evita dupla conclusao concorrente.
