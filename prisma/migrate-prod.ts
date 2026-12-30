@@ -6496,6 +6496,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarVariacaoProducao()
   await migrarConferenciaCalculo()
   await migrarEfetivacaoPedido()
+  await migrarCodigoVendedor()
 }
 
 /**
@@ -8033,4 +8034,21 @@ async function migrarEfetivacaoPedido() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "liberado_pcp_em" TIMESTAMP(3)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_proposta" ADD COLUMN IF NOT EXISTS "liberado_pcp_por_id" TEXT`)
   console.log('OK Efetivacao do pedido (Comercial)')
+}
+
+/**
+ * Codigo do vendedor/representante (na Carton Wega = codigo do Calcgraf). Aditivo e idempotente.
+ * Preenche so onde esta vazio, a partir do CPF provisorio SEM-DOC-<codigo> gravado pela importacao.
+ * Vendedores com CPF real recebem o codigo pelo script scripts/vincular-representantes-calcgraf.mjs.
+ */
+async function migrarCodigoVendedor() {
+  await prisma.$executeRawUnsafe(`ALTER TABLE "vendedor" ADD COLUMN IF NOT EXISTS "codigo" INTEGER`)
+  await prisma.$executeRawUnsafe(`
+    UPDATE "vendedor" v SET "codigo" = CAST(SUBSTRING(v."cpf" FROM 9) AS INTEGER)
+    WHERE v."codigo" IS NULL AND v."cpf" ~ '^SEM-DOC-[0-9]+$'
+      AND NOT EXISTS (
+        SELECT 1 FROM "vendedor" o WHERE o."empresa_id" = v."empresa_id" AND o."id" <> v."id"
+          AND o."codigo" = CAST(SUBSTRING(v."cpf" FROM 9) AS INTEGER))`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "vendedor_empresa_id_codigo_key" ON "vendedor"("empresa_id", "codigo")`)
+  console.log('OK Codigo do vendedor')
 }

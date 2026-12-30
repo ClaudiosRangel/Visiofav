@@ -12,6 +12,7 @@ const vendedorBodySchema = z.object({
   nome: z.string().min(1, 'Nome é obrigatório').max(150, 'Nome deve ter no máximo 150 caracteres'),
   cpf: z.string().min(1, 'CPF é obrigatório'),
   comissao: z.number().min(0, 'Comissão mínima é 0').max(100, 'Comissão máxima é 100'),
+  codigo: z.number().int().positive().nullable().optional(),
 })
 
 const listQuerySchema = z.object({
@@ -36,7 +37,11 @@ export async function vendedorRoutes(app: FastifyInstance) {
     const where: any = { empresaId: user.empresaId }
 
     if (busca) {
-      where.nome = { contains: busca, mode: 'insensitive' }
+      const cod = /^\d+$/.test(busca.trim()) ? Number(busca.trim()) : null
+      where.OR = [
+        { nome: { contains: busca, mode: 'insensitive' } },
+        ...(cod ? [{ codigo: cod }] : []),
+      ]
     }
 
     if (status !== undefined) {
@@ -77,12 +82,18 @@ export async function vendedorRoutes(app: FastifyInstance) {
       return reply.status(409).send({ message: 'CPF já cadastrado para um vendedor ativo nesta empresa' })
     }
 
+    if (body.codigo != null) {
+      const dup = await prisma.vendedor.findFirst({ where: { empresaId: user.empresaId, codigo: body.codigo }, select: { nome: true } })
+      if (dup) return reply.status(409).send({ message: `Código ${body.codigo} já usado por ${dup.nome}` })
+    }
+
     const vendedor = await prisma.vendedor.create({
       data: {
         empresaId: user.empresaId,
         nome: body.nome,
         cpf: body.cpf,
         comissao: body.comissao,
+        codigo: body.codigo ?? null,
       },
     })
 
@@ -122,12 +133,18 @@ export async function vendedorRoutes(app: FastifyInstance) {
       }
     }
 
+    if (body.codigo != null && body.codigo !== vendedor.codigo) {
+      const dup = await prisma.vendedor.findFirst({ where: { empresaId: user.empresaId, codigo: body.codigo, id: { not: id } }, select: { nome: true } })
+      if (dup) return reply.status(409).send({ message: `Código ${body.codigo} já usado por ${dup.nome}` })
+    }
+
     const atualizado = await prisma.vendedor.update({
       where: { id },
       data: {
         nome: body.nome,
         cpf: body.cpf,
         comissao: body.comissao,
+        ...(body.codigo !== undefined ? { codigo: body.codigo } : {}),
       },
     })
 

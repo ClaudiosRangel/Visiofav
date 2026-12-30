@@ -114,13 +114,16 @@ export async function portalRepAdminRoutes(app: FastifyInstance) {
         criadoEm: true,
         atualizadoEm: true,
         vendedor: {
-          select: { id: true, nome: true, cpf: true },
+          select: { id: true, nome: true, cpf: true, codigo: true },
         },
       },
       orderBy: { criadoEm: 'desc' },
     })
 
-    return reply.status(200).send(representantes)
+    // A tela lê `vendedorNome` (campo achatado). Sem ele o nome saía vazio.
+    return reply.status(200).send(
+      representantes.map((r) => ({ ...r, vendedorNome: r.vendedor?.nome ?? '', vendedorCodigo: r.vendedor?.codigo ?? null })),
+    )
   })
 
   // ─── GET /vendedores-disponiveis — vendedores sem conta de representante ────

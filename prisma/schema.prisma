@@ -692,6 +692,8 @@ model Vendedor {
   id           String   @id @default(uuid())
   empresaId    String   @map("empresa_id")
   empresa      Empresa  @relation(fields: [empresaId], references: [id])
+  /// Código do representante/vendedor. Na Carton Wega segue o código do Calcgraf (NomesxVendedores.Codigo).
+  codigo       Int?
   nome         String   @db.VarChar(150)
   cpf          String   @db.VarChar(14)
   comissao     Decimal  @db.Decimal(5, 2)
@@ -705,6 +707,7 @@ model Vendedor {
   representanteCredencial RepresentanteCredencial?
 
   @@unique([empresaId, cpf])
+  @@unique([empresaId, codigo])
   @@map("vendedor")
 }
 
