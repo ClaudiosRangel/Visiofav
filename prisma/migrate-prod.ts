@@ -6495,6 +6495,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarAjusteProducaoOp()
   await migrarVariacaoProducao()
   await migrarConferenciaCalculo()
+  await migrarEfetivacaoPedido()
 }
 
 /**
@@ -8018,4 +8019,13 @@ async function migrarConferenciaCalculo() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "orcamento_grafico" ADD COLUMN IF NOT EXISTS "conferencia_calculo_valor" DECIMAL(14,2)`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "usuario" ADD COLUMN IF NOT EXISTS "pin_aprovacao_hash" VARCHAR(200)`)
   console.log('OK Conferencia do calculo (Comercial)')
+}
+
+/**
+ * Comercial - situacao de liberacao do Pedido de Venda efetivado a partir do Pedido/Proposta
+ * (spec comercial-efetivacao-liberacao-pedido, fase 1). Aditivo e idempotente.
+ */
+async function migrarEfetivacaoPedido() {
+  await prisma.$executeRawUnsafe(`ALTER TABLE "pedido_venda" ADD COLUMN IF NOT EXISTS "situacao_liberacao" VARCHAR(20)`)
+  console.log('OK Efetivacao do pedido (Comercial)')
 }

@@ -58,17 +58,17 @@ export async function liberarPedidoDePedidoProposta(
   const pendentes: FasePendente[] = []
 
   // Fase 1 — orçamento vinculado existe e está orçado (APROVADO).
-  let orcamento: { id: string; status: string; etapaCalculo: string | null } | null = null
+  let orcamento: { id: string; status: string; etapaCalculo: string | null; pedidoVendaId: string | null } | null = null
   if (!rfq.orcamentoGraficoId) {
     pendentes.push({ fase: 'ORCAMENTO', motivo: 'Pedido ainda não foi encaminhado ao orçamento.' })
   } else {
     orcamento = await prisma.orcamentoGrafico.findFirst({
       where: { id: rfq.orcamentoGraficoId, empresaId },
-      select: { id: true, status: true, etapaCalculo: true },
+      select: { id: true, status: true, etapaCalculo: true, pedidoVendaId: true },
     })
     if (!orcamento) {
       pendentes.push({ fase: 'ORCAMENTO', motivo: 'Orçamento vinculado não encontrado.' })
-    } else if (orcamento.status !== 'APROVADO') {
+    } else if (orcamento.status !== 'APROVADO' && !(orcamento.status === 'CONVERTIDO' && orcamento.pedidoVendaId)) {
       pendentes.push({ fase: 'ORCAMENTO', motivo: 'O orçamento ainda não foi aprovado (orçado/aceite do cliente).' })
     }
   }
@@ -111,7 +111,14 @@ export async function liberarPedidoDePedidoProposta(
   }
 
   // Todas as fases resolvidas → compõe a cadeia existente.
-  const conv = await converterOrcamentoEmPedido(empresaId, rfq.orcamentoGraficoId!, usuarioId)
+  // Pedido ja efetivado no Pedido/Proposta: reaproveita o Pedido de Venda e so libera ao PCP.
+  const jaEfetivadoId = orcamento?.status === 'CONVERTIDO' ? orcamento.pedidoVendaId : null
+  const conv = jaEfetivadoId
+    ? {
+        pedidoVendaId: jaEfetivadoId,
+        numeroPedido: (await prisma.pedidoVenda.findFirst({ where: { id: jaEfetivadoId, empresaId }, select: { numero: true } }))?.numero ?? 0,
+      }
+    : await converterOrcamentoEmPedido(empresaId, rfq.orcamentoGraficoId!, usuarioId)
   const lib = await liberarPedidoParaPcp(empresaId, conv.pedidoVendaId, usuarioId, { senha: opcoes?.senha })
 
   return {

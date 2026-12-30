@@ -1,6 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { authenticate } from '../../../middleware/authenticate'
 import { obterComissoes } from './comissoes.service'
+import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
+import { podeAlterarComissao } from '../handoff-comercial/efetivacao.motor'
+import { responsaveisDoOrcamento } from '../handoff-comercial/efetivacao.service'
 import { prisma } from '../../../lib/prisma'
 import { ComissaoError, recarregarAgentesDoCliente, salvarAgentesDoOrcamento } from '../../comissao-agentes/comissao-agentes.service'
 import { obterDadosItem } from './dados-item.service'
@@ -51,6 +54,28 @@ async function tratarComissao<T>(reply: FastifyReply, fn: () => Promise<T>) {
   }
 }
 
+/**
+ * O percentual de comissao so muda pelo responsavel pelo orcamento, por admins ou por quem tiver a permissao
+ * "Alterar comissao" (supervisores autorizados). Devolve a resposta de erro, ou null quando pode seguir.
+ */
+async function usuarioPodeAlterarComissao(request: FastifyRequest, orcamentoId: string): Promise<boolean | null> {
+  const user = request.user as UsuarioToken & { perfil?: string }
+  const responsaveis = await responsaveisDoOrcamento(user.empresaId, orcamentoId)
+  if (!responsaveis) return null
+  const temPermissao = await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeAlterarComissao')
+  return podeAlterarComissao({ usuarioId: user.id, responsaveisIds: responsaveis, perfil: user.perfil, temPermissao })
+}
+
+async function negarSeSemPermissaoComissao(request: FastifyRequest, reply: FastifyReply, orcamentoId: string) {
+  const pode = await usuarioPodeAlterarComissao(request, orcamentoId)
+  if (pode === null) return reply.status(404).send({ message: 'Orçamento não encontrado' })
+  if (pode) return null
+  return reply.status(403).send({
+    message: 'O percentual de comissão só pode ser alterado pelo responsável pelo orçamento, por supervisor autorizado ou por administrador.',
+    code: 'COMISSAO_PROTEGIDA',
+  })
+}
+
 function empresaDe(request: FastifyRequest): string {
   return (request.user as UsuarioToken).empresaId
 }
@@ -94,7 +119,11 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
   // Aba Comissões.
   app.get('/:id/comissoes', async (request, reply) => {
     const { id } = paramsOrcamentoSchema.parse(request.params)
-    return tratar(reply, () => obterComissoes(id, empresaDe(request)))
+    return tratar(reply, async () => {
+      const dados = await obterComissoes(id, empresaDe(request))
+      const pode = await usuarioPodeAlterarComissao(request, id)
+      return { ...dados, podeAlterarPercentual: pode !== false }
+    })
   })
 
   // Aba Comissões: grava os agentes do orçamento (% editável). Recalcule os itens para o preço refletir.
@@ -107,6 +136,8 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
           .max(20),
       })
       .parse(request.body)
+    const negado = await negarSeSemPermissaoComissao(request, reply, id)
+    if (negado) return negado
     return tratarComissao(reply, async () => {
       await salvarAgentesDoOrcamento(prisma, empresaDe(request), id, body.agentes)
       // A comissão entra no CEV: o preço já calculado fica desatualizado até recalcular.
@@ -118,6 +149,8 @@ export async function hierarquiaRoutes(app: FastifyInstance) {
   // Aba Comissões: recarrega os agentes do cadastro do cliente (descarta ajustes).
   app.post('/:id/comissoes/recarregar', async (request, reply) => {
     const { id } = paramsOrcamentoSchema.parse(request.params)
+    const negado = await negarSeSemPermissaoComissao(request, reply, id)
+    if (negado) return negado
     return tratarComissao(reply, async () => {
       await recarregarAgentesDoCliente(prisma, empresaDe(request), id)
       await marcarPrecisaRecalcular(empresaDe(request), id)

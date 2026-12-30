@@ -170,14 +170,10 @@ function montarDados(input: Partial<CriarPedidoPropostaInput>) {
       throw e
     }
   }
-  // Origem INTERNA dispensa representante/vendedor.
-  if (input.origem === 'INTERNA') {
-    dados.representanteId = null
-    dados.vendedorId = null
-  } else {
-    if (input.representanteId !== undefined) dados.representanteId = input.representanteId
-    if (input.vendedorId !== undefined) dados.vendedorId = input.vendedorId
-  }
+  // Representante/vendedor: obrigatorio so em REPRESENTANTE/VENDEDOR. Na proposta INTERNA (direta) e opcional
+  // e pode ser escolhido/alterado (quem atende internamente).
+  if (input.representanteId !== undefined) dados.representanteId = input.representanteId
+  if (input.vendedorId !== undefined) dados.vendedorId = input.vendedorId
 
   // Entrega única ignora os dias.
   if (input.tipoEntrega === 'UNICA') dados.entregaFracionadaDias = null

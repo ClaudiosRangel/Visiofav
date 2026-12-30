@@ -893,6 +893,10 @@ model PedidoVenda {
   tipoAcrescimo         String?         @map("tipo_acrescimo") @db.VarChar(20)
   enderecoEntrega       Json?           @map("endereco_entrega")
   orcamentoOrigemId     String?         @map("orcamento_origem_id")
+  // Situacao de liberacao pelo Comercial (spec comercial-efetivacao-liberacao-pedido).
+  // null = pedido antigo/sem controle. PRODUZINDO = efetivado, ainda nao liberado para faturamento.
+  // Fase 3 acrescenta FATURAR_PARCIAL e FATURAR_COMPLETO (derivadas das liberacoes).
+  situacaoLiberacao String? @map("situacao_liberacao") @db.VarChar(20)
   dataLimiteAtendimento DateTime?       @map("data_limite_atendimento")
   // Hand-off comercial (spec orcamento-grafico-handoff-comercial): quando true,
   // a liberaÃ§Ã£o do pedido para o PCP exige AprovacaoAmostra APROVADA.

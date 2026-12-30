@@ -91,7 +91,7 @@ export async function converterOrcamentoEmPedido(
           id: true, descricao: true, quantidade: true,
           valorTotal: true, custoProducao: true,
           calculoGraficoOrigemId: true,
-          tipoEmbalagem: { select: { descricao: true } },
+          tipoEmbalagemId: true,
         },
       },
     },
@@ -176,6 +176,12 @@ export async function converterOrcamentoEmPedido(
   // Monta a lista de itens a criar. Multi-item: um por ItemOrcamentoGrafico.
   // Single-item (legado, sem itens): um item a partir do cabeçalho.
   type ItemConverter = { produtoId: string | null; descricao: string | null; quantidade: number; valorTotal: number }
+  // O item guarda so o id do tipo de embalagem (sem relacao no schema): busca as descricoes a parte.
+  const idsTipo = [...new Set(orcamento.itens.map((i) => i.tipoEmbalagemId).filter(Boolean))]
+  const tiposDosItens = idsTipo.length
+    ? await prisma.tipoEmbalagem.findMany({ where: { id: { in: idsTipo }, empresaId }, select: { id: true, descricao: true } })
+    : []
+  const descricaoTipoPorId = new Map(tiposDosItens.map((t) => [t.id, t.descricao]))
   const itensParaConverter: ItemConverter[] = []
 
   if (orcamento.itens.length > 0) {
@@ -183,7 +189,7 @@ export async function converterOrcamentoEmPedido(
       const doCadastro = siglas.produtoPorItem.get(it.id)
       itensParaConverter.push({
         produtoId: doCadastro?.id ?? null,
-        descricao: doCadastro?.nome ?? it.descricao ?? it.tipoEmbalagem?.descricao ?? null,
+        descricao: doCadastro?.nome ?? it.descricao ?? descricaoTipoPorId.get(it.tipoEmbalagemId) ?? null,
         quantidade: Number(it.quantidade) || 0,
         // Reforma Tributária aplicada: valor sem o IBS/CBS (a NF-e soma o tributo por fora).
         valorTotal: valorDoItemParaPedido(orcamento.reformaTributaria, it.id, Number(it.valorTotal) || 0),

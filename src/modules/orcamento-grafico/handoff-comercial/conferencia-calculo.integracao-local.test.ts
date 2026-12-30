@@ -140,7 +140,8 @@ describe.skipIf(!rodar)('conferencia do calculo — integracao real', () => {
   })
 
   it('sem PIN cadastrado o sistema avisa onde cadastrar', async () => {
-    const err = await conferirCalculo(empresaId, ids.orcamento, usr(u.calc), '123456').catch((e) => e as ConferenciaCalculoError)
+    const err = (await conferirCalculo(empresaId, ids.orcamento, usr(u.calc), '123456').catch((e) => e)) as ConferenciaCalculoError
+    expect(err).toBeInstanceOf(ConferenciaCalculoError)
     expect(err.code).toBe('PIN_NAO_CADASTRADO')
     expect(err.message).toMatch(/Configurador/)
   })

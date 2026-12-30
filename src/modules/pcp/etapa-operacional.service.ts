@@ -559,17 +559,19 @@ export async function concluirEtapa(
         })
         if (item?.orcamentoId) {
           const pedido = await prisma.pedidoVenda.findFirst({
-            where: { empresaId, orcamentoOrigemId: item.orcamentoId, status: { in: ['CONFIRMADO', 'EM_SEPARACAO'] } },
+            where: { empresaId, orcamentoOrigemId: item.orcamentoId, status: { not: 'CANCELADO' } },
             select: { id: true, numero: true },
           })
           if (pedido) {
-            await prisma.pedidoVenda.update({ where: { id: pedido.id }, data: { status: 'EFETIVADO' } })
+            // NAO muda o status fiscal do pedido: EFETIVADO em Vendas significa "ja faturado" e bloquearia o faturamento
+            // parcial. Quem decide faturar/expedir e o Comercial (spec comercial-efetivacao-liberacao-pedido).
+            // So avisa o Comercial.
             await prisma.notificacaoComercial.create({
               data: {
                 empresaId,
-                tipo: 'PEDIDO_EFETIVADO',
-                titulo: `Pedido ${pedido.numero} pronto para faturar`,
-                mensagem: `A produção do pedido ${pedido.numero} foi concluída. Pronto para emissão de NF-e.`,
+                tipo: 'PRODUCAO_CONCLUIDA',
+                titulo: `Produção do pedido ${pedido.numero} concluída`,
+                mensagem: `A produção de uma OP do pedido ${pedido.numero} foi concluída. A liberação para faturamento e expedição é decisão do Comercial.`,
                 referenciaTipo: 'PEDIDO_VENDA',
                 referenciaId: pedido.id,
               },

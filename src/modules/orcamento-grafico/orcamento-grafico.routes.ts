@@ -107,7 +107,7 @@ import {
   aplicarMateriaisComputadosAoResultado,
   type MaterialAcabamentoVinculo,
 } from './calculo-grafico/materiais-computados.service'
-import { converterOrcamentoEmPedido, ConversaoError } from './handoff-comercial/converter-orcamento.service'
+
 import { recalcularSelecoesDoItem } from './cadastros-graficos/recalculo-selecoes.service'
 import { obterConfigTemplate, TemplatePropostaError } from './template-proposta.service'
 import { camposPdfDosItens, montarItensProposta, resolverEnvioProposta } from './proposta-dados.service'
@@ -4862,32 +4862,13 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
    * aprovada, ou quando a margem está fora da alçada (gate — onda 3).
    * Spec orcamento-grafico-handoff-comercial.
    */
-  app.post('/:id/converter', async (request, reply) => {
-    const user = request.user as { id: string; empresaId: string; perfil?: string }
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
-    const body = z.object({
-      descontoPercent: z.coerce.number().min(0).max(100).optional(),
-      gateAprovado: z.boolean().optional(),
-    }).parse(request.body ?? {})
-    // Permissão do Comercial (B10)
-    if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeConverterPedido'))) {
-      return reply.status(403).send({ message: 'Sem permissão para converter pedidos no Comercial.' })
-    }
-    if ((body.descontoPercent ?? 0) > 0 && !(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeAplicarDesconto'))) {
-      return reply.status(403).send({ message: 'Sem permissão para aplicar desconto.' })
-    }
-    try {
-      const r = await converterOrcamentoEmPedido(user.empresaId, id, user.id, {
-        descontoPercent: body.descontoPercent,
-        gateAprovado: body.gateAprovado,
-      })
-      return reply.status(201).send(r)
-    } catch (err) {
-      if (err instanceof ConversaoError) {
-        return reply.status(err.statusCode).send({ message: err.message, code: err.code })
-      }
-      throw err
-    }
+  app.post('/:id/converter', async (_request, reply) => {
+    // O orcamento nao converte mais em pedido: o pedido e efetivado no Pedido/Proposta (Comercial).
+    // Para um orcamento em rascunho, use "Transformar em proposta".
+    return reply.status(409).send({
+      message: 'O orçamento não converte mais em pedido. Efetive o pedido em Pedidos/Propostas (se o orçamento ainda é rascunho, transforme-o em proposta antes).',
+      code: 'CONVERSAO_NO_PEDIDO_PROPOSTA',
+    })
   })
 
   // ─── Caixa "Orçamentos a converter" (R4) ─────────────────────────────────
