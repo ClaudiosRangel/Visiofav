@@ -124,7 +124,12 @@ function nomeFamilia(itens) {
   let p = nomes[0]
   for (const n of nomes.slice(1)) { let i = 0; while (i < p.length && i < n.length && p[i] === n[i]) i++; p = p.slice(0, i) }
   p = p.replace(/[\s\-/(,.]+$/, '').trim()
-  return (p.length >= 8 ? p : itens[0].descricao).slice(0, 200)
+  // Final comum (ex.: "- FUNDO AUTOMÁTICO") distingue famílias de mesmo começo.
+  let f = nomes[0]
+  for (const n of nomes.slice(1)) { let i = 0; while (i < f.length && i < n.length && f[f.length - 1 - i] === n[n.length - 1 - i]) i++; f = f.slice(f.length - i) }
+  f = f.replace(/^[^A-Z0-9À-Ú]+/, '').trim()
+  const base = p.length >= 8 ? p : itens[0].descricao
+  return (f.length >= 4 && !base.endsWith(f) ? `${base} - ${f}` : base).slice(0, 200)
 }
 const familias = new Map() // clienteId|chave
 let famSemCliente = 0
@@ -145,6 +150,19 @@ for (const g of porCalculo.values()) {
   else {
     atual.vezes++
     if (g.data && (!atual.data || g.data > atual.data)) { atual.data = g.data; atual.calc = g.num; atual.itens = itens }
+  }
+}
+
+// Mesmo nome no mesmo cliente: acrescenta a faixa de Siglas para o representante distinguir.
+const nomesPorCliente = new Map()
+for (const f of familias.values()) {
+  const k = `${f.clienteId}|${f.nome}`
+  nomesPorCliente.set(k, (nomesPorCliente.get(k) ?? 0) + 1)
+}
+for (const f of familias.values()) {
+  if ((nomesPorCliente.get(`${f.clienteId}|${f.nome}`) ?? 0) > 1) {
+    const s = f.itens.map((i) => i.sigla).sort()
+    f.nome = `${f.nome} (${s[0]}${s.length > 1 ? ` a ${s[s.length - 1]}` : ''})`.slice(0, 200)
   }
 }
 
