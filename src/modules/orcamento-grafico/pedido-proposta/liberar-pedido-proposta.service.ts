@@ -26,6 +26,7 @@ import {
 import { liberacaoPermitidaPorAmostra } from '../handoff-comercial/amostra.service'
 import { avaliarConferenciaParaEfetivar } from '../handoff-comercial/conferencia-calculo.service'
 import { emitirOpEmLote } from '../orcamento-grafico-op.service'
+import { itensParaOp } from '../../pcp/versao-producao/versao-producao.service'
 
 const PERFIS_SUPERVISOR = ['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR']
 const ENCERRADOS = ['CANCELADO', 'PERDIDO']
@@ -154,8 +155,10 @@ export async function liberarPedidoDePedidoProposta(
     await prisma.pedidoProposta.updateMany({ where: { id: rfq.id, empresaId }, data: { liberadoPcpEm: null, liberadoPcpPorId: null } as never })
     throw new PedidoPropostaError(400, 'A liberação de parte das entregas só vale para orçamento de um item. Libere toda a programação.', 'PARCIAL_VARIOS_ITENS')
   }
+  // Item com versão de produção (modo produção): a OP sai da versão, não do item aprovado.
+  const idsOp = await itensParaOp(empresaId, rfq.id, itens.map((i) => i.id))
   const r = itens.length
-    ? await emitirOpEmLote(itens.map((i) => i.id), opcoes?.liberacao ? { liberacao: opcoes.liberacao } : {}, usuarioId, empresaId)
+    ? await emitirOpEmLote(idsOp, opcoes?.liberacao ? { liberacao: opcoes.liberacao } : {}, usuarioId, empresaId)
     : []
   const opsEmitidas = r.map((x) => ({ itemId: x.itemId, status: x.status, numero: x.numero, motivo: x.motivo }))
 
@@ -178,7 +181,7 @@ export async function liberarPedidoDePedidoProposta(
     ? await prisma.pedidoVenda.findFirst({ where: { id: orcamento!.pedidoVendaId, empresaId }, select: { id: true, numero: true } })
     : null
 
-  return { pedidoVendaId: pv?.id ?? null, numeroPedido: pv?.numero ?? null, opsEmitidas, itemIds: itens.map((i) => i.id) }
+  return { pedidoVendaId: pv?.id ?? null, numeroPedido: pv?.numero ?? null, opsEmitidas, itemIds: idsOp }
 }
 
 /** Expõe a lista de fases pendentes p/ a rota montar o corpo do 409. */

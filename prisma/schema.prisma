@@ -9502,6 +9502,8 @@ model ItemVariacaoProducao {
   itemId              String   @unique @map("item_id")
   itemOrigemId        String   @map("item_origem_id")
   quantidadeOrigem    Int      @map("quantidade_origem")
+  /// Versão de produção do item (modo produção): substitui o item aprovado na geração da OP. Uma por item de origem.
+  versaoProducao      Boolean  @default(false) @map("versao_producao")
   observacao          String?  @db.Text
   criadoPorId         String   @map("criado_por_id")
   criadoEm            DateTime @default(now()) @map("criado_em")

@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma'
-import { carregarOrcamentosPorPedidos, extrairNumero } from './orcamentos-base'
+import { carregarOrcamentosPorIds, carregarOrcamentosPorPedidos, extrairNumero, type OrcamentoBase } from './orcamentos-base'
+import { custoAjustadoPorOrcamento } from '../pcp/versao-producao/versao-producao.service'
 import { desvioPerc, margemBrutaPerc } from './gerencial-calculo'
 import { semaforo, type Semaforo } from './gerencial-semaforo'
 import { horasPorVelocidade } from '../pcp/apontamentos-bi/apontamentos-valorizacao.service'
@@ -29,6 +30,14 @@ export interface LinhaProducaoOrcado {
   desvioTransformacaoPerc: number | null
   margemOrcadaPerc: number | null
   margemRealizadaEstimadaPerc: number | null
+  /** Custo recalculado com a versão de produção (modo produção). Sem versão = o orçado. */
+  custoAjustado: number
+  temVersaoProducao: boolean
+  margemAjustadaPerc: number | null
+  /** Lucro (valor de venda − custo) em R$: orçado, ajustado e realizado estimado. */
+  lucroOrcado: number
+  lucroAjustado: number
+  lucroRealizadoEstimado: number | null
   semaforo: Semaforo
   avisos: string[]
 }
@@ -48,7 +57,7 @@ export interface ProducaoOrcadoDTO {
 }
 
 const AVISO_ESTIMATIVA =
-  'Custo real estimado: horas (produção ÷ velocidade do centro + setup) × custo-hora. O material permanece o orçado. Centros sem custo-hora ou velocidade ficam sem estimativa.'
+  'Orçado: o custo aprovado. Ajustado: o custo recalculado da versão de produção (modo produção). Realizado: o ajustado com a transformação trocada pelas horas apontadas (produção ÷ velocidade do centro + setup) × custo-hora; o material fica o do ajustado. Centros sem custo-hora ou velocidade ficam sem estimativa.'
 
 function arred2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100
@@ -59,11 +68,11 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
     where: {
       empresaId,
       status: 'CONCLUIDA',
-      pedidoVendaId: { not: null },
+      OR: [{ pedidoVendaId: { not: null } }, { orcamentoItemId: { not: null } }],
       dataFimReal: { gte: periodo.inicio, lte: periodo.fim },
     },
     select: {
-      id: true, numero: true, pedidoVendaId: true, quantidadeProduzida: true, quantidadeRejeitada: true,
+      id: true, numero: true, pedidoVendaId: true, orcamentoItemId: true, quantidadeProduzida: true, quantidadeRejeitada: true,
       etapas: {
         select: {
           quantidadeProduzida: true, tempoOperacaoCalculado: true, tempoSetupMinutos: true,
@@ -73,9 +82,41 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
     },
   })
 
-  const pedidoIds = [...new Set(ops.map((o) => o.pedidoVendaId).filter((x): x is string => !!x))]
-  const orcs = await carregarOrcamentosPorPedidos(empresaId, pedidoIds)
-  const orcPorPedido = new Map(orcs.map((o) => [o.pedidoVendaId as string, o]))
+  // OP do orçamento (ou da versão de produção) -> orçamento aprovado, pelo item; OP antiga -> pelo pedido de venda.
+  const itemIds = [...new Set(ops.map((o) => o.orcamentoItemId).filter((x): x is string => !!x))]
+  const itensOp = itemIds.length
+    ? await prisma.itemOrcamentoGrafico.findMany({
+        where: { empresaId, id: { in: itemIds } },
+        select: { id: true, orcamentoId: true, orcamento: { select: { tipo: true } } },
+      })
+    : []
+  const variacoesOp = itemIds.length
+    ? await prisma.itemVariacaoProducao.findMany({ where: { empresaId, itemId: { in: itemIds } }, select: { itemId: true, pedidoPropostaId: true } })
+    : []
+  const pedidosVar = variacoesOp.length
+    ? await prisma.pedidoProposta.findMany({ where: { empresaId, id: { in: [...new Set(variacoesOp.map((v) => v.pedidoPropostaId))] } }, select: { id: true, orcamentoGraficoId: true } })
+    : []
+  const orcDoPedidoProp = new Map(pedidosVar.map((p) => [p.id, p.orcamentoGraficoId]))
+  const orcDaVariacao = new Map(variacoesOp.map((v) => [v.itemId, orcDoPedidoProp.get(v.pedidoPropostaId) ?? null]))
+  const orcDoItem = new Map<string, string>()
+  for (const it of itensOp) {
+    const alvo = it.orcamento.tipo === 'PRODUCAO' ? orcDaVariacao.get(it.id) : it.orcamentoId
+    if (alvo) orcDoItem.set(it.id, alvo)
+  }
+  const pedidoIds = [...new Set(ops.filter((o) => !(o.orcamentoItemId && orcDoItem.has(o.orcamentoItemId))).map((o) => o.pedidoVendaId).filter((x): x is string => !!x))]
+  const [orcsPedido, orcsItem] = await Promise.all([
+    carregarOrcamentosPorPedidos(empresaId, pedidoIds),
+    carregarOrcamentosPorIds(empresaId, [...new Set(orcDoItem.values())]),
+  ])
+  const orcPorPedido = new Map(orcsPedido.map((o) => [o.pedidoVendaId as string, o]))
+  const orcPorId = new Map<string, OrcamentoBase>([...orcsPedido, ...orcsItem].map((o) => [o.id, o]))
+  const orcs = [...orcPorId.values()]
+  const orcDaOp = (op: { orcamentoItemId: string | null; pedidoVendaId: string | null }) => {
+    const porItem = op.orcamentoItemId ? orcDoItem.get(op.orcamentoItemId) : undefined
+    if (porItem) return orcPorId.get(porItem)
+    return op.pedidoVendaId ? orcPorPedido.get(op.pedidoVendaId) : undefined
+  }
+  const custoAjustado = await custoAjustadoPorOrcamento(empresaId, orcs.map((o) => o.id))
 
   // Transformacao orcada: soma dos itens (resultadoCalculo.custoTransformacao); fallback no cabecalho.
   const itens = orcs.length
@@ -104,7 +145,7 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
   const grupos = new Map<string, LinhaProducaoOrcado>()
   let opsSemOrcamento = 0
   for (const op of ops) {
-    const orc = op.pedidoVendaId ? orcPorPedido.get(op.pedidoVendaId) : undefined
+    const orc = orcDaOp(op)
     if (!orc) {
       opsSemOrcamento++
       continue
@@ -127,6 +168,12 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
       desvioTransformacaoPerc: null,
       margemOrcadaPerc: margemBrutaPerc(orc.valor, orc.custo),
       margemRealizadaEstimadaPerc: null,
+      custoAjustado: custoAjustado.get(orc.id) ?? orc.custo,
+      temVersaoProducao: custoAjustado.has(orc.id),
+      margemAjustadaPerc: null,
+      lucroOrcado: 0,
+      lucroAjustado: 0,
+      lucroRealizadoEstimado: null,
       semaforo: 'neutro' as Semaforo,
       avisos: [] as string[],
     }
@@ -154,9 +201,11 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
     const transfOrc = g.transformacaoOrcada
     const desvio = transfOrc != null && g.transformacaoRealEstimada > 0 ? desvioPerc(transfOrc, g.transformacaoRealEstimada) : null
     let margemReal: number | null = null
+    let lucroReal: number | null = null
     if (transfOrc != null && g.transformacaoRealEstimada > 0) {
-      const custoReal = g.custoProducaoOrcado - transfOrc + g.transformacaoRealEstimada
+      const custoReal = g.custoAjustado - transfOrc + g.transformacaoRealEstimada
       margemReal = margemBrutaPerc(g.valorVenda, custoReal)
+      lucroReal = arred2(g.valorVenda - custoReal)
     } else if (transfOrc == null) {
       g.avisos.push('Orçamento sem custo de transformação detalhado.')
     }
@@ -174,6 +223,11 @@ export async function obterProducaoOrcado(empresaId: string, periodo: Periodo, l
       horasReaisEstimadas: arred2(g.horasReaisEstimadas),
       desvioTransformacaoPerc: desvio,
       margemRealizadaEstimadaPerc: margemReal,
+      custoAjustado: arred2(g.custoAjustado),
+      margemAjustadaPerc: margemBrutaPerc(g.valorVenda, g.custoAjustado),
+      lucroOrcado: arred2(g.valorVenda - g.custoProducaoOrcado),
+      lucroAjustado: arred2(g.valorVenda - g.custoAjustado),
+      lucroRealizadoEstimado: lucroReal,
       semaforo: semaforo(desvio == null ? null : Math.max(desvio, 0), limiteDesvioPerc, 'menor'),
     }
   })

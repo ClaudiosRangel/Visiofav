@@ -22,6 +22,7 @@ import { liberarPedidoDePedidoProposta, PERFIS_SUPERVISOR } from './liberar-pedi
 import { emitirOpDoCalculo } from '../orcamento-grafico-op.service'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
 import { LimitadorPin, pinValido } from '../handoff-comercial/conferencia-calculo.motor'
+import { itensParaOp } from '../../pcp/versao-producao/versao-producao.service'
 
 const limitador = new LimitadorPin()
 /** Status de OP em que a ampliação ainda é segura (nada produzido). */
@@ -49,10 +50,10 @@ function programacaoDoPedido(p: Awaited<ReturnType<typeof carregarPedido>>): { e
   return { entregas: [{ data, quantidade: q }], fracionada: false }
 }
 
-async function opsDoPedido(empresaId: string, orcamentoId: string | null) {
+async function opsDoPedido(empresaId: string, orcamentoId: string | null, pedidoId?: string) {
   if (!orcamentoId) return { itemIds: [] as string[], ops: [] as Array<{ id: string; numero: number; status: string; quantidade: number; produzido: number; orcamentoItemId: string | null; iniciada: boolean }> }
   const itens = await prisma.itemOrcamentoGrafico.findMany({ where: { empresaId, orcamentoId }, select: { id: true }, orderBy: { sequencia: 'asc' } })
-  const itemIds = itens.map((i) => i.id)
+  const itemIds = pedidoId ? await itensParaOp(empresaId, pedidoId, itens.map((i) => i.id)) : itens.map((i) => i.id)
   if (!itemIds.length) return { itemIds, ops: [] }
   const ops = await prisma.ordemProducao.findMany({
     where: { empresaId, orcamentoItemId: { in: itemIds } },
@@ -99,7 +100,7 @@ async function liberacoesGravadas(empresaId: string, pedidoId: string) {
 export async function situacaoLiberacoes(empresaId: string, pedidoId: string) {
   const p = await carregarPedido(empresaId, pedidoId)
   const { entregas, fracionada } = programacaoDoPedido(p)
-  const [gravadas, { itemIds, ops }] = await Promise.all([liberacoesGravadas(empresaId, pedidoId), opsDoPedido(empresaId, p.orcamentoGraficoId)])
+  const [gravadas, { itemIds, ops }] = await Promise.all([liberacoesGravadas(empresaId, pedidoId), opsDoPedido(empresaId, p.orcamentoGraficoId, pedidoId)])
   const linhas = saldoPorEntrega(entregas, gravadas.map((g) => ({ ...g, quantidade: g.quantidade })))
   const usuarios = [...new Set(gravadas.flatMap((g) => [g.usuarioId, g.autorizadoPorId].filter(Boolean) as string[]))]
   const nomes = usuarios.length
@@ -194,7 +195,7 @@ export async function liberarEntregas(
       }
     } else {
       // Já liberado: amplia a OP com as novas entregas, se ela ainda não começou.
-      const { itemIds, ops } = await opsDoPedido(empresaId, p.orcamentoGraficoId)
+      const { itemIds, ops } = await opsDoPedido(empresaId, p.orcamentoGraficoId, pedidoId)
       if (itemIds.length !== 1) {
         throw new LiberacaoEntregaError(400, 'Liberar mais entregas depois só vale para orçamento de um item.', 'PARCIAL_VARIOS_ITENS')
       }
@@ -214,7 +215,7 @@ export async function liberarEntregas(
       mensagem = `OP ${op.numero} ampliada para ${quantidadeOp.toLocaleString('pt-BR')} un.`
     }
   } else {
-    const { ops } = await opsDoPedido(empresaId, p.orcamentoGraficoId)
+    const { ops } = await opsDoPedido(empresaId, p.orcamentoGraficoId, pedidoId)
     if (!p.liberadoPcpEm || !ops.length) {
       throw new LiberacaoEntregaError(409, 'Libere o pedido para o PCP antes de liberar para o Faturamento.', 'SEM_OP')
     }

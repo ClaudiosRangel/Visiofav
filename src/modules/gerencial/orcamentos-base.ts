@@ -100,6 +100,12 @@ export async function carregarOrcamentosPorPedidos(empresaId: string, pedidoVend
   return enriquecer(empresaId, linhas)
 }
 
+/** Carrega orcamentos por id (Producao x Orcado: OPs ligadas pelo item do orcamento). */
+export async function carregarOrcamentosPorIds(empresaId: string, ids: string[]): Promise<OrcamentoBase[]> {
+  if (ids.length === 0) return []
+  return enriquecer(empresaId, await buscarBruto(empresaId, [...new Set(ids)]))
+}
+
 async function enriquecer(empresaId: string, linhas: LinhaBruta[]): Promise<OrcamentoBase[]> {
   const [clientes, vendedores, linhasProduto, tipos] = await Promise.all([
     mapaNomes(

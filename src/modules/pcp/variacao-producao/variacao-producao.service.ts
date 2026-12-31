@@ -78,7 +78,7 @@ async function carregarPedido(empresaId: string, pedidoId: string) {
 export async function listarVariacoes(empresaId: string, pedidoId: string) {
   const pedido = await carregarPedido(empresaId, pedidoId)
   const rows = await prisma.itemVariacaoProducao.findMany({
-    where: { empresaId, pedidoPropostaId: pedido.id },
+    where: { empresaId, pedidoPropostaId: pedido.id, versaoProducao: false },
     orderBy: { criadoEm: 'asc' },
   })
   const idsVar = rows.map((r) => r.itemId)

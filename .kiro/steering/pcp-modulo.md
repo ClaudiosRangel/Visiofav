@@ -1804,3 +1804,20 @@ porMes, sigla/descrição da variação, quantidade, OP, autorizador). Motor pur
 - Faturamento: só registra. Acima do produzido (OP.quantidadeProduzida, ou a última etapa) exige a permissão Comercial
   `podeLiberarSemEstoque` + PIN de aprovação + justificativa.
 - Sem programação fracionada, o pedido vira uma entrega única (dataEntrega ou hoje, quantidade total).
+
+
+## 24. Orçamento em modo produção e Gerencial orçado × ajustado × realizado — 31/12/2026
+
+`src/modules/pcp/versao-producao/` (rotas em `/api/pcp/pedidos-andamento`): `GET/POST /:id/modo-producao`,
+`POST /:id/modo-producao/:itemId/voltar`, `GET /orcamento/:orcamentoId/modo-producao` (faixa das telas do orçamento).
+- Versão de produção = variação com `item_variacao_producao.versao_producao = true` (uma por item aprovado), no orçamento de
+  produção do pedido (tipo PRODUCAO). Editada nas telas normais do orçamento; o aprovado não muda.
+- Abrir copia os Dados da OP e passa a OP do item aprovado para a versão, se a OP não começou (senão avisa e mantém).
+- A OP sai da versão: `itensParaOp` em `liberarPedidoDePedidoProposta` e na liberação por entrega; em Gerar OP o item aprovado
+  com versão some da lista e a versão aparece marcada. Variações não listam a versão.
+- Voltar ao orçado: devolve a OP (não iniciada) ao item aprovado e apaga a versão; OP em produção bloqueia.
+- Gerencial Produção × Orçado: OPs ligadas também pelo item (versão -> pedido -> orçamento aprovado). Colunas: custo ajustado
+  (`custoAjustadoPorOrcamento`), margens orçada/ajustada/realizada e lucro em R$. Realizado = ajustado com a transformação
+  trocada pelas horas apontadas × custo-hora.
+- Front: aba "Orçamento de produção" (substitui Variações e Ajuste de produção; Variações ficou dentro dela);
+  `orcamento-grafico/[id]/layout.tsx` mostra a faixa MODO PRODUÇÃO e "Comparar com o orçado".

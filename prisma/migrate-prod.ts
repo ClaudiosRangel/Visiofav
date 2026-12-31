@@ -6499,6 +6499,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarCodigoVendedor()
   await migrarProdutosDoCliente()
   await migrarLiberacaoEntrega()
+  await migrarVersaoProducao()
 }
 
 /**
@@ -8111,4 +8112,10 @@ async function migrarLiberacaoEntrega() {
     "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "liberacao_entrega_pedido_empresa_id_pedido_proposta_id_idx" ON "liberacao_entrega_pedido"("empresa_id", "pedido_proposta_id")`)
   console.log('OK Liberacao por entrega')
+}
+
+/** Versão de produção do item (orçamento em modo produção). Aditivo e idempotente. */
+async function migrarVersaoProducao() {
+  await prisma.$executeRawUnsafe(`ALTER TABLE "item_variacao_producao" ADD COLUMN IF NOT EXISTS "versao_producao" BOOLEAN NOT NULL DEFAULT false`)
+  console.log('OK Versao de producao')
 }

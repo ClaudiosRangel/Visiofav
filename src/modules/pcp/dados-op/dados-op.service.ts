@@ -235,6 +235,8 @@ export interface ItemDoPedido {
   op: { id: string; numero: number; status: string } | null
   /** Item derivado so para producao (nao e do orcamento aprovado). */
   variacao?: boolean
+  /** Versao de producao (modo producao): substitui o item aprovado na OP. */
+  versaoProducao?: boolean
   /** Variacao com quantidade diferente da origem ainda nao recalculada no editor. */
   precisaCalcular?: boolean
 }
@@ -252,6 +254,10 @@ export async function listarItensDoPedido(empresaId: string, pedidoPropostaId: s
   // Variacoes de producao do pedido (itens derivados, so para producao) entram na mesma lista.
   const variacoes = await itensDeVariacaoDoPedido(empresaId, pedidoPropostaId)
   const idsVariacao = new Set(variacoes.map((v) => v.id))
+  // Item aprovado com versão de produção (modo produção): quem gera a OP é a versão.
+  const comVersao = new Set(variacoes.filter((v) => v.variacao.versaoProducao).map((v) => v.variacao.itemOrigemId))
+  const idsVersao = new Set(variacoes.filter((v) => v.variacao.versaoProducao).map((v) => v.id))
+  for (let i = itens.length - 1; i >= 0; i--) if (comVersao.has(itens[i].id)) itens.splice(i, 1)
   const precisaCalcular = new Map(variacoes.map((v) => [v.id, v.precisaCalcular]))
   itens.push(...variacoes.map((v) => ({ id: v.id, sequencia: v.sequencia, descricao: v.descricao, quantidade: v.quantidade })))
   const ids = itens.map((i) => i.id)
@@ -270,7 +276,7 @@ export async function listarItensDoPedido(empresaId: string, pedidoPropostaId: s
       return {
         itemId: i.id, sequencia: i.sequencia, descricao: i.descricao, quantidade: Number(i.quantidade),
         dadosInformados: !!d, pendencias: pendenciasBloqueantes(d), op: opPorItem.get(i.id) ?? null,
-        variacao: idsVariacao.has(i.id), precisaCalcular: precisaCalcular.get(i.id) ?? false,
+        variacao: idsVariacao.has(i.id) && !idsVersao.has(i.id), versaoProducao: idsVersao.has(i.id), precisaCalcular: precisaCalcular.get(i.id) ?? false,
       }
     }),
   }
