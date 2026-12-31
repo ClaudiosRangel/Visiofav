@@ -2018,8 +2018,38 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     } else {
       where.status = true
     }
-    if (query.busca) {
-      where.descricao = { contains: query.busca, mode: 'insensitive' }
+    // Busca por palavras: todas precisam aparecer ("stora 276" acha "Stora Enzo Bobina 276").
+    // Número sozinho também casa com a gramatura cadastrada.
+    const palavras = (query.busca ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 6)
+    if (palavras.length) {
+      where.AND = palavras.map((p) => {
+        const n = /^\d+$/.test(p) ? Number(p) : null
+        return n != null && n > 0 && n < 10000
+          ? { OR: [{ descricao: { contains: p, mode: 'insensitive' } }, { gramatura: n }] }
+          : { descricao: { contains: p, mode: 'insensitive' } }
+      })
+    }
+
+    // Com busca, quem COMEÇA pelo termo vem primeiro (senão "St" enchia a lista com "...Strong..."
+    // e "Stora Enzo" ficava fora das 100 primeiras).
+    // Só na seleção de papel (comPreco=true, página única): a tela de cadastro pagina em ordem alfabética.
+    if (palavras.length && query.page === 1 && query.comPreco === 'true') {
+      const prefixo = palavras[0]
+      const whereInicio = { ...where, descricao: { startsWith: prefixo, mode: 'insensitive' } }
+      const [inicio, total] = await Promise.all([
+        prisma.precoMateriaPrima.findMany({ where: whereInicio, select: precoMateriaPrimaSelect, take: query.limit, orderBy: { descricao: 'asc' } }),
+        prisma.precoMateriaPrima.count({ where }),
+      ])
+      const resto = inicio.length < query.limit
+        ? await prisma.precoMateriaPrima.findMany({
+            where: { ...where, NOT: { descricao: { startsWith: prefixo, mode: 'insensitive' } } },
+            select: precoMateriaPrimaSelect,
+            take: query.limit - inicio.length,
+            orderBy: { descricao: 'asc' },
+          })
+        : []
+      const data = [...inicio, ...resto]
+      return { data, total, page: 1, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) }
     }
 
     const [data, total] = await Promise.all([
