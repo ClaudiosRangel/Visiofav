@@ -48,6 +48,8 @@ const TABELAS = [
   ['ajuste_producao_op', `SELECT * FROM ajuste_producao_op WHERE empresa_id=$1`],
   ['log_ajuste_producao_op', `SELECT * FROM log_ajuste_producao_op WHERE empresa_id=$1`],
   ['dados_programacao_op', `SELECT * FROM dados_programacao_op WHERE empresa_id=$1`],
+  // Liberações por entrega (Pedido/Proposta -> PCP/Faturamento). Só existe depois do deploy de 31/12/2026.
+  ['liberacao_entrega_pedido', `SELECT * FROM liberacao_entrega_pedido WHERE empresa_id=$1`],
   ['orcamento_grafico_agente', `SELECT * FROM orcamento_grafico_agente WHERE empresa_id=$1`],
   ['log_valor_orcamento_grafico', `SELECT l.* FROM log_valor_orcamento_grafico l JOIN orcamento_grafico o ON o.id=l.orcamento_id WHERE o.empresa_id=$1`],
 ]
@@ -76,6 +78,8 @@ try {
   }
   const opsAntes = await contarOps()
   console.log(`  OPs (NAO serao apagadas): total ${opsAntes.total}, importadas de PDF ${opsAntes.pdf}, emitidas do orcamento ${opsAntes.do_orcamento}, na programacao ${opsAntes.na_programacao}`)
+  const existe = async (t) => !!(await c.query(`SELECT to_regclass($1) AS t`, [`public.${t}`])).rows[0].t
+  for (let i = TABELAS.length - 1; i >= 0; i--) if (!(await existe(TABELAS[i][0]))) TABELAS.splice(i, 1)
   for (const [t, sql] of TABELAS) {
     dados[t] = (await c.query(sql, [empresaId])).rows
     console.log(`  ${t.padEnd(32)} ${dados[t].length}`)
@@ -99,6 +103,7 @@ try {
   await c.query(`DELETE FROM log_ajuste_producao_op WHERE empresa_id=$1`, [empresaId])
   await c.query(`DELETE FROM ajuste_producao_op WHERE empresa_id=$1`, [empresaId])
   await c.query(`DELETE FROM dados_programacao_op WHERE empresa_id=$1`, [empresaId])
+  if (TABELAS.some(([t]) => t === 'liberacao_entrega_pedido')) await c.query(`DELETE FROM liberacao_entrega_pedido WHERE empresa_id=$1`, [empresaId])
   const r1 = await c.query(`DELETE FROM solicitacao_orcamento_rep WHERE empresa_id=$1`, [empresaId])
   const r2 = await c.query(`DELETE FROM pedido_proposta WHERE empresa_id=$1`, [empresaId])
   await c.query(`DELETE FROM orcamento_grafico_agente WHERE empresa_id=$1`, [empresaId])
