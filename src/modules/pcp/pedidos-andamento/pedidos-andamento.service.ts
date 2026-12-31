@@ -296,7 +296,7 @@ export async function detalharPedidoEmAndamento(empresaId: string, id: string) {
   const a = avaliar(p, ctx)
   const operacao = operacaoDoPedido(p)
 
-  const [ficha, envios, anexos, observacoes, eventos] = await Promise.all([
+  const [ficha, envios, anexos, observacoes, eventos, etapasPre, verificacaoPre] = await Promise.all([
     obterFichaRascunho(empresaId, id),
     listarEnviosDoPedido(empresaId, id),
     prisma.anexoPedidoProposta.findMany({
@@ -311,7 +311,28 @@ export async function detalharPedidoEmAndamento(empresaId: string, id: string) {
       take: 30,
       select: { id: true, tipoEvento: true, setorOrigem: true, setorDestino: true, motivo: true, criadoEm: true },
     }),
+    // Fases da Pré-impressão (o PCP só acompanha). A antiga fase Ficha Técnica não aparece mais.
+    prisma.etapaPreImpressao.findMany({
+      where: { empresaId, pedidoPropostaId: id, etapa: { not: 'FICHA_TECNICA' } },
+      orderBy: { ordem: 'asc' },
+      select: {
+        etapa: true, status: true, ordem: true, observacao: true, dataInicio: true, dataConclusao: true,
+        aprovacaoStatus: true, aprovacaoForma: true, aprovacaoPor: true, aprovacaoEm: true, aprovacaoMotivo: true,
+      },
+    }),
+    prisma.pedidoProposta.findFirst({
+      where: { id, empresaId },
+      select: { preImpressaoVerificadaEm: true, preImpressaoVerificadaPorId: true },
+    }),
   ])
+
+  const verificadorId = verificacaoPre?.preImpressaoVerificadaPorId ?? null
+  const verificador = verificadorId
+    ? await prisma.usuario.findFirst({
+        where: { id: verificadorId, empresas: { some: { empresaId } } },
+        select: { nome: true },
+      }).catch(() => null)
+    : null
 
   return {
     id: p.id,
@@ -339,6 +360,11 @@ export async function detalharPedidoEmAndamento(empresaId: string, id: string) {
     anexos,
     observacoes,
     eventos,
+    preImpressao: {
+      etapas: etapasPre,
+      verificadaEm: verificacaoPre?.preImpressaoVerificadaEm ?? null,
+      verificadaPor: verificador?.nome ?? null,
+    },
   }
 }
 

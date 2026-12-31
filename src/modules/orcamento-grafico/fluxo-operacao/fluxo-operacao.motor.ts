@@ -227,6 +227,12 @@ export function aguardaPelaSequencia(
   if (etapaAtual === 'COMERCIAL') return false
   const iAtual = etapas.findIndex((e) => e.etapa === etapaAtual)
   const iSetor = etapas.findIndex((e) => e.etapa === setor)
+  // Orçamento concluído (a etapa dele já passou): Comercial e Pré-Impressão podem alterar o pedido
+  // sem esperar a vez. Vale para todas as operações; só o bloqueio marcado na etapa os impede.
+  const iOrcamento = etapas.findIndex((e) => e.etapa === 'ORCAMENTO')
+  if ((setor === 'COMERCIAL' || setor === 'PRE_IMPRESSAO') && iOrcamento >= 0 && etapas[iOrcamento].ativa && iOrcamento < iAtual) {
+    return false
+  }
   if (iAtual < 0 || iSetor < 0 || !etapas[iSetor].ativa) return false
   return iSetor > iAtual
 }
