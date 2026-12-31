@@ -114,7 +114,7 @@ const corpoCriar = z.object({
   alteracaoImpressao: z.string().max(2000).optional().nullable(),
   explicacaoArte: z.string().max(4000).optional().nullable(),
   numeroCompraCliente: z.string().max(60).optional().nullable(),
-  entregasProgramadas: z.array(z.object({ data: z.string().max(10), quantidade: z.number().positive() })).max(24).optional().nullable(),
+  entregasProgramadas: z.array(z.object({ data: z.string().max(10), quantidade: z.number().positive(), porMes: z.boolean().optional(), variacao: z.object({ sigla: z.string().max(40), descricao: z.string().max(200) }).optional() })).max(240).optional().nullable(),
   acondicionamento: z.string().max(120).optional().nullable(),
 })
 

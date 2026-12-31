@@ -9509,3 +9509,48 @@ model ItemVariacaoProducao {
   @@index([empresaId, pedidoPropostaId])
   @@map("item_variacao_producao")
 }
+
+/// Produto já vendido a um cliente (por Sigla). Na Carton Wega vem do histórico do Calcgraf
+/// (pedidos ligados a OP). Alimenta a lista de produtos do cliente no pedido de Repetição do portal.
+model ProdutoClienteHistorico {
+  id               String    @id @default(uuid())
+  empresaId        String    @map("empresa_id")
+  clienteId        String    @map("cliente_id")
+  sigla            String    @db.VarChar(40)
+  descricao        String    @db.VarChar(200)
+  /// Produto do Vizor com o mesmo código (quando existe).
+  produtoId        String?   @map("produto_id")
+  ultimaData       DateTime? @map("ultima_data")
+  ultimaQuantidade Decimal?  @map("ultima_quantidade") @db.Decimal(14, 2)
+  vezes            Int       @default(1)
+  ultimaOp         String?   @map("ultima_op") @db.VarChar(20)
+  origem           String    @default("CALCGRAF") @db.VarChar(20)
+  criadoEm         DateTime  @default(now()) @map("criado_em")
+  atualizadoEm     DateTime  @updatedAt @map("atualizado_em")
+  @@unique([empresaId, clienteId, sigla])
+  @@index([empresaId, clienteId])
+  @@map("produto_cliente_historico")
+}
+
+/// Família de variações de um cliente (ex.: Q-odor Floral/Jasmim/Lavanda...): o mesmo cálculo com
+/// várias Siglas. No portal, escolhida a família, o representante informa a quantidade de cada
+/// variação em cada entrega. `itens` = [{ sigla, descricao, quantidade }] (quantidade = última usada).
+model FamiliaProdutoCliente {
+  id            String    @id @default(uuid())
+  empresaId     String    @map("empresa_id")
+  clienteId     String    @map("cliente_id")
+  nome          String    @db.VarChar(200)
+  /// Siglas ordenadas e unidas por vírgula (identifica a família no cliente).
+  chave         String    @db.VarChar(1000)
+  itens         Json
+  ultimoCalculo Int?      @map("ultimo_calculo")
+  ultimaData    DateTime? @map("ultima_data")
+  vezes         Int       @default(1)
+  status        Boolean   @default(true)
+  origem        String    @default("CALCGRAF") @db.VarChar(20)
+  criadoEm      DateTime  @default(now()) @map("criado_em")
+  atualizadoEm  DateTime  @updatedAt @map("atualizado_em")
+  @@unique([empresaId, clienteId, chave])
+  @@index([empresaId, clienteId])
+  @@map("familia_produto_cliente")
+}

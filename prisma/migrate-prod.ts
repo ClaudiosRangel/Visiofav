@@ -6497,6 +6497,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarConferenciaCalculo()
   await migrarEfetivacaoPedido()
   await migrarCodigoVendedor()
+  await migrarProdutosDoCliente()
 }
 
 /**
@@ -8051,4 +8052,41 @@ async function migrarCodigoVendedor() {
           AND o."codigo" = CAST(SUBSTRING(v."cpf" FROM 9) AS INTEGER))`)
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "vendedor_empresa_id_codigo_key" ON "vendedor"("empresa_id", "codigo")`)
   console.log('OK Codigo do vendedor')
+}
+
+/** Produtos vendidos e famílias de variações por cliente (portal: pedido de Repetição). Aditivo e idempotente. */
+async function migrarProdutosDoCliente() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "produto_cliente_historico" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "empresa_id" TEXT NOT NULL,
+    "cliente_id" TEXT NOT NULL,
+    "sigla" VARCHAR(40) NOT NULL,
+    "descricao" VARCHAR(200) NOT NULL,
+    "produto_id" TEXT,
+    "ultima_data" TIMESTAMP(3),
+    "ultima_quantidade" DECIMAL(14,2),
+    "vezes" INTEGER NOT NULL DEFAULT 1,
+    "ultima_op" VARCHAR(20),
+    "origem" VARCHAR(20) NOT NULL DEFAULT 'CALCGRAF',
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "produto_cliente_historico_empresa_id_cliente_id_sigla_key" ON "produto_cliente_historico"("empresa_id", "cliente_id", "sigla")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "produto_cliente_historico_empresa_id_cliente_id_idx" ON "produto_cliente_historico"("empresa_id", "cliente_id")`)
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "familia_produto_cliente" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "empresa_id" TEXT NOT NULL,
+    "cliente_id" TEXT NOT NULL,
+    "nome" VARCHAR(200) NOT NULL,
+    "chave" VARCHAR(1000) NOT NULL,
+    "itens" JSONB NOT NULL,
+    "ultimo_calculo" INTEGER,
+    "ultima_data" TIMESTAMP(3),
+    "vezes" INTEGER NOT NULL DEFAULT 1,
+    "status" BOOLEAN NOT NULL DEFAULT true,
+    "origem" VARCHAR(20) NOT NULL DEFAULT 'CALCGRAF',
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "atualizado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "familia_produto_cliente_empresa_id_cliente_id_chave_key" ON "familia_produto_cliente"("empresa_id", "cliente_id", "chave")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "familia_produto_cliente_empresa_id_cliente_id_idx" ON "familia_produto_cliente"("empresa_id", "cliente_id")`)
+  console.log('OK Produtos e familias do cliente')
 }

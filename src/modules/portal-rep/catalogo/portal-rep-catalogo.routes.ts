@@ -185,6 +185,43 @@ export async function portalRepCatalogoRoutes(app: FastifyInstance) {
     return reply.status(200).send(resultado)
   })
 
+  // GET /catalogo/produtos-do-cliente?clienteId= — produtos já vendidos ao cliente (histórico) e as
+  // famílias de variações dele, para o pedido de Repetição. Só cliente da carteira do representante.
+  app.get('/produtos-do-cliente', { preHandler: [portalRepAuth] }, async (request, reply) => {
+    const { empresaId, vendedorId } = request.portalRepUser
+    const { clienteId } = request.query as { clienteId?: string }
+    if (!clienteId || !/^[0-9a-f-]{36}$/i.test(clienteId)) return reply.status(400).send({ message: 'Informe o cliente.' })
+    const cliente = await prisma.cliente.findFirst({ where: { id: clienteId, empresaId, vendedorId }, select: { id: true } })
+    if (!cliente) return reply.status(404).send({ message: 'Cliente não encontrado na sua carteira.' })
+
+    const [familias, historico] = await Promise.all([
+      prisma.familiaProdutoCliente.findMany({
+        where: { empresaId, clienteId, status: true },
+        orderBy: [{ ultimaData: 'desc' }],
+        take: 200,
+      }),
+      prisma.produtoClienteHistorico.findMany({
+        where: { empresaId, clienteId },
+        orderBy: [{ ultimaData: 'desc' }],
+        take: 500,
+      }),
+    ])
+    const ultimaQtd = new Map(historico.map((h) => [h.sigla, h.ultimaQuantidade == null ? null : Number(h.ultimaQuantidade)]))
+    return reply.status(200).send({
+      familias: familias.map((f) => {
+        const itens = (Array.isArray(f.itens) ? f.itens : []) as Array<{ sigla: string; descricao: string; quantidade?: number }>
+        return {
+          id: f.id, nome: f.nome, vezes: f.vezes, ultimaData: f.ultimaData,
+          itens: itens.map((i) => ({ sigla: i.sigla, descricao: i.descricao, ultimaQuantidade: ultimaQtd.get(i.sigla) ?? (i.quantidade || null) })),
+        }
+      }),
+      produtos: historico.map((h) => ({
+        sigla: h.sigla, descricao: h.descricao, produtoId: h.produtoId, vezes: h.vezes,
+        ultimaData: h.ultimaData, ultimaQuantidade: h.ultimaQuantidade == null ? null : Number(h.ultimaQuantidade),
+      })),
+    })
+  })
+
   // GET /catalogo/meus-produtos/:produtoId/pedidos — pedidos CONCLUÍDOS do produto para o
   // representante escolher qual repetir. Cada pedido traz `dados` para preencher o formulário.
   // Concluído = proposta ACEITA, solicitação CONVERTIDA ou pedido de venda fora de RASCUNHO/CANCELADO.
