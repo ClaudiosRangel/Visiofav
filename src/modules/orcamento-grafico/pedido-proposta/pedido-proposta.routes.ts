@@ -27,6 +27,8 @@ import { criarOrcamentoDePedidoProposta } from './encaminhar-orcamento.service'
 import { gerarPedidoPropostaPdf } from './pedido-proposta-pdf.service'
 import { obterCatalogoComercial } from './catalogo-comercial.service'
 import { liberarPedidoDePedidoProposta, type FasePendente } from './liberar-pedido-proposta.service'
+import { liberarEntregas, situacaoLiberacoes } from './liberacao-entrega.service'
+import { LiberacaoEntregaError } from './liberacao-entrega.motor'
 import { ESTADOS_VALIDOS, PedidoPropostaError, type EstadoProposta } from './pedido-proposta-estado.service'
 import { enriquecerCnpj } from '../../prospeccao/provider'
 import { verificarPermissaoComercial } from '../permissoes-comercial.routes'
@@ -283,6 +285,37 @@ export async function pedidoPropostaRoutes(app: FastifyInstance) {
     try {
       return await liberarPedidoDePedidoProposta(user.empresaId, id, user.id, user.perfil, { senha: body.senha })
     } catch (err) {
+      return tratarErro(err, reply)
+    }
+  })
+
+  // ── Liberação por entrega (PCP e Faturamento): saldo por entrega e liberação de todas ou das escolhidas ──
+  app.get('/pedidos-proposta/:id/liberacoes', async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    try {
+      return await situacaoLiberacoes(user.empresaId, id)
+    } catch (err) {
+      if (err instanceof LiberacaoEntregaError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
+      return tratarErro(err, reply)
+    }
+  })
+  app.post('/pedidos-proposta/:id/liberacoes', { preHandler: guardaSetorPedido('COMERCIAL', { exigeEtapasConcluidas: true }) }, async (request, reply) => {
+    const user = request.user as { id: string; empresaId: string; perfil?: string }
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const parsed = z.object({
+      destino: z.enum(['PCP', 'FATURAMENTO']),
+      todas: z.boolean().optional(),
+      entregas: z.array(z.object({ chave: z.string().max(300), quantidade: z.number().int().positive().optional() })).max(240).optional(),
+      senha: z.string().max(200).optional(),
+      pin: z.string().max(20).optional(),
+      justificativa: z.string().max(1000).optional(),
+    }).safeParse(request.body ?? {})
+    if (!parsed.success) return reply.status(400).send({ message: 'Dados inválidos.', code: 'DADOS_INVALIDOS' })
+    try {
+      return await liberarEntregas(user.empresaId, id, { id: user.id, perfil: user.perfil }, parsed.data)
+    } catch (err) {
+      if (err instanceof LiberacaoEntregaError) return reply.status(err.statusCode).send({ message: err.message, code: err.code })
       return tratarErro(err, reply)
     }
   })

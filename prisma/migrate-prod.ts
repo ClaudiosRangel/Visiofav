@@ -6498,6 +6498,7 @@ await prisma.$executeRawUnsafe(`ALTER TABLE "centro_producao" ADD COLUMN IF NOT 
   await migrarEfetivacaoPedido()
   await migrarCodigoVendedor()
   await migrarProdutosDoCliente()
+  await migrarLiberacaoEntrega()
 }
 
 /**
@@ -8089,4 +8090,25 @@ async function migrarProdutosDoCliente() {
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "familia_produto_cliente_empresa_id_cliente_id_chave_key" ON "familia_produto_cliente"("empresa_id", "cliente_id", "chave")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "familia_produto_cliente_empresa_id_cliente_id_idx" ON "familia_produto_cliente"("empresa_id", "cliente_id")`)
   console.log('OK Produtos e familias do cliente')
+}
+
+/** Liberação por entrega (Pedido/Proposta -> PCP e Faturamento). Aditivo e idempotente. */
+async function migrarLiberacaoEntrega() {
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "liberacao_entrega_pedido" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "empresa_id" TEXT NOT NULL,
+    "pedido_proposta_id" TEXT NOT NULL,
+    "destino" VARCHAR(12) NOT NULL,
+    "data" VARCHAR(10) NOT NULL,
+    "por_mes" BOOLEAN NOT NULL DEFAULT false,
+    "sigla" VARCHAR(40),
+    "descricao" VARCHAR(200),
+    "quantidade" INTEGER NOT NULL,
+    "ordem_producao_id" TEXT,
+    "autorizado_por_id" TEXT,
+    "justificativa" TEXT,
+    "usuario_id" TEXT NOT NULL,
+    "criado_em" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "liberacao_entrega_pedido_empresa_id_pedido_proposta_id_idx" ON "liberacao_entrega_pedido"("empresa_id", "pedido_proposta_id")`)
+  console.log('OK Liberacao por entrega')
 }

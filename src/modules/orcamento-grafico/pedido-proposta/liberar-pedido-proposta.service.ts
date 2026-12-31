@@ -40,6 +40,8 @@ export interface LiberarResult {
   pedidoVendaId: string | null
   numeroPedido: number | null
   opsEmitidas: Array<{ itemId: string; status: string; numero?: number; motivo?: string }>
+  /** Itens do orçamento (a liberação por entrega usa para gravar o vínculo com a OP). */
+  itemIds?: string[]
 }
 
 export async function liberarPedidoDePedidoProposta(
@@ -47,7 +49,11 @@ export async function liberarPedidoDePedidoProposta(
   pedidoId: string,
   usuarioId: string,
   perfil: string | undefined,
-  opcoes?: { senha?: string },
+  opcoes?: {
+    senha?: string
+    /** Liberação parcial por entrega: a OP sai só com estas entregas (exige orçamento de um item). */
+    liberacao?: { quantidade: number; entregas: Array<{ data: string; quantidade: number }> }
+  },
 ): Promise<LiberarResult> {
   if (!perfil || !PERFIS_SUPERVISOR.includes(perfil)) {
     throw new PedidoPropostaError(403, 'Apenas supervisor/comercial pode liberar o pedido para o PCP.', 'SEM_PERMISSAO_LIBERACAO')
@@ -143,7 +149,14 @@ export async function liberarPedidoDePedidoProposta(
     orderBy: { sequencia: 'asc' },
     select: { id: true },
   })
-  const r = itens.length ? await emitirOpEmLote(itens.map((i) => i.id), {}, usuarioId, empresaId) : []
+  if (opcoes?.liberacao && itens.length > 1) {
+    // Desfaz a marcação: a liberação parcial não pode ser aplicada a vários itens.
+    await prisma.pedidoProposta.updateMany({ where: { id: rfq.id, empresaId }, data: { liberadoPcpEm: null, liberadoPcpPorId: null } as never })
+    throw new PedidoPropostaError(400, 'A liberação de parte das entregas só vale para orçamento de um item. Libere toda a programação.', 'PARCIAL_VARIOS_ITENS')
+  }
+  const r = itens.length
+    ? await emitirOpEmLote(itens.map((i) => i.id), opcoes?.liberacao ? { liberacao: opcoes.liberacao } : {}, usuarioId, empresaId)
+    : []
   const opsEmitidas = r.map((x) => ({ itemId: x.itemId, status: x.status, numero: x.numero, motivo: x.motivo }))
 
   const ok = opsEmitidas.filter((o) => o.status === 'ok').map((o) => o.numero)
@@ -165,7 +178,7 @@ export async function liberarPedidoDePedidoProposta(
     ? await prisma.pedidoVenda.findFirst({ where: { id: orcamento!.pedidoVendaId, empresaId }, select: { id: true, numero: true } })
     : null
 
-  return { pedidoVendaId: pv?.id ?? null, numeroPedido: pv?.numero ?? null, opsEmitidas }
+  return { pedidoVendaId: pv?.id ?? null, numeroPedido: pv?.numero ?? null, opsEmitidas, itemIds: itens.map((i) => i.id) }
 }
 
 /** Expõe a lista de fases pendentes p/ a rota montar o corpo do 409. */

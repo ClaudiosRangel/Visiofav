@@ -87,6 +87,11 @@ export interface OpcoesEmissaoOp {
    * interna para o fluxo de rota/lote.
    */
   forcarReemissao?: boolean
+  /**
+   * Liberação por entrega (Pedido/Proposta > Liberar para o PCP): a OP sai com a quantidade e a
+   * programação das entregas liberadas, em vez da quantidade do item e das entregas dos Dados da OP.
+   */
+  liberacao?: { quantidade: number; entregas: Array<{ data: string; quantidade: number }> }
 }
 
 export interface ResultadoEmissaoOp {
@@ -372,9 +377,11 @@ export async function emitirOpDoCalculo(
     faturamentoQtdPorAcabado: item.conteudoVolume != null ? item.conteudoVolume : null,
   }
 
-  const quantidade = toNum(item.quantidade, 0)
+  const quantidade = opcoes.liberacao && opcoes.liberacao.quantidade > 0 ? opcoes.liberacao.quantidade : toNum(item.quantidade, 0)
   const descricaoItem = descricaoDoItem(item)
-  const primeira = dadosOp ? primeiraEntrega(dadosOp) : null
+  const primeira = opcoes.liberacao?.entregas.length
+    ? [...opcoes.liberacao.entregas].sort((a, b) => a.data.localeCompare(b.data))[0].data
+    : dadosOp ? primeiraEntrega(dadosOp) : null
   // Sem dados (reemissão de OP antiga) cai no "agora" só na criação; na reemissão a data existente é preservada.
   const dataEntregaDaOp = primeira ? dataParaDate(primeira) : opExistente ? undefined : new Date()
 
@@ -467,6 +474,7 @@ export async function emitirOpDoCalculo(
       descricaoItem,
       avisos,
       dadosOp,
+      ...(opcoes.liberacao?.entregas.length ? { entregasOverride: opcoes.liberacao.entregas } : {}),
     })
 
     // Ajustes feitos antes da OP passam a apontar para ela (rastreio; o vinculo real e o item).
@@ -548,6 +556,8 @@ export interface CriarFilhasParams {
   avisos: string[]
   /** Dados informados no formulário "Dados da OP" (null = não informados). */
   dadosOp: DadosOp | null
+  /** Entregas liberadas pelo Comercial (substituem as dos Dados da OP). */
+  entregasOverride?: Array<{ data: string; quantidade: number }>
 }
 
 /**
@@ -642,7 +652,7 @@ export async function criarFilhasDaOp(tx: Tx, p: CriarFilhasParams): Promise<voi
 
   // ── 4. Programação de entrega ───────────────────────────────────────────
   // Vem do formulário "Dados da OP": as entregas parciais ou, sem elas, uma entrega com o total.
-  const entregas = dadosOp ? entregasParaOp(dadosOp, quantidade) : []
+  const entregas = p.entregasOverride?.length ? p.entregasOverride : dadosOp ? entregasParaOp(dadosOp, quantidade) : []
   if (entregas.length === 0) {
     avisos.push('Sem programação de entrega informada: nenhuma entrega foi gerada na OP.')
   } else {

@@ -9554,3 +9554,27 @@ model FamiliaProdutoCliente {
   @@index([empresaId, clienteId])
   @@map("familia_produto_cliente")
 }
+
+/// Liberação de entregas do Pedido/Proposta para o PCP (gera ou amplia a OP) ou para o Faturamento.
+/// Uma linha por entrega liberada (data ou mês, e a variação quando houver). Somente inserção.
+model LiberacaoEntregaPedido {
+  id               String   @id @default(uuid())
+  empresaId        String   @map("empresa_id")
+  pedidoPropostaId String   @map("pedido_proposta_id")
+  /// PCP | FATURAMENTO
+  destino          String   @db.VarChar(12)
+  data             String   @db.VarChar(10)
+  porMes           Boolean  @default(false) @map("por_mes")
+  sigla            String?  @db.VarChar(40)
+  descricao        String?  @db.VarChar(200)
+  quantidade       Int
+  /// OP gerada ou ampliada por esta liberação (destino PCP).
+  ordemProducaoId  String?  @map("ordem_producao_id")
+  /// Quem autorizou liberar além do produzido (destino FATURAMENTO).
+  autorizadoPorId  String?  @map("autorizado_por_id")
+  justificativa    String?  @db.Text
+  usuarioId        String   @map("usuario_id")
+  criadoEm         DateTime @default(now()) @map("criado_em")
+  @@index([empresaId, pedidoPropostaId])
+  @@map("liberacao_entrega_pedido")
+}

@@ -1790,3 +1790,17 @@ que o operador escrevia à mão geradas pelo sistema (serviço, bobina e estoque
 - Campo novo **Pasta de impressão** em Dados da OP (`dados_programacao_op.pasta`).
 - Botão "Imprimir OP" em Pedidos em Andamento > Gerar OP.
 - **Pendente**: vários materiais por plano como dado estruturado; observações por atividade vindas de outros setores; ajustes de layout.
+
+
+## 23. Liberação por entrega (Pedido/Proposta -> PCP e Faturamento) — 31/12/2026
+
+Tabela `liberacao_entrega_pedido` (somente inserção): uma linha por entrega liberada (destino PCP|FATURAMENTO, data,
+porMes, sigla/descrição da variação, quantidade, OP, autorizador). Motor puro `pedido-proposta/liberacao-entrega.motor.ts`
+(saldo por entrega, seleção) e serviço `liberacao-entrega.service.ts`. Rotas `GET/POST /api/orcamento-grafico/pedidos-proposta/:id/liberacoes`.
+- PCP: a 1ª liberação passa por `liberarPedidoDePedidoProposta` (mesmas fases). Toda a programação = OP com a quantidade do item;
+  parte das entregas = OP com a soma liberada e só essas entregas (`OpcoesEmissaoOp.liberacao`). Liberações seguintes reemitem a
+  MESMA OP com o total liberado, só se ela não começou (status até LIBERADA, sem apontamento, etapas PENDENTE). Parcial só em
+  orçamento de 1 item.
+- Faturamento: só registra. Acima do produzido (OP.quantidadeProduzida, ou a última etapa) exige a permissão Comercial
+  `podeLiberarSemEstoque` + PIN de aprovação + justificativa.
+- Sem programação fracionada, o pedido vira uma entrega única (dataEntrega ou hoje, quantidade total).
