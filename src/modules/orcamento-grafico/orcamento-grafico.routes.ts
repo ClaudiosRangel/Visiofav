@@ -1994,6 +1994,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
       tipo: z.string().optional(),
       busca: z.string().optional(),
       suporteId: z.string().uuid().optional(),
+      // Várias famílias de suporte numa consulta (ids separados por vírgula): o tipo de plano pode ter dezenas.
+      suporteIds: z.string().max(20000).optional(),
       // Filtro opcional por gramatura exata (g/m²). Só entra no where quando enviado.
       gramatura: z.coerce.number().positive().optional(),
       status: z.enum(['true', 'false']).optional(),
@@ -2011,6 +2013,10 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     if (query.tipo) where.tipo = query.tipo
     if (query.provisorio !== undefined) where.provisorio = query.provisorio === 'true'
     if (query.suporteId) where.suporteId = query.suporteId
+    else if (query.suporteIds) {
+      const ids = query.suporteIds.split(',').map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 500)
+      if (ids.length) where.suporteId = { in: ids }
+    }
     if (query.gramatura !== undefined) where.gramatura = query.gramatura
     if (query.comPreco === 'true') where.precoUnitario = { gt: 0 }
     if (query.status !== undefined) {
