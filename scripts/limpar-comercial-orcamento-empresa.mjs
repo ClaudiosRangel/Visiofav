@@ -24,8 +24,8 @@ import pg from 'pg'
 const args = process.argv.slice(2)
 const empresaId = args[args.indexOf('--empresa') + 1]
 const APPLY = args.includes('--apply')
-const url = process.env.DATABASE_URL_PROD
-if (!url) throw new Error('Defina DATABASE_URL_PROD')
+const url = process.env.DATABASE_URL_PROD || process.env.DATABASE_URL
+if (!url) throw new Error('Defina DATABASE_URL_PROD ou DATABASE_URL')
 if (!empresaId || !/^[0-9a-f-]{36}$/i.test(empresaId)) throw new Error('Informe --empresa <uuid>')
 
 /** Tabelas afetadas: nome, SQL de seleção (por empresa, $1). A ordem do backup segue esta lista. */
