@@ -4,6 +4,9 @@
  * Segue o andamento real: Recebido → Em pré-impressão → Em orçamento → Envio de proposta → Proposta enviada →
  * Aprovado pelo cliente / Rejeitado → Conferindo cálculo → Cálculo conferido → Produzindo → Faturando → Faturado.
  * Cancelado e perdido valem sobre todo o resto.
+ *
+ * "Produzindo" só vale com OP gerada: liberar para o PCP sem OP ainda mantém a última etapa comercial
+ * (aprovado / cálculo conferido), porque nada está sendo produzido.
  */
 export type CodigoSituacaoComercial =
   | 'RECEBIDO' | 'EM_PRE_IMPRESSAO' | 'EM_ORCAMENTO' | 'ENVIO_PROPOSTA' | 'PROPOSTA_ENVIADA'
@@ -42,6 +45,8 @@ export interface EntradaSituacaoComercial {
   /** situacaoParaExibir da conferência: EM_CONFERENCIA (inclui invalidada) | CONCLUIDA | null. */
   conferencia?: 'EM_CONFERENCIA' | 'CONCLUIDA' | null
   liberadoPcpEm?: Date | string | null
+  /** Há OP (não cancelada) gerada para o pedido. Ausente = considera que há (compatibilidade). */
+  temOp?: boolean
   /** Há liberação de entrega para o Faturamento. */
   faturamentoLiberado?: boolean
   /** Status do Pedido de Venda ligado (EFETIVADO = faturado em Vendas). */
@@ -53,7 +58,8 @@ export function situacaoComercial(e: EntradaSituacaoComercial): { codigo: Codigo
   if (e.estado === 'CANCELADO') return r('CANCELADO')
   if (e.estado === 'PERDIDO') return r('PERDIDO')
   if (e.pedidoVendaStatus === 'EFETIVADO' || e.pedidoVendaStatus === 'FATURADO') return r('FATURADO')
-  if (e.liberadoPcpEm) return r(e.faturamentoLiberado ? 'FATURANDO' : 'PRODUZINDO')
+  if (e.faturamentoLiberado) return r('FATURANDO')
+  if (e.liberadoPcpEm && e.temOp !== false) return r('PRODUZINDO')
   const st = e.orcamentoStatus ?? null
   if (st === 'RECUSADO') return r('REJEITADO')
   if (st === 'APROVADO' || st === 'CONVERTIDO') {

@@ -7,6 +7,7 @@
  * `LogPedidoProposta` (auditoria).
  */
 import { prisma } from '../../../lib/prisma'
+import type { Prisma } from '@prisma/client'
 import { garantirPrazoLivreNoPedido, PrazoOrcamentoError } from '../prazo-orcamento.service'
 import { DataEntregaError, parseDataEntrega } from './data-entrega'
 import { aplicarEstadoTerminal, podeConferirCalculo } from './pedido-derivados'
@@ -345,9 +346,49 @@ const anexoMetaSelect = {
   criadoEm: true,
 } as const
 
-/** Dados extras da situação comercial: liberação para faturamento e status do Pedido de Venda. Isolado por empresa. */
-async function extrasSituacao(empresaId: string, pedidoIds: string[], pedidoVendaIds: string[]) {
-  const [fat, pvs] = await Promise.all([
+/** Pedidos (dos informados) que já têm OP não cancelada: pelo Pedido de Venda, pelos itens do orçamento ou pelas variações. */
+async function pedidosComOp(
+  empresaId: string,
+  pedidos: Array<{ id: string; orcamentoGraficoId: string | null; pedidoVendaId: string | null }>,
+): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (!pedidos.length) return out
+  const orcIds = pedidos.map((p) => p.orcamentoGraficoId).filter((x): x is string => !!x)
+  const [itens, variacoes] = await Promise.all([
+    orcIds.length
+      ? prisma.itemOrcamentoGrafico.findMany({ where: { empresaId, orcamentoId: { in: orcIds } }, select: { id: true, orcamentoId: true } })
+      : [],
+    prisma.itemVariacaoProducao.findMany({ where: { empresaId, pedidoPropostaId: { in: pedidos.map((p) => p.id) } }, select: { itemId: true, pedidoPropostaId: true } })
+      .catch(() => [] as Array<{ itemId: string; pedidoPropostaId: string }>),
+  ])
+  const pedidoPorOrc = new Map(pedidos.filter((p) => p.orcamentoGraficoId).map((p) => [p.orcamentoGraficoId as string, p.id]))
+  const pedidoPorItem = new Map<string, string>()
+  for (const i of itens) { const pid = pedidoPorOrc.get(i.orcamentoId); if (pid) pedidoPorItem.set(i.id, pid) }
+  for (const v of variacoes) pedidoPorItem.set(v.itemId, v.pedidoPropostaId)
+  const pedidoPorPv = new Map(pedidos.filter((p) => p.pedidoVendaId).map((p) => [p.pedidoVendaId as string, p.id]))
+  const ou: Prisma.OrdemProducaoWhereInput[] = []
+  if (pedidoPorItem.size) ou.push({ orcamentoItemId: { in: [...pedidoPorItem.keys()] } })
+  if (pedidoPorPv.size) ou.push({ pedidoVendaId: { in: [...pedidoPorPv.keys()] } })
+  if (!ou.length) return out
+  const ops = await prisma.ordemProducao.findMany({
+    where: { empresaId, status: { not: 'CANCELADA' }, OR: ou },
+    select: { orcamentoItemId: true, pedidoVendaId: true },
+  })
+  for (const o of ops) {
+    const pid = (o.orcamentoItemId && pedidoPorItem.get(o.orcamentoItemId)) || (o.pedidoVendaId && pedidoPorPv.get(o.pedidoVendaId))
+    if (pid) out.add(pid)
+  }
+  return out
+}
+
+/** Dados extras da situação comercial: liberação para faturamento, OP gerada e status do Pedido de Venda. Isolado por empresa. */
+async function extrasSituacao(
+  empresaId: string,
+  pedidoIds: string[],
+  pedidoVendaIds: string[],
+  liberados: Array<{ id: string; orcamentoGraficoId: string | null; pedidoVendaId: string | null }> = [],
+) {
+  const [fat, pvs, comOp] = await Promise.all([
     pedidoIds.length
       ? prisma.liberacaoEntregaPedido.findMany({
           where: { empresaId, pedidoPropostaId: { in: pedidoIds }, destino: 'FATURAMENTO' },
@@ -357,8 +398,9 @@ async function extrasSituacao(empresaId: string, pedidoIds: string[], pedidoVend
     pedidoVendaIds.length
       ? prisma.pedidoVenda.findMany({ where: { empresaId, id: { in: pedidoVendaIds } }, select: { id: true, status: true } })
       : [],
+    pedidosComOp(empresaId, liberados),
   ])
-  return { comFaturamento: new Set(fat.map((f) => f.pedidoPropostaId)), statusPv: new Map(pvs.map((v) => [v.id, v.status as string])) }
+  return { comFaturamento: new Set(fat.map((f) => f.pedidoPropostaId)), statusPv: new Map(pvs.map((v) => [v.id, v.status as string])), comOp }
 }
 
 function montarSituacao(
@@ -370,7 +412,7 @@ function montarSituacao(
   return situacaoComercial({
     estado: l.estado, statusMacro: l.statusMacro, orcamentoGraficoId: l.orcamentoGraficoId,
     orcamentoConcluidoEm: l.orcamentoConcluidoEm, orcamentoStatus: o?.status ?? null, conferencia,
-    liberadoPcpEm: l.liberadoPcpEm, faturamentoLiberado: extras.comFaturamento.has(l.id),
+    liberadoPcpEm: l.liberadoPcpEm, faturamentoLiberado: extras.comFaturamento.has(l.id), temOp: extras.comOp.has(l.id),
     pedidoVendaStatus: o?.pedidoVendaId ? extras.statusPv.get(o.pedidoVendaId) ?? null : null,
   })
 }
@@ -385,7 +427,10 @@ export async function obterPedidoProposta(empresaId: string, id: string) {
     ? await prisma.orcamentoGrafico.findFirst({ where: { id: p.orcamentoGraficoId, empresaId }, select: selectOrcParaConferencia })
     : null
   const conf = camposConferencia(p.estado, orc)
-  const extras = await extrasSituacao(empresaId, [p.id], orc?.pedidoVendaId ? [orc.pedidoVendaId] : [])
+  const extras = await extrasSituacao(
+    empresaId, [p.id], orc?.pedidoVendaId ? [orc.pedidoVendaId] : [],
+    p.liberadoPcpEm ? [{ id: p.id, orcamentoGraficoId: p.orcamentoGraficoId, pedidoVendaId: orc?.pedidoVendaId ?? null }] : [],
+  )
   return {
     ...aplicarEstadoTerminal(p),
     podeConferirCalculo: podeConferirCalculo(p, orc?.status ?? null),
@@ -456,6 +501,10 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
     empresaId,
     linhas.filter((l) => l.liberadoPcpEm).map((l) => l.id),
     orcamentos.map((o) => o.pedidoVendaId).filter((x): x is string => !!x),
+    linhas.filter((l) => l.liberadoPcpEm).map((l) => ({
+      id: l.id, orcamentoGraficoId: l.orcamentoGraficoId ?? null,
+      pedidoVendaId: (l.orcamentoGraficoId && porOrc.get(l.orcamentoGraficoId)?.pedidoVendaId) || null,
+    })),
   )
   return linhas.map((l) => {
     const o = l.orcamentoGraficoId ? porOrc.get(l.orcamentoGraficoId) ?? null : null

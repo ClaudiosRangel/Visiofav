@@ -127,6 +127,16 @@ export function renderizarFolhaOp(m: FolhaOpModelo): Promise<Buffer> {
         m.planosProducao,
       )
 
+      // Observação digitada de uma seção ("Obs.: ..."), logo abaixo da tabela.
+      const obsSecao = (texto: string) => {
+        doc.font('Helvetica-Bold').fontSize(8.4).fillColor('#000')
+        const h = doc.heightOfString(`Obs.: ${texto}`, { width: W - 12 })
+        espaco(h + 4)
+        doc.text(`Obs.: ${texto}`, L + 6, doc.y + 2, { width: W - 12 })
+        doc.y += 2
+        doc.x = L
+      }
+
       // ── Impressão ──
       if (m.impressao.length) {
         titulo('IMPRESSÃO')
@@ -152,6 +162,7 @@ export function renderizarFolhaOp(m: FolhaOpModelo): Promise<Buffer> {
           m.acabamentos,
         )
       }
+      if (m.obsAcabamentos) obsSecao(m.obsAcabamentos)
 
       if (m.acondicionamento) {
         titulo('ACONDICIONAMENTO')
@@ -164,6 +175,7 @@ export function renderizarFolhaOp(m: FolhaOpModelo): Promise<Buffer> {
         titulo('MATERIAIS')
         tabela([{ titulo: 'Material', w: 52 }, { titulo: 'Complemento', w: 20 }, { titulo: 'Quant.', w: 16, align: 'right' }, { titulo: 'Unid.', w: 12, align: 'center' }], m.materiais)
       }
+      if (m.obsMateriais) obsSecao(m.obsMateriais)
 
       // ── Faturamento ──
       if (m.faturamento.length) {

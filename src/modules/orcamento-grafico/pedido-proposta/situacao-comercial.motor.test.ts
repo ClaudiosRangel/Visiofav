@@ -16,6 +16,10 @@ describe('situação comercial', () => {
     expect(situacaoComercial({ ...base, orcamentoStatus: 'RECUSADO' }).codigo).toBe('REJEITADO')
     expect(situacaoComercial({ ...base, orcamentoStatus: 'APROVADO', liberadoPcpEm: new Date() }).codigo).toBe('PRODUZINDO')
     expect(situacaoComercial({ ...base, orcamentoStatus: 'APROVADO', liberadoPcpEm: new Date(), faturamentoLiberado: true }).codigo).toBe('FATURANDO')
+    // Liberado para o PCP sem OP: nada está sendo produzido, fica a última etapa comercial.
+    expect(situacaoComercial({ ...base, orcamentoStatus: 'APROVADO', liberadoPcpEm: new Date(), temOp: false }).codigo).toBe('APROVADO')
+    expect(situacaoComercial({ ...base, orcamentoStatus: 'APROVADO', conferencia: 'CONCLUIDA', liberadoPcpEm: new Date(), temOp: false }).codigo).toBe('CALCULO_CONFERIDO')
+    expect(situacaoComercial({ ...base, orcamentoStatus: 'APROVADO', liberadoPcpEm: new Date(), temOp: true }).codigo).toBe('PRODUZINDO')
     expect(situacaoComercial({ ...base, liberadoPcpEm: new Date(), pedidoVendaStatus: 'EFETIVADO' }).codigo).toBe('FATURADO')
   })
   it('cancelado e perdido valem sobre o resto', () => {

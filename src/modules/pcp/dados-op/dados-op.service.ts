@@ -28,6 +28,7 @@ export function linhaParaDados(r: {
   numeroMatriz: string | null; cartaoSituacao: string; cartaoDescricao: string | null
   cartaoKgEstoque: unknown; cartaoKgEncomendado: unknown; cartaoOrigem: string; excedentePerc: unknown
   opReserva: boolean; tipoColagem: string | null; pasta?: string | null; observacoes: string | null
+  obsImpressao?: string | null; obsAcabamentos?: string | null; obsMateriais?: string | null
 }): DadosOp {
   const entregas = Array.isArray(r.entregas)
     ? (r.entregas as Array<{ data?: string; quantidade?: number }>)
@@ -51,6 +52,9 @@ export function linhaParaDados(r: {
     tipoColagem: r.tipoColagem,
     pasta: (PASTAS as readonly string[]).includes(String(r.pasta)) ? (r.pasta as Pasta) : null,
     observacoes: r.observacoes,
+    obsImpressao: r.obsImpressao ?? null,
+    obsAcabamentos: r.obsAcabamentos ?? null,
+    obsMateriais: r.obsMateriais ?? null,
   }
 }
 
@@ -83,6 +87,7 @@ const PADRAO: DadosOp = {
   prioridade: 'NORMAL', dataEntrega: null, entregas: [], tipoOp: null, facaSituacao: 'NAO_INFORMADA', numeroMatriz: null,
   cartaoSituacao: 'NAO_INFORMADO', cartaoDescricao: null, cartaoKgEstoque: null, cartaoKgEncomendado: null,
   cartaoOrigem: 'MANUAL', excedentePerc: null, opReserva: false, tipoColagem: null, pasta: null, observacoes: null,
+  obsImpressao: null, obsAcabamentos: null, obsMateriais: null,
 }
 
 const TIPO_POR_OPERACAO: Record<string, TipoOp> = { NOVO: 'NOVO', REPETICAO: 'REPETICAO', ALTERACAO: 'ALTERACAO', MOSTRUARIO: 'PILOTO' }
@@ -100,8 +105,32 @@ export interface VisaoDadosOp {
     numeroMatriz: string | null
     cartaoDescricao: string | null
     necessarioKg: number | null
+    /** De onde veio cada dado pré-preenchido (pedido, ficha master, pré-impressão), para o operador conferir. */
+    origens: string[]
   }
   op: { id: string; numero: number; status: string } | null
+}
+
+/** Texto de um campo do JSON da Ficha Master em rascunho (tolerante a ausência). */
+function campoFicha(ficha: unknown, chave: string): string | null {
+  const v = ficha && typeof ficha === 'object' ? (ficha as Record<string, unknown>)[chave] : null
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+/**
+ * Pedido/Proposta do item. O item pode ser do orçamento aprovado ou da versão/variação de produção
+ * (orçamento de produção, número negativo): nesse caso o pedido vem pelo vínculo da variação.
+ */
+async function pedidoDoItem(empresaId: string, itemId: string, orcamentoId: string) {
+  const select = {
+    id: true, orcamentoGraficoId: true, tipoPedido: true, tipoPedidoDerivado: true, exigeAmostra: true, exigeProva: true,
+    situacaoArte: true, alteracaoImpressao: true, solicitaAlteracao: true, situacaoFaca: true, numeroMatriz: true,
+    matriz: true, dataEntrega: true, entregasProgramadas: true, fichaRascunho: true, cartao: true, gramatura: true,
+  } as const
+  const direto = await prisma.pedidoProposta.findFirst({ where: { empresaId, orcamentoGraficoId: orcamentoId }, select })
+  if (direto) return direto
+  const v = await prisma.itemVariacaoProducao.findFirst({ where: { empresaId, itemId }, select: { pedidoPropostaId: true } })
+  return v ? prisma.pedidoProposta.findFirst({ where: { empresaId, id: v.pedidoPropostaId }, select }) : null
 }
 
 export async function obterDadosOp(empresaId: string, itemId: string): Promise<VisaoDadosOp> {
@@ -109,38 +138,65 @@ export async function obterDadosOp(empresaId: string, itemId: string): Promise<V
   const [row, op, pedido, papel] = await Promise.all([
     prisma.dadosProgramacaoOp.findFirst({ where: { empresaId, orcamentoItemId: itemId } }),
     prisma.ordemProducao.findFirst({ where: { empresaId, orcamentoItemId: itemId }, select: { id: true, numero: true, status: true } }),
-    prisma.pedidoProposta.findFirst({
-      where: { empresaId, orcamentoGraficoId: item.orcamentoId },
-      select: {
-        tipoPedido: true, tipoPedidoDerivado: true, exigeAmostra: true, exigeProva: true, situacaoArte: true,
-        alteracaoImpressao: true, solicitaAlteracao: true, situacaoFaca: true, numeroMatriz: true,
-        dataEntrega: true, entregasProgramadas: true,
-      },
-    }),
+    pedidoDoItem(empresaId, itemId, item.orcamentoId),
     item.papelId
       ? prisma.precoMateriaPrima.findFirst({ where: { id: item.papelId, empresaId }, select: { descricao: true } })
       : Promise.resolve(null),
   ])
+  // Orçamento de produção tem número negativo: mostra o número do orçamento aprovado do pedido.
+  let orcamentoNumero = item.orcamento.numero ?? null
+  if (orcamentoNumero != null && orcamentoNumero < 0 && pedido?.orcamentoGraficoId) {
+    const orig = await prisma.orcamentoGrafico.findFirst({ where: { id: pedido.orcamentoGraficoId, empresaId }, select: { numero: true } })
+    orcamentoNumero = orig?.numero ?? Math.abs(orcamentoNumero)
+  }
   const entregasPedido = normalizarEntregas(pedido?.entregasProgramadas)
-  const dados = row
-    ? linhaParaDados(row as never)
-    : { ...PADRAO, dataEntrega: diaIso(pedido?.dataEntrega ?? null), entregas: entregasPedido }
   const faca = pedido?.situacaoFaca
+  const tipoSugerido = pedido ? TIPO_POR_OPERACAO[operacaoDoPedido(pedido as never)] ?? null : null
+  const facaSugerida = faca === 'NOVA' || faca === 'EXISTENTE' ? faca : null
+  const matrizSugerida = pedido?.numeroMatriz?.trim() || pedido?.matriz?.trim() || null
+  const cartaoFicha = [campoFicha(pedido?.fichaRascunho, 'cartao'), campoFicha(pedido?.fichaRascunho, 'gramatura')].filter(Boolean).join(' ')
+  const cartaoPedido = [pedido?.cartao?.trim(), pedido?.gramatura?.trim()].filter(Boolean).join(' ')
+  const cartaoSugerido = papel?.descricao ?? (cartaoFicha || cartaoPedido || null)
+  const obsFicha = campoFicha(pedido?.fichaRascunho, 'observacoes')
+  const acabFicha = campoFicha(pedido?.fichaRascunho, 'acabamentos')
+  const origens: string[] = []
+  if (!row && pedido) {
+    if (pedido.dataEntrega || entregasPedido.length) origens.push('Entrega: do pedido')
+    if (tipoSugerido) origens.push('Tipo da OP: da operação do pedido')
+    if (facaSugerida) origens.push(`Faca: da pré-impressão${matrizSugerida ? ` (matriz ${matrizSugerida})` : ''}`)
+    if (cartaoSugerido) origens.push(papel ? 'Cartão: do papel do orçamento' : 'Cartão: da Ficha Master')
+    if (obsFicha) origens.push('Observações: da Ficha Master')
+    if (acabFicha) origens.push('Obs. de acabamentos: da Ficha Master')
+  }
+  const dados: DadosOp = row
+    ? linhaParaDados(row as never)
+    : {
+        ...PADRAO,
+        dataEntrega: diaIso(pedido?.dataEntrega ?? null),
+        entregas: entregasPedido,
+        tipoOp: tipoSugerido,
+        facaSituacao: facaSugerida ?? 'NAO_INFORMADA',
+        numeroMatriz: facaSugerida === 'EXISTENTE' ? matrizSugerida : null,
+        cartaoDescricao: cartaoSugerido,
+        observacoes: obsFicha,
+        obsAcabamentos: acabFicha,
+      }
   return {
     item: {
       id: item.id, sequencia: item.sequencia, descricao: item.descricao, quantidade: Number(item.quantidade),
-      orcamentoNumero: item.orcamento.numero ?? null, clienteNome: item.orcamento.clienteNome ?? null,
+      orcamentoNumero, clienteNome: item.orcamento.clienteNome ?? null,
     },
     dados,
     salvo: !!row,
     pendencias: pendenciasBloqueantes(row ? dados : null),
     avisos: avisosNaoBloqueantes(row ? dados : null),
     sugestoes: {
-      tipoOp: pedido ? TIPO_POR_OPERACAO[operacaoDoPedido(pedido as never)] ?? null : null,
-      facaSituacao: faca === 'NOVA' || faca === 'EXISTENTE' ? faca : null,
-      numeroMatriz: pedido?.numeroMatriz ?? null,
-      cartaoDescricao: papel?.descricao ?? null,
+      tipoOp: tipoSugerido,
+      facaSituacao: facaSugerida,
+      numeroMatriz: matrizSugerida,
+      cartaoDescricao: cartaoSugerido,
       necessarioKg: pesoPapelKg(item.resultadoCalculo),
+      origens,
     },
     op: op ?? null,
   }
@@ -167,6 +223,9 @@ export async function salvarDadosOp(empresaId: string, itemId: string, usuarioId
     tipoColagem: d.tipoColagem,
     pasta: d.pasta,
     observacoes: d.observacoes,
+    obsImpressao: d.obsImpressao,
+    obsAcabamentos: d.obsAcabamentos,
+    obsMateriais: d.obsMateriais,
     atualizadoPorId: usuarioId,
   }
   const existente = await prisma.dadosProgramacaoOp.findFirst({ where: { empresaId, orcamentoItemId: itemId }, select: { id: true } })

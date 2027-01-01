@@ -47,6 +47,9 @@ export interface DadosOpEntrada {
   tipoColagem?: string | null
   pasta?: string | null
   observacoes?: string | null
+  obsImpressao?: string | null
+  obsAcabamentos?: string | null
+  obsMateriais?: string | null
 }
 
 export interface DadosOp {
@@ -66,6 +69,10 @@ export interface DadosOp {
   tipoColagem: string | null
   pasta: Pasta | null
   observacoes: string | null
+  /** Observações por seção da folha da OP. */
+  obsImpressao: string | null
+  obsAcabamentos: string | null
+  obsMateriais: string | null
 }
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/
@@ -163,6 +170,9 @@ export function normalizarDados(e: DadosOpEntrada): DadosOp {
     tipoColagem: texto(e.tipoColagem, 100),
     pasta: (PASTAS as readonly string[]).includes(String(e.pasta)) ? (e.pasta as Pasta) : null,
     observacoes: texto(e.observacoes, 4000),
+    obsImpressao: texto(e.obsImpressao, 2000),
+    obsAcabamentos: texto(e.obsAcabamentos, 2000),
+    obsMateriais: texto(e.obsMateriais, 2000),
   }
 }
 
@@ -268,5 +278,8 @@ export function montarObservacoesOp(ctx: ContextoTags, d: DadosOp): string {
   if (ctx.cores) linhas.push(`[Cores] ${ctx.cores}`)
   linhas.push(...linhasBobina(d))
   if (d.observacoes) linhas.push(d.observacoes)
+  if (d.obsImpressao) linhas.push(`Obs. impressão: ${d.obsImpressao}`)
+  if (d.obsAcabamentos) linhas.push(`Obs. acabamentos: ${d.obsAcabamentos}`)
+  if (d.obsMateriais) linhas.push(`Obs. materiais: ${d.obsMateriais}`)
   return linhas.join('\n')
 }

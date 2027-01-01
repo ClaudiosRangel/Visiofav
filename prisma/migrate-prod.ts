@@ -8007,6 +8007,10 @@ async function migrarVariacaoProducao() {
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "item_variacao_producao_item_id_key" ON "item_variacao_producao"("item_id")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "item_variacao_producao_empresa_pedido_idx" ON "item_variacao_producao"("empresa_id","pedido_proposta_id")`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "pasta" VARCHAR(12)`)
+  // Observações por seção da folha da OP (impressão, acabamentos, materiais).
+  await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_impressao" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_acabamentos" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_materiais" TEXT`)
   console.log('OK Variacao de producao (PCP)')
 }
 

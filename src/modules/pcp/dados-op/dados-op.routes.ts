@@ -61,6 +61,9 @@ const dadosSchema = z.object({
   tipoColagem: z.string().nullable().optional(),
   pasta: z.string().nullable().optional(),
   observacoes: z.string().nullable().optional(),
+  obsImpressao: z.string().max(2000).nullable().optional(),
+  obsAcabamentos: z.string().max(2000).nullable().optional(),
+  obsMateriais: z.string().max(2000).nullable().optional(),
 })
 
 const idItem = z.object({ itemId: z.string().uuid() })

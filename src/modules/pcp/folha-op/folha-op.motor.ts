@@ -100,6 +100,9 @@ export interface FolhaOpDados {
     facaSituacao: string
     tipoColagem: string | null
     observacoes: string | null
+    obsImpressao?: string | null
+    obsAcabamentos?: string | null
+    obsMateriais?: string | null
   } | null
   /** Tipo do pedido (NOVO, REPETICAO, MOSTRUARIO, ALTERACAO), para o padrão da pasta. */
   tipoPedido: string | null
@@ -209,6 +212,7 @@ export function observacoesAutomaticas(d: FolhaOpDados): LinhaObs[] {
   const pasta = pastaEfetiva(dados?.pasta, d.tipoPedido)
   out.push({ texto: `Seguir pasta ${ROTULO_PASTA[pasta]}`, forte: true })
 
+  if (dados?.obsImpressao?.trim()) out.push({ texto: dados.obsImpressao.trim(), forte: true })
   if (dados?.observacoes?.trim()) out.push({ texto: dados.observacoes.trim() })
   return out
 }
@@ -258,8 +262,12 @@ export interface FolhaOpModelo {
   impressao: string[][]
   observacoes: LinhaObs[]
   acabamentos: string[][]
+  /** Observação digitada para os acabamentos (sai abaixo da tabela). */
+  obsAcabamentos: string | null
   acondicionamento: string | null
   materiais: string[][]
+  /** Observação digitada para os materiais (sai abaixo da tabela). */
+  obsMateriais: string | null
   faturamento: string[]
   rodape: string[]
 }
@@ -337,8 +345,10 @@ export function montarFolhaOp(d: FolhaOpDados): FolhaOpModelo {
     impressao,
     observacoes: observacoesAutomaticas(d),
     acabamentos,
+    obsAcabamentos: d.dados?.obsAcabamentos?.trim() || null,
     acondicionamento: d.acondicionamento,
     materiais,
+    obsMateriais: d.dados?.obsMateriais?.trim() || null,
     faturamento: fat,
     rodape,
   }
