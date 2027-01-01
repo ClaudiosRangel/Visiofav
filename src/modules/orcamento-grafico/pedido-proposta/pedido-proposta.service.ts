@@ -21,6 +21,7 @@ import {
   type EstadoProposta,
   PedidoPropostaError,
 } from './pedido-proposta-estado.service'
+import { situacaoComercial } from './situacao-comercial.motor'
 import {
   situacaoDeEstadoLegado,
   statusMacroDe,
@@ -294,6 +295,7 @@ export async function atualizarPedidoProposta(
 /** Campos do orcamento necessarios para derivar a conferencia do calculo no pedido. */
 const selectOrcParaConferencia = {
   status: true,
+  pedidoVendaId: true,
   valorTotalConsolidado: true,
   conferenciaCalculoStatus: true,
   conferenciaCalculoValor: true,
@@ -343,6 +345,36 @@ const anexoMetaSelect = {
   criadoEm: true,
 } as const
 
+/** Dados extras da situação comercial: liberação para faturamento e status do Pedido de Venda. Isolado por empresa. */
+async function extrasSituacao(empresaId: string, pedidoIds: string[], pedidoVendaIds: string[]) {
+  const [fat, pvs] = await Promise.all([
+    pedidoIds.length
+      ? prisma.liberacaoEntregaPedido.findMany({
+          where: { empresaId, pedidoPropostaId: { in: pedidoIds }, destino: 'FATURAMENTO' },
+          select: { pedidoPropostaId: true }, distinct: ['pedidoPropostaId'],
+        }).catch(() => [] as Array<{ pedidoPropostaId: string }>)
+      : [],
+    pedidoVendaIds.length
+      ? prisma.pedidoVenda.findMany({ where: { empresaId, id: { in: pedidoVendaIds } }, select: { id: true, status: true } })
+      : [],
+  ])
+  return { comFaturamento: new Set(fat.map((f) => f.pedidoPropostaId)), statusPv: new Map(pvs.map((v) => [v.id, v.status as string])) }
+}
+
+function montarSituacao(
+  l: { id: string; estado: string; statusMacro?: string | null; orcamentoGraficoId?: string | null; orcamentoConcluidoEm?: Date | null; liberadoPcpEm?: Date | null },
+  o: { status: string; pedidoVendaId: string | null } | null,
+  conferencia: 'EM_CONFERENCIA' | 'CONCLUIDA' | null,
+  extras: Awaited<ReturnType<typeof extrasSituacao>>,
+) {
+  return situacaoComercial({
+    estado: l.estado, statusMacro: l.statusMacro, orcamentoGraficoId: l.orcamentoGraficoId,
+    orcamentoConcluidoEm: l.orcamentoConcluidoEm, orcamentoStatus: o?.status ?? null, conferencia,
+    liberadoPcpEm: l.liberadoPcpEm, faturamentoLiberado: extras.comFaturamento.has(l.id),
+    pedidoVendaStatus: o?.pedidoVendaId ? extras.statusPv.get(o.pedidoVendaId) ?? null : null,
+  })
+}
+
 export async function obterPedidoProposta(empresaId: string, id: string) {
   const p = await prisma.pedidoProposta.findFirst({
     where: { id, empresaId },
@@ -352,11 +384,14 @@ export async function obterPedidoProposta(empresaId: string, id: string) {
   const orc = p.orcamentoGraficoId
     ? await prisma.orcamentoGrafico.findFirst({ where: { id: p.orcamentoGraficoId, empresaId }, select: selectOrcParaConferencia })
     : null
+  const conf = camposConferencia(p.estado, orc)
+  const extras = await extrasSituacao(empresaId, [p.id], orc?.pedidoVendaId ? [orc.pedidoVendaId] : [])
   return {
     ...aplicarEstadoTerminal(p),
     podeConferirCalculo: podeConferirCalculo(p, orc?.status ?? null),
     orcamentoStatus: orc?.status ?? null,
-    ...camposConferencia(p.estado, orc),
+    ...conf,
+    situacaoComercial: montarSituacao(p, orc, conf.conferenciaCalculo, extras),
   }
 }
 
@@ -417,12 +452,20 @@ export async function listarPedidosProposta(empresaId: string, filtros: ListarFi
     ? await prisma.orcamentoGrafico.findMany({ where: { empresaId, id: { in: idsOrc } }, select: { id: true, ...selectOrcParaConferencia } })
     : []
   const porOrc = new Map(orcamentos.map((o) => [o.id, o]))
+  const extras = await extrasSituacao(
+    empresaId,
+    linhas.filter((l) => l.liberadoPcpEm).map((l) => l.id),
+    orcamentos.map((o) => o.pedidoVendaId).filter((x): x is string => !!x),
+  )
   return linhas.map((l) => {
     const o = l.orcamentoGraficoId ? porOrc.get(l.orcamentoGraficoId) ?? null : null
+    const conf = camposConferencia(l.estado, o)
     return {
       ...aplicarEstadoTerminal(l),
       podeConferirCalculo: podeConferirCalculo(l, o?.status ?? null),
-      ...camposConferencia(l.estado, o),
+      orcamentoStatus: o?.status ?? null,
+      ...conf,
+      situacaoComercial: montarSituacao(l, o, conf.conferenciaCalculo, extras),
     }
   })
 }

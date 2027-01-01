@@ -3849,6 +3849,9 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
     } else if (query.etapa === 'EM_ANDAMENTO') {
       where.status = 'RASCUNHO'
       where.etapaCalculo = { in: ['EM_CALCULO', 'VALIDAR', 'VALIDADO'] }
+    } else if (query.etapa === 'A_CONFERIR') {
+      // Aprovado pelo cliente e com a conferência do cálculo pedida pelo Comercial.
+      where.conferenciaCalculoStatus = 'EM_CONFERENCIA'
     } else if (query.etapa) {
       where.etapaCalculo = query.etapa
     }
@@ -3895,6 +3898,8 @@ export async function orcamentoGraficoRoutes(app: FastifyInstance) {
           ...listSelect,
           valorTotalConsolidado: true,
           pedidoPropostaId: true,
+          conferenciaCalculoStatus: true,
+          conferenciaSolicitadaEm: true,
           // Nome do produto na lista: descrição do 1º item (quando já tem item).
           itens: { orderBy: { sequencia: 'asc' }, take: 1, select: { descricao: true, quantidade: true } },
         },

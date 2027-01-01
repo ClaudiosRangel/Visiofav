@@ -147,7 +147,7 @@ async function exigirItemEditavel(orcamentoId: string, itemId: string, empresaId
     select: { id: true, orcamento: { select: { status: true } } },
   })
   if (!item) throw new EditorCalculoError(404, 'Item de orçamento não encontrado')
-  if (escrita && item.orcamento?.status !== 'RASCUNHO') {
+  if (escrita && !['RASCUNHO', 'PRODUCAO'].includes(item.orcamento?.status ?? '')) {
     throw new EditorCalculoError(409, 'O orçamento não está em rascunho: o Editor do cálculo é só leitura.')
   }
 }

@@ -14,6 +14,7 @@ import {
   garantirBoard,
   obterBoard,
   listarPedidosEmPreImpressao,
+  VISOES_PRE_IMPRESSAO,
   mudarStatusEtapa,
   obterFacaPedido,
   salvarFacaPedido,
@@ -54,7 +55,8 @@ export async function preImpressaoRoutes(app: FastifyInstance) {
       if (!(await verificarPermissaoComercial(user.empresaId, user.id, user.perfil, 'podeVerComercial'))) {
         return reply.status(403).send({ message: 'Sem permissão.', code: 'PERMISSAO_NEGADA' })
       }
-      return await listarPedidosEmPreImpressao(user.empresaId)
+      const { visao } = z.object({ visao: z.enum(VISOES_PRE_IMPRESSAO).optional() }).parse(request.query ?? {})
+      return await listarPedidosEmPreImpressao(user.empresaId, visao ?? 'ATIVOS')
     } catch (err) {
       return tratarErro(err, reply)
     }

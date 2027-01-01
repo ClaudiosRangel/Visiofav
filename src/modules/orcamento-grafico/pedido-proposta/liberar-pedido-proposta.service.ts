@@ -143,6 +143,11 @@ export async function liberarPedidoDePedidoProposta(
   if (marcado.count === 0) {
     throw new PedidoPropostaError(409, 'Este pedido já foi liberado para o PCP.', 'JA_LIBERADO')
   }
+  // Liberado com o cliente aprovado: as etapas de Comercial/Pré-impressão ainda abertas ficam concluídas.
+  await prisma.pedidoProposta.updateMany({
+    where: { id: rfq.id, empresaId, OR: [{ etapaFluxo: null }, { etapaFluxo: { in: ['COMERCIAL', 'ORCAMENTO', 'PRE_IMPRESSAO'] } }] },
+    data: { etapaFluxo: 'OP_PCP' } as never,
+  })
 
   // Gera as OPs dos itens do orcamento (idempotente por item: OP existente nao e duplicada).
   const itens = await prisma.itemOrcamentoGrafico.findMany({

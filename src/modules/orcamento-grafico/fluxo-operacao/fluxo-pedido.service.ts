@@ -25,6 +25,7 @@ import {
 } from './fluxo-operacao.motor'
 import { obterFluxo } from './fluxo-operacao.service'
 import { concluirCalculoComOrcamento, EtapaCalculoError } from '../handoff-comercial/etapa-calculo.service'
+import { situacaoDaConferencia } from '../handoff-comercial/conferencia-calculo.motor'
 import { exigirPreImpressaoVerificada } from '../pedido-proposta/pre-impressao-verificacao.service'
 import { VerificacaoError } from '../pedido-proposta/pre-impressao-verificacao.motor'
 
@@ -184,6 +185,15 @@ export async function pedidoIdDoOrcamento(empresaId: string, orcamentoId: string
 export async function exigirEtapasConcluidasParaLiberar(empresaId: string, pedidoId: string): Promise<void> {
   const ctx = await obterContextoFluxo(empresaId, pedidoId)
   if (ctx.concluido || ctx.etapaAtual === 'OP_PCP' || ctx.etapaAtual === 'FATURAMENTO') return
+  // Cliente já aprovou: pode liberar para o PCP sem concluir antes Comercial/Pré-impressão (a liberação
+  // confere as fases pendentes e conclui essas etapas). Antes da aprovação, vale a sequência do fluxo.
+  if (ctx.etapaAtual === 'COMERCIAL' || ctx.etapaAtual === 'PRE_IMPRESSAO') {
+    const ped = await prisma.pedidoProposta.findFirst({ where: { id: pedidoId, empresaId }, select: { orcamentoGraficoId: true } })
+    const orc = ped?.orcamentoGraficoId
+      ? await prisma.orcamentoGrafico.findFirst({ where: { id: ped.orcamentoGraficoId, empresaId }, select: { status: true } })
+      : null
+    if (orc && (orc.status === 'APROVADO' || orc.status === 'CONVERTIDO')) return
+  }
   throw new FluxoOperacaoError(
     409,
     `Conclua a etapa ${ROTULO_ETAPA[ctx.etapaAtual as EtapaFluxo]} antes de liberar para o PCP.`,
@@ -197,6 +207,36 @@ export async function exigirEtapasConcluidasParaLiberarPedidoVenda(empresaId: st
   if (!pv?.orcamentoOrigemId) return
   const ped = await pedidoIdDoOrcamento(empresaId, pv.orcamentoOrigemId)
   if (ped) await exigirEtapasConcluidasParaLiberar(empresaId, ped)
+}
+
+/**
+ * Antes de concluir o Comercial: o cliente aprovou e o cálculo foi conferido pelo orçamentista.
+ * Mensagens dizem o que fazer (aprovar a proposta, enviar para conferência ou aguardar a conferência).
+ */
+async function exigirConferenciaParaConcluirComercial(empresaId: string, pedidoId: string): Promise<void> {
+  const ped = await prisma.pedidoProposta.findFirst({ where: { id: pedidoId, empresaId }, select: { orcamentoGraficoId: true } })
+  if (!ped?.orcamentoGraficoId) return
+  const orc = await prisma.orcamentoGrafico.findFirst({
+    where: { id: ped.orcamentoGraficoId, empresaId },
+    select: { status: true, conferenciaCalculoStatus: true, valorTotalConsolidado: true, conferenciaCalculoValor: true },
+  })
+  if (!orc) return
+  if (orc.status !== 'APROVADO' && orc.status !== 'CONVERTIDO') {
+    throw new FluxoOperacaoError(409, 'O cliente ainda não aprovou a proposta. Registre a aprovação antes de concluir o Comercial.', 'APROVACAO_PENDENTE')
+  }
+  const sit = situacaoDaConferencia({
+    status: orc.conferenciaCalculoStatus,
+    valorAtual: orc.valorTotalConsolidado as number | string | null,
+    valorConferido: orc.conferenciaCalculoValor as number | string | null,
+  })
+  if (sit === 'CONCLUIDA') return
+  if (sit === 'EM_CONFERENCIA') {
+    throw new FluxoOperacaoError(409, 'O cálculo está em conferência pelo Orçamento. Aguarde o orçamentista conferir para concluir o Comercial.', 'CONFERENCIA_EM_ANDAMENTO')
+  }
+  if (sit === 'INVALIDADA') {
+    throw new FluxoOperacaoError(409, 'O valor mudou depois da conferência. Envie de novo para conferência de cálculo antes de concluir o Comercial.', 'CONFERENCIA_INVALIDADA')
+  }
+  throw new FluxoOperacaoError(409, 'Você deve enviar para conferência de cálculo antes de concluir o Comercial.', 'CONFERENCIA_PENDENTE')
 }
 
 /**
@@ -255,6 +295,7 @@ export async function concluirEtapaAtual(
       if (e instanceof VerificacaoError) throw new FluxoOperacaoError(e.statusCode, e.message, e.code)
       throw e
     }
+    await exigirConferenciaParaConcluirComercial(empresaId, pedidoId)
   }
   const orcamentoConcluir = atual === 'ORCAMENTO' ? await exigirOrcamentoConcluivel(empresaId, pedidoId, usuarioId) : null
   const novo: EtapaAtualPedido = ctx.proxima ?? FLUXO_CONCLUIDO

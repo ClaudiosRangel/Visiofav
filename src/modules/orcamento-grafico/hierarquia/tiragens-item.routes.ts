@@ -46,7 +46,7 @@ async function garantirTiragemUnica(
   const existe = await prisma.itemTiragemOrcamentoGrafico.findFirst({ where: { itemId, empresaId }, select: { id: true } })
   if (existe) return
   const item = await prisma.itemOrcamentoGrafico.findFirst({
-    where: { id: itemId, orcamentoId, empresaId, orcamento: { empresaId, status: 'RASCUNHO' } },
+    where: { id: itemId, orcamentoId, empresaId, orcamento: { empresaId, status: { in: ['RASCUNHO', 'PRODUCAO'] } } },
     select: { quantidade: true },
   })
   const quantidade = Number(item?.quantidade ?? 0)

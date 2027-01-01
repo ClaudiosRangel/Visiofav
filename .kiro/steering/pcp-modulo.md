@@ -1821,3 +1821,18 @@ porMes, sigla/descrição da variação, quantidade, OP, autorizador). Motor pur
   trocada pelas horas apontadas × custo-hora.
 - Front: aba "Orçamento de produção" (substitui Variações e Ajuste de produção; Variações ficou dentro dela);
   `orcamento-grafico/[id]/layout.tsx` mostra a faixa MODO PRODUÇÃO e "Comparar com o orçado".
+
+## 25. Situação comercial, regras de conclusão e Pré-impressão por abas — 01/01/2027
+- **Situação comercial** do pedido vem do servidor (`pedido-proposta/situacao-comercial.motor.ts`, puro): Recebido → Em pré-impressão →
+  Em orçamento → Envio de proposta → Proposta enviada → Aprovado / Rejeitado → Conferindo cálculo → Cálculo conferido → Produzindo →
+  Faturando → Faturado (cancelado e perdido valem sobre tudo). `obterPedidoProposta` e `listarPedidosProposta` devolvem `situacaoComercial`.
+  O stepper antigo do detalhe do pedido saiu; fica a barra do fluxo + "Com: setor · há tempo".
+- **Concluir o Comercial** exige orçamento aprovado e conferência de cálculo CONCLUIDA (`exigirConferenciaParaConcluirComercial`).
+- **Liberar para o PCP** vale em COMERCIAL/PRE_IMPRESSAO quando o orçamento está APROVADO/CONVERTIDO; a liberação grava `etapaFluxo='OP_PCP'`.
+- Na etapa ORCAMENTO, Enviar Proposta/Aprovar/Recusar somem da tela do orçamento (é o Comercial que faz depois do Concluir Orçamento).
+- Fila do Orçamento: grid "A conferir (cálculo)" (`GET /orcamento-grafico?etapa=A_CONFERIR`) e selo de conferência na coluna Status.
+- Depois de liberado para o PCP (ou com Pedido de Venda), o menu "..." do pedido some.
+- **Orçamento de produção** (`status='PRODUCAO'`) é editável nas telas de item, plano e Editor de Cálculo; o orçamento aprovado segue só leitura
+  na tela. ATENÇÃO: `PUT /:id/itens/:itemId` não confere o status no servidor (a trava do aprovado é só do front).
+- **Pré-impressão**: `GET /pre-impressao/pedidos?visao=ATIVOS|CONFERIDOS|TODOS` (padrão ATIVOS; conferidos = 200 mais recentes com
+  `preImpressaoVerificadaEm`). A tela tem as abas A executar / Em andamento (divididas no front por `iniciado`) / Conferidos / Todos.

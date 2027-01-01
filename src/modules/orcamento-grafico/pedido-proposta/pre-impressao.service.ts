@@ -153,10 +153,24 @@ export interface ResumoPedidoBoard {
   notasRepresentante: Array<{ rotulo: string; texto: string }>
   /** A Pré-impressão já deu o ok (faca e arte verificadas). */
   preImpressaoVerificada: boolean
+  /** Quando a Pré-impressão deu o ok (ISO). */
+  preImpressaoVerificadaEm: string | null
+  /** Alguma etapa do board já começou (em andamento ou concluída). */
+  iniciado: boolean
+  statusMacro: string | null
 }
 
-/** Lista pedidos em EM_PRE_IMPRESSAO com resumo do board. empresaId explícito. */
-export async function listarPedidosEmPreImpressao(empresaId: string): Promise<ResumoPedidoBoard[]> {
+/** ATIVOS = fila de trabalho (padrão); CONFERIDOS = já com o ok da Pré-impressão; TODOS = os dois. */
+export type VisaoPreImpressao = 'ATIVOS' | 'CONFERIDOS' | 'TODOS'
+export const VISOES_PRE_IMPRESSAO = ['ATIVOS', 'CONFERIDOS', 'TODOS'] as const
+/** Conferidos listados por consulta (os mais recentes). */
+const LIMITE_CONFERIDOS = 200
+
+/** Lista pedidos da Pré-impressão com resumo do board. empresaId explícito. */
+export async function listarPedidosEmPreImpressao(
+  empresaId: string,
+  visao: VisaoPreImpressao = 'ATIVOS',
+): Promise<ResumoPedidoBoard[]> {
   const selectLista = {
     id: true, numero: true, clienteNome: true, produtoNome: true,
     tipoEmbalagem: true, tipoPedidoDerivado: true, tipoPedido: true,
@@ -194,7 +208,7 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
     return op === 'MOSTRUARIO' || op === 'ALTERACAO'
   })
   let pedidos: typeof emPreImpressao = [...emPreImpressao, ...paralelos]
-  if (pedidos.length === 0) return []
+  if (pedidos.length === 0 && visao === 'ATIVOS') return []
 
   const ids = pedidos.map((p) => p.id)
   // Garante o board dos pedidos que ainda não têm (entraram antes do gancho).
@@ -227,6 +241,31 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
     if (!p.preImpressaoVerificadaEm) return true
     return !boardConcluido(caminhoDoPedido(p), porPedido.get(p.id) ?? {})
   })
+  if (visao !== 'ATIVOS') {
+    const conferidos = await prisma.pedidoProposta.findMany({
+      where: { empresaId, preImpressaoVerificadaEm: { not: null } },
+      orderBy: { preImpressaoVerificadaEm: 'desc' },
+      take: LIMITE_CONFERIDOS,
+      select: selectLista,
+    })
+    const base = visao === 'TODOS' ? pedidos : []
+    const vistos = new Set(base.map((p) => p.id))
+    const novos = conferidos.filter((p) => !vistos.has(p.id))
+    pedidos = [...base, ...novos]
+    const semEtapas = novos.map((p) => p.id).filter((pid) => !porPedido.has(pid))
+    if (semEtapas.length) {
+      const extras = await prisma.etapaPreImpressao.findMany({
+        where: { empresaId, pedidoPropostaId: { in: semEtapas } },
+        select: { pedidoPropostaId: true, etapa: true, status: true },
+      })
+      for (const e of extras) {
+        const m = porPedido.get(e.pedidoPropostaId) ?? {}
+        m[e.etapa as EtapaPre] = e.status as StatusEtapa
+        porPedido.set(e.pedidoPropostaId, m)
+      }
+    }
+    if (pedidos.length === 0) return []
+  }
   const orcIds = pedidos.map((p) => p.orcamentoGraficoId).filter((v): v is string => !!v)
   const orcs = orcIds.length
     ? await prisma.orcamentoGrafico.findMany({
@@ -276,6 +315,9 @@ export async function listarPedidosEmPreImpressao(empresaId: string): Promise<Re
       etapaCalculo: p.orcamentoGraficoId ? (orcPorId.get(p.orcamentoGraficoId)?.etapaCalculo ?? null) : null,
       notasRepresentante: notasDoRepresentante(p),
       preImpressaoVerificada: !!p.preImpressaoVerificadaEm,
+      preImpressaoVerificadaEm: p.preImpressaoVerificadaEm ? new Date(p.preImpressaoVerificadaEm).toISOString() : null,
+      iniciado: relevantes.some((e) => st[e] === 'CONCLUIDA' || st[e] === 'EM_ANDAMENTO'),
+      statusMacro: p.statusMacro ?? null,
     }
   })
 }
