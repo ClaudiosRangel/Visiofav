@@ -169,7 +169,21 @@ function descricaoPlano(p: PlanoFolha): string {
   return [p.material, p.gramatura ? `${numBr(p.gramatura)}g` : null].filter(Boolean).join(' ')
 }
 
+/**
+ * Observações para impressão da folha. Se o PCP digitou o texto (Obs. para impressão), ele SUBSTITUI as linhas
+ * automáticas (o campo já nasce com elas para editar). A observação geral da produção vem por último.
+ */
 export function observacoesAutomaticas(d: FolhaOpDados): LinhaObs[] {
+  const digitado = d.dados?.obsImpressao?.trim()
+  const out: LinhaObs[] = digitado
+    ? digitado.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((texto) => ({ texto, forte: true }))
+    : linhasAutomaticasImpressao(d)
+  if (d.dados?.observacoes?.trim()) out.push({ texto: d.dados.observacoes.trim() })
+  return out
+}
+
+/** Linhas que o sistema monta sozinho (serviço, bobina, formato, montagem, pasta), sem o que foi digitado. */
+export function linhasAutomaticasImpressao(d: FolhaOpDados): LinhaObs[] {
   const out: LinhaObs[] = []
   const dados = d.dados
   const primario = d.planos.find((p) => !p.micro) ?? d.planos[0]
@@ -214,9 +228,6 @@ export function observacoesAutomaticas(d: FolhaOpDados): LinhaObs[] {
 
   const pasta = pastaEfetiva(dados?.pasta, d.tipoPedido)
   out.push({ texto: `Seguir pasta ${ROTULO_PASTA[pasta]}`, forte: true })
-
-  if (dados?.obsImpressao?.trim()) out.push({ texto: dados.obsImpressao.trim(), forte: true })
-  if (dados?.observacoes?.trim()) out.push({ texto: dados.observacoes.trim() })
   return out
 }
 

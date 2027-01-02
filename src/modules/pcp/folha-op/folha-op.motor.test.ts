@@ -101,6 +101,21 @@ describe('observações automáticas (o que o operador escrevia à mão)', () =>
   })
 })
 
+describe('observações para impressão digitadas', () => {
+  it('o texto digitado substitui as linhas automáticas, sem repetir', () => {
+    const d = base()
+    d.dados!.obsImpressao = 'Serviço Repetição\n\nBobina X encomendado\nSeguir pasta padrão'
+    d.dados!.observacoes = 'Versão sem glúten'
+    const obs = observacoesAutomaticas(d).map((o) => o.texto)
+    expect(obs).toEqual(['Serviço Repetição', 'Bobina X encomendado', 'Seguir pasta padrão', 'Versão sem glúten'])
+  })
+  it('vazio: usa as automáticas', () => {
+    const d = base()
+    d.dados!.obsImpressao = '   '
+    expect(observacoesAutomaticas(d)[0].texto).toBe('Serviço Repetição')
+  })
+})
+
 describe('observação por atividade', () => {
   it('acoplagem, corte e vinco, cortadeira e verniz saem automáticos; a manual vem junto', () => {
     const d = base()

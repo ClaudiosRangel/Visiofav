@@ -144,7 +144,7 @@ export function renderizarFolhaOp(m: FolhaOpModelo): Promise<Buffer> {
       }
 
       // ── Observações automáticas ──
-      titulo('OBSERVAÇÕES')
+      titulo('OBSERVAÇÕES PARA IMPRESSÃO')
       for (const o of m.observacoes) {
         doc.font(o.forte ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.4).fillColor('#000')
         const h = doc.heightOfString(`• ${o.texto}`, { width: W - 14 })

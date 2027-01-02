@@ -112,6 +112,8 @@ export interface VisaoDadosOp {
   op: { id: string; numero: number; status: string } | null
   /** Acabamentos desta OP (ou que a OP vai ter), na ordem da folha, para a observação de cada um. */
   acabamentos: Array<{ chave: string; rotulo: string }>
+  /** Texto que o sistema monta para "Observações para impressão" (só com a OP gerada). */
+  obsImpressaoAutomatica: string | null
 }
 
 type ResAcab = { acabamentosCentros?: { detalhePorEtapa?: Array<{ etapa?: string | null }> } } | null
@@ -254,6 +256,23 @@ export async function obterDadosOp(empresaId: string, itemId: string): Promise<V
     },
     op: op ?? null,
     acabamentos: await acabamentosDoItem(empresaId, item, op?.id ?? null),
+    obsImpressaoAutomatica: op ? await textoAutomaticoImpressao(empresaId, op.id) : null,
+  }
+}
+
+/** Linhas automáticas da folha da OP, sem o que foi digitado. Falha não impede abrir o formulário. */
+async function textoAutomaticoImpressao(empresaId: string, opId: string): Promise<string | null> {
+  try {
+    // Import dinâmico: a folha da OP importa este serviço.
+    const { carregarDadosFolhaOp } = await import('../folha-op/folha-op.service')
+    const { linhasAutomaticasImpressao } = await import('../folha-op/folha-op.motor')
+    const folha = await carregarDadosFolhaOp(empresaId, opId)
+    if (!folha) return null
+    const linhas = linhasAutomaticasImpressao(folha).map((l) => l.texto)
+    return linhas.length ? linhas.join('\n') : null
+  } catch (e) {
+    console.error('[dados-op] texto automático da impressão falhou (ignorado):', (e as Error)?.message)
+    return null
   }
 }
 
