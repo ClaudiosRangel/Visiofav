@@ -173,7 +173,12 @@ export function renderizarFolhaOp(m: FolhaOpModelo): Promise<Buffer> {
       // ── Materiais ──
       if (m.materiais.length) {
         titulo('MATERIAIS')
-        tabela([{ titulo: 'Material', w: 52 }, { titulo: 'Complemento', w: 20 }, { titulo: 'Quant.', w: 16, align: 'right' }, { titulo: 'Unid.', w: 12, align: 'center' }], m.materiais)
+        tabela(
+          m.materiaisComObs
+            ? [{ titulo: 'Material', w: 36 }, { titulo: 'Complemento', w: 14 }, { titulo: 'Observação', w: 28 }, { titulo: 'Quant.', w: 13, align: 'right' }, { titulo: 'Unid.', w: 9, align: 'center' }]
+            : [{ titulo: 'Material', w: 52 }, { titulo: 'Complemento', w: 20 }, { titulo: 'Quant.', w: 16, align: 'right' }, { titulo: 'Unid.', w: 12, align: 'center' }],
+          m.materiais,
+        )
       }
       if (m.obsMateriais) obsSecao(m.obsMateriais)
 

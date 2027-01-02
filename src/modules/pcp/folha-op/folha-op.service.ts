@@ -186,6 +186,7 @@ export async function carregarDadosFolhaOp(empresaId: string, opId: string): Pro
           numeroMatriz: dadosOp.numeroMatriz, facaSituacao: dadosOp.facaSituacao, tipoColagem: dadosOp.tipoColagem, observacoes: dadosOp.observacoes,
         obsImpressao: dadosOp.obsImpressao, obsAcabamentos: dadosOp.obsAcabamentos, obsMateriais: dadosOp.obsMateriais,
         obsPorAcabamento: dadosOp.obsPorAcabamento,
+        obsPorMaterial: dadosOp.obsPorMaterial,
         }
       : null,
     tipoPedido: pedido ? (pedido.tipoPedidoDerivado ?? pedido.tipoPedido) : null,

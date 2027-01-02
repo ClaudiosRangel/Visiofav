@@ -62,6 +62,7 @@ export interface DadosOpEntrada {
   obsAcabamentos?: string | null
   obsMateriais?: string | null
   obsPorAcabamento?: Array<{ chave?: string; texto?: string }> | null
+  obsPorMaterial?: Array<{ chave?: string; texto?: string }> | null
 }
 
 export interface DadosOp {
@@ -86,6 +87,8 @@ export interface DadosOp {
   obsAcabamentos: string | null
   obsMateriais: string | null
   obsPorAcabamento: ObsAcabamento[]
+  /** Observação por material (chave = descrição do material na OP). */
+  obsPorMaterial: ObsAcabamento[]
 }
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/
@@ -187,6 +190,7 @@ export function normalizarDados(e: DadosOpEntrada): DadosOp {
     obsAcabamentos: texto(e.obsAcabamentos, 2000),
     obsMateriais: texto(e.obsMateriais, 2000),
     obsPorAcabamento: normalizarObsAcabamentos(e.obsPorAcabamento),
+    obsPorMaterial: normalizarObsAcabamentos(e.obsPorMaterial),
   }
 }
 

@@ -141,6 +141,7 @@ interface ResultadoCalculoLike {
   tinta?: { detalhePorCor?: Array<{ cor?: string; consumoKg?: number; custo?: number }> }
   maquinas?: { detalhePorEtapa?: Array<{ etapa?: string; setupMin?: number; operacaoMin?: number; custo?: number }> }
   acabamentosCentros?: { detalhePorEtapa?: Array<{ etapa?: string; setupMin?: number; operacaoMin?: number; custo?: number }> }
+  matAcabamento?: { itens?: Array<{ nome?: string; natureza?: string; variavel?: number }> }
 }
 
 /** Folhas do item (plano único) e dos planos × máquinas de impressão e de acabamento. */
@@ -685,12 +686,33 @@ function formatoDoItem(item: {
 
 /** Resolve o nome do suporte (descrição) para gravar em PlanoOrdemProducao.material. */
 async function resolverNomeSuporte(tx: Tx, empresaId: string, suporteId: string | null): Promise<string | null> {
-  if (!suporteId) return null
-  const sup = await tx.suporteGrafico.findFirst({
+  return (await resolverSuporte(tx, empresaId, suporteId)).nome
+}
+
+/**
+ * Nome e dados do papel do plano. O id pode ser do cadastro de suportes (SuporteGrafico) ou do cadastro de
+ * preços de material (PrecoMateriaPrima, o que o combo "Suporte" do plano grava). empresaId explícito.
+ */
+async function resolverSuporte(
+  tx: Tx,
+  empresaId: string,
+  suporteId: string | null,
+): Promise<{ nome: string | null; suporteGraficoId: string | null; gramatura: number | null; precoKg: number | null }> {
+  const vazio = { nome: null, suporteGraficoId: null, gramatura: null, precoKg: null }
+  if (!suporteId) return vazio
+  const sup = await tx.suporteGrafico.findFirst({ where: { id: suporteId, empresaId }, select: { id: true, codigo: true, descricao: true } })
+  if (sup) return { ...vazio, nome: `${sup.codigo} - ${sup.descricao}`, suporteGraficoId: sup.id }
+  const preco = await tx.precoMateriaPrima.findFirst({
     where: { id: suporteId, empresaId },
-    select: { codigo: true, descricao: true },
+    select: { descricao: true, gramatura: true, precoUnitario: true },
   })
-  return sup ? `${sup.codigo} - ${sup.descricao}` : null
+  if (!preco) return vazio
+  return {
+    nome: preco.descricao,
+    suporteGraficoId: null,
+    gramatura: preco.gramatura != null ? toNum(preco.gramatura) : null,
+    precoKg: preco.precoUnitario != null ? toNum(preco.precoUnitario) : null,
+  }
 }
 
 // ============================================================================
@@ -847,111 +869,129 @@ interface CriarMateriaisParams {
  */
 async function criarMateriais(tx: Tx, p: CriarMateriaisParams): Promise<void> {
   const { opId, empresaId, item, planos, avisos } = p
+  const materiais = await listarMateriaisDaOp(tx, { empresaId, item, planos })
+  for (const m of materiais) {
+    await tx.itemOrdemProducao.create({
+      data: {
+        ordemProducaoId: opId,
+        empresaId,
+        descricaoProduto: m.descricao.slice(0, 200),
+        quantidade: m.quantidade,
+        unidadeMedida: m.unidade,
+        tipoMaterial: m.tipo,
+        status: 'PENDENTE',
+      },
+    })
+  }
+  if (!materiais.length) {
+    avisos.push('Nenhum material (suporte/tinta) foi gerado para a OP. A OP foi criada mesmo assim (Req 10.7).')
+  }
+}
 
-  let algumMaterial = false
+/** Material que a OP consome (papel, tinta, chapa, material de acabamento). */
+export interface MaterialDaOp {
+  descricao: string
+  quantidade: number
+  unidade: string
+  tipo: 'PAPEL' | 'TINTA' | 'VERNIZ' | 'COLA' | 'FACA' | 'OUTRO'
+}
 
-  const criarPapelETintas = async (
-    res: ResultadoCalculoLike | null,
-    planoNome: string,
-    suporteProducaoId: string | null,
-    gramaturaFallback: number | null,
-  ) => {
+interface FonteMaterial {
+  nome: string
+  resultadoCalculo: unknown
+  suporteProducaoId: string | null
+  suporteId: string | null
+  gramatura: unknown
+  numCores: number
+  maquinaId: string | null
+}
+
+function tipoDoMaterial(nome: string): MaterialDaOp['tipo'] {
+  if (/verniz/i.test(nome)) return 'VERNIZ'
+  if (/\bcola\b|adesiv/i.test(nome)) return 'COLA'
+  if (/\bfaca\b/i.test(nome)) return 'FACA'
+  return 'OUTRO'
+}
+
+/**
+ * Materiais da OP a partir do cálculo de cada plano (ou do item, no plano único): papel do plano em KG,
+ * tintas por cor, chapas da máquina de impressão (uma por cor) e materiais de acabamento do cálculo
+ * (cola, verniz, filme...). Itens iguais em planos diferentes são somados. Só leitura; empresaId explícito.
+ */
+export async function listarMateriaisDaOp(
+  db: Tx,
+  p: {
+    empresaId: string
+    item: Omit<FonteMaterial, 'nome'> & { descricao: string | null; sequencia: number }
+    planos: Array<FonteMaterial>
+  },
+): Promise<MaterialDaOp[]> {
+  const { empresaId, item, planos } = p
+  const porChave = new Map<string, MaterialDaOp>()
+  const somar = (m: MaterialDaOp) => {
+    if (!(m.quantidade > 0)) return
+    const chave = `${m.descricao.toLowerCase()}|${m.unidade}`
+    const atual = porChave.get(chave)
+    if (atual) atual.quantidade = Math.round((atual.quantidade + m.quantidade) * 10000) / 10000
+    else porChave.set(chave, { ...m })
+  }
+
+  const daFonte = async (f: FonteMaterial) => {
+    const res = lerResultado(f.resultadoCalculo)
     if (!res) return
 
-    // ── Suporte / papel (KG) ──
+    // ── Papel do plano (KG) ──
     const folhas = res.encaixe?.folhasNecessarias != null ? toNum(res.encaixe.folhasNecessarias) : 0
-    if (folhas > 0 && suporteProducaoId) {
-      const sup = await tx.suporteGrafico.findFirst({
-        where: { id: suporteProducaoId, empresaId },
-        select: { codigo: true, descricao: true, gramaturas: true },
-      })
-      // Resolve preço/gramatura do suporte de produção via PrecoMateriaPrima.
-      const preco = await tx.precoMateriaPrima.findFirst({
-        where: { empresaId, suporteId: suporteProducaoId, tipo: 'PAPEL', status: true },
-        orderBy: { dataVigencia: 'desc' },
-        select: { precoUnitario: true, gramatura: true },
-      })
-      const gramatura = preco?.gramatura != null ? toNum(preco.gramatura) : gramaturaFallback ?? 0
-      const precoKg = preco?.precoUnitario != null ? toNum(preco.precoUnitario) : 0
-
-      // Dimensões da folha (metros) — do layout do encaixe quando disponível.
+    const idSuporte = f.suporteProducaoId ?? f.suporteId
+    if (folhas > 0) {
+      const sup = await resolverSuporte(db, empresaId, idSuporte)
+      const preco = sup.suporteGraficoId
+        ? await db.precoMateriaPrima.findFirst({
+            where: { empresaId, suporteId: sup.suporteGraficoId, tipo: 'PAPEL', status: true },
+            orderBy: { dataVigencia: 'desc' },
+            select: { precoUnitario: true, gramatura: true },
+          })
+        : null
+      const gramatura = preco?.gramatura != null ? toNum(preco.gramatura) : sup.gramatura ?? (f.gramatura != null ? toNum(f.gramatura) : 0)
+      const precoKg = preco?.precoUnitario != null ? toNum(preco.precoUnitario) : sup.precoKg ?? 0
       const layout = res.encaixe?.layout
       const larguraFolhaM = layout?.folhaLarguraMm != null ? toNum(layout.folhaLarguraMm) / 1000 : 0
       const alturaFolhaM = layout?.folhaAlturaMm != null ? toNum(layout.folhaAlturaMm) / 1000 : 0
-
-      let quantidadeKg = 0
+      let kg = 0
       if (larguraFolhaM > 0 && alturaFolhaM > 0 && gramatura > 0) {
-        const consumo = consumoMaterialOp({
-          folhasNecessarias: folhas,
-          larguraFolhaM,
-          alturaFolhaM,
-          gramatura,
-          precoKg,
-        })
-        quantidadeKg = consumo.pesoKg
+        kg = consumoMaterialOp({ folhasNecessarias: folhas, larguraFolhaM, alturaFolhaM, gramatura, precoKg }).pesoKg
       } else if (res.papel?.pesoKg != null) {
-        // Fallback: peso já calculado no resultado (sem recálculo possível).
-        quantidadeKg = toNum(res.papel.pesoKg)
+        kg = toNum(res.papel.pesoKg)
       }
-
-      if (quantidadeKg > 0) {
-        const descricao = sup ? `${sup.codigo} - ${sup.descricao}` : `Suporte ${planoNome}`
-        await tx.itemOrdemProducao.create({
-          data: {
-            ordemProducaoId: opId,
-            empresaId,
-            descricaoProduto: descricao.slice(0, 200),
-            quantidade: quantidadeKg,
-            unidadeMedida: 'KG',
-            tipoMaterial: 'PAPEL',
-            status: 'PENDENTE',
-          },
-        })
-        algumMaterial = true
-      }
+      somar({ descricao: sup.nome ?? `Suporte ${f.nome}`, quantidade: kg, unidade: 'KG', tipo: 'PAPEL' })
     }
 
-    // ── Tintas / pantones (KG) ──
-    const tintas = res.tinta?.detalhePorCor ?? []
-    for (const t of tintas) {
-      const consumoKg = toNum(t.consumoKg)
-      if (consumoKg <= 0) continue
-      await tx.itemOrdemProducao.create({
-        data: {
-          ordemProducaoId: opId,
-          empresaId,
-          descricaoProduto: `Tinta ${t.cor ?? ''}`.trim().slice(0, 200),
-          quantidade: consumoKg,
-          unidadeMedida: 'KG',
-          tipoMaterial: 'TINTA',
-          status: 'PENDENTE',
-        },
-      })
-      algumMaterial = true
+    // ── Tintas por cor (KG) ──
+    for (const t of res.tinta?.detalhePorCor ?? []) {
+      somar({ descricao: `Tinta ${t.cor ?? ''}`.trim(), quantidade: toNum(t.consumoKg), unidade: 'KG', tipo: 'TINTA' })
+    }
+
+    // ── Chapas da impressão: uma por cor, identificadas pela máquina ──
+    const temImpressao = (res.maquinas?.detalhePorEtapa ?? []).length > 0
+    if (temImpressao && f.numCores > 0) {
+      const maq = f.maquinaId
+        ? await db.centroProducao.findFirst({ where: { id: f.maquinaId, empresaId }, select: { descricao: true } })
+        : null
+      somar({ descricao: `Chapa ${maq?.descricao ?? 'de impressão'}`, quantidade: f.numCores, unidade: 'PC', tipo: 'OUTRO' })
+    }
+
+    // ── Materiais de acabamento do cálculo (cola, verniz, filme, caixa...) ──
+    for (const m of res.matAcabamento?.itens ?? []) {
+      const nome = String(m.nome ?? '').trim()
+      if (!nome) continue
+      if (m.natureza === 'MATERIAL_KG') somar({ descricao: nome, quantidade: toNum(m.variavel), unidade: 'KG', tipo: tipoDoMaterial(nome) })
+      else if (m.natureza === 'MATERIAL_UN') somar({ descricao: nome, quantidade: toNum(m.variavel), unidade: 'UN', tipo: tipoDoMaterial(nome) })
     }
   }
 
-  if (planos.length > 0) {
-    for (const plano of planos) {
-      await criarPapelETintas(
-        lerResultado(plano.resultadoCalculo),
-        plano.nome,
-        plano.suporteProducaoId ?? plano.suporteId,
-        plano.gramatura != null ? toNum(plano.gramatura) : null,
-      )
-    }
-  } else {
-    await criarPapelETintas(
-      lerResultado(item.resultadoCalculo),
-      item.descricao ?? `Item ${item.sequencia}`,
-      item.suporteProducaoId ?? item.suporteId,
-      item.gramatura != null ? toNum(item.gramatura) : null,
-    )
-  }
-
-  if (!algumMaterial) {
-    avisos.push('Nenhum material (suporte/tinta) foi gerado para a OP. A OP foi criada mesmo assim (Req 10.7).')
-  }
+  if (planos.length > 0) for (const pl of planos) await daFonte(pl)
+  else await daFonte({ ...item, nome: item.descricao ?? `Item ${item.sequencia}` })
+  return [...porChave.values()]
 }
 
 // ============================================================================

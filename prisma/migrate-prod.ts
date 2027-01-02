@@ -8012,6 +8012,7 @@ async function migrarVariacaoProducao() {
   await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_acabamentos" TEXT`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_materiais" TEXT`)
   await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_por_acabamento" JSONB`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "dados_programacao_op" ADD COLUMN IF NOT EXISTS "obs_por_material" JSONB`)
   console.log('OK Variacao de producao (PCP)')
 }
 

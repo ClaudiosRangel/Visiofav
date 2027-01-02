@@ -116,6 +116,19 @@ describe('observações para impressão digitadas', () => {
   })
 })
 
+describe('observação por material', () => {
+  it('a tabela ganha a coluna Observação só quando há texto', () => {
+    const d = base()
+    expect(montarFolhaOp(d).materiaisComObs).toBe(false)
+    const alvo = d.materiais[0]
+    d.dados!.obsPorMaterial = [{ chave: alvo.descricao.toLowerCase().replace(/\s+/g, ' ').trim(), texto: 'Usar sobra do lote anterior' }]
+    const m = montarFolhaOp(d)
+    expect(m.materiaisComObs).toBe(true)
+    expect(m.materiais[0][2]).toBe('Usar sobra do lote anterior')
+    expect(m.materiais[0]).toHaveLength(5)
+  })
+})
+
 describe('observação por atividade', () => {
   it('acoplagem, corte e vinco, cortadeira e verniz saem automáticos; a manual vem junto', () => {
     const d = base()

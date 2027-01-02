@@ -106,6 +106,8 @@ export interface FolhaOpDados {
     obsMateriais?: string | null
     /** Observação digitada por acabamento (chave = descrição da etapa). */
     obsPorAcabamento?: Array<{ chave: string; texto: string }>
+    /** Observação digitada por material (chave = descrição do material). */
+    obsPorMaterial?: Array<{ chave: string; texto: string }>
   } | null
   /** Tipo do pedido (NOVO, REPETICAO, MOSTRUARIO, ALTERACAO), para o padrão da pasta. */
   tipoPedido: string | null
@@ -284,6 +286,8 @@ export interface FolhaOpModelo {
   materiais: string[][]
   /** Observação digitada para os materiais (sai abaixo da tabela). */
   obsMateriais: string | null
+  /** Há observação em algum material: a tabela ganha a coluna Observação. */
+  materiaisComObs: boolean
   faturamento: string[]
   rodape: string[]
 }
@@ -335,7 +339,12 @@ export function montarFolhaOp(d: FolhaOpDados): FolhaOpModelo {
       return [`${nome}${e.planoNome ? ` (${e.planoNome})` : ''}`, observacaoDaAtividade(e, d), hhmm(e.fixoMin), hhmm(e.variavelMin)]
     })
 
-  const materiais = d.materiais.map((m) => [m.descricao, m.complemento ?? '', numBr(m.quantidade, m.unidade === 'KG' ? 2 : 0), m.unidade])
+  const obsMat = (desc: string) => d.dados?.obsPorMaterial?.find((o) => o.chave === chaveAcabamento(desc))?.texto?.trim() ?? ''
+  const materiaisComObs = d.materiais.some((m) => !!obsMat(m.descricao))
+  const materiais = d.materiais.map((m) => {
+    const linha = [m.descricao, m.complemento ?? '', numBr(m.quantidade, m.unidade === 'KG' ? 2 : 0), m.unidade]
+    return materiaisComObs ? [linha[0], linha[1], obsMat(m.descricao), linha[2], linha[3]] : linha
+  })
 
   const fat: string[] = []
   if (d.faturamento.razaoSocial) fat.push(`Faturamento: ${d.faturamento.razaoSocial}`)
@@ -365,6 +374,7 @@ export function montarFolhaOp(d: FolhaOpDados): FolhaOpModelo {
     acondicionamento: d.acondicionamento,
     materiais,
     obsMateriais: d.dados?.obsMateriais?.trim() || null,
+    materiaisComObs,
     faturamento: fat,
     rodape,
   }

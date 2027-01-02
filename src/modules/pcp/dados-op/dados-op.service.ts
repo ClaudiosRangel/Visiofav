@@ -28,7 +28,7 @@ export function linhaParaDados(r: {
   numeroMatriz: string | null; cartaoSituacao: string; cartaoDescricao: string | null
   cartaoKgEstoque: unknown; cartaoKgEncomendado: unknown; cartaoOrigem: string; excedentePerc: unknown
   opReserva: boolean; tipoColagem: string | null; pasta?: string | null; observacoes: string | null
-  obsImpressao?: string | null; obsAcabamentos?: string | null; obsMateriais?: string | null; obsPorAcabamento?: unknown
+  obsImpressao?: string | null; obsAcabamentos?: string | null; obsMateriais?: string | null; obsPorAcabamento?: unknown; obsPorMaterial?: unknown
 }): DadosOp {
   const entregas = Array.isArray(r.entregas)
     ? (r.entregas as Array<{ data?: string; quantidade?: number }>)
@@ -56,6 +56,7 @@ export function linhaParaDados(r: {
     obsAcabamentos: r.obsAcabamentos ?? null,
     obsMateriais: r.obsMateriais ?? null,
     obsPorAcabamento: normalizarObsAcabamentos(Array.isArray(r.obsPorAcabamento) ? (r.obsPorAcabamento as never) : []),
+    obsPorMaterial: normalizarObsAcabamentos(Array.isArray(r.obsPorMaterial) ? (r.obsPorMaterial as never) : []),
   }
 }
 
@@ -88,7 +89,7 @@ const PADRAO: DadosOp = {
   prioridade: 'NORMAL', dataEntrega: null, entregas: [], tipoOp: null, facaSituacao: 'NAO_INFORMADA', numeroMatriz: null,
   cartaoSituacao: 'NAO_INFORMADO', cartaoDescricao: null, cartaoKgEstoque: null, cartaoKgEncomendado: null,
   cartaoOrigem: 'MANUAL', excedentePerc: null, opReserva: false, tipoColagem: null, pasta: null, observacoes: null,
-  obsImpressao: null, obsAcabamentos: null, obsMateriais: null, obsPorAcabamento: [],
+  obsImpressao: null, obsAcabamentos: null, obsMateriais: null, obsPorAcabamento: [], obsPorMaterial: [],
 }
 
 const TIPO_POR_OPERACAO: Record<string, TipoOp> = { NOVO: 'NOVO', REPETICAO: 'REPETICAO', ALTERACAO: 'ALTERACAO', MOSTRUARIO: 'PILOTO' }
@@ -114,6 +115,8 @@ export interface VisaoDadosOp {
   acabamentos: Array<{ chave: string; rotulo: string }>
   /** Texto que o sistema monta para "Observações para impressão" (só com a OP gerada). */
   obsImpressaoAutomatica: string | null
+  /** Materiais desta OP (ou que a OP vai ter), na ordem da folha, para a observação de cada um. */
+  materiais: Array<{ chave: string; rotulo: string }>
 }
 
 type ResAcab = { acabamentosCentros?: { detalhePorEtapa?: Array<{ etapa?: string | null }> } } | null
@@ -257,7 +260,47 @@ export async function obterDadosOp(empresaId: string, itemId: string): Promise<V
     op: op ?? null,
     acabamentos: await acabamentosDoItem(empresaId, item, op?.id ?? null),
     obsImpressaoAutomatica: op ? await textoAutomaticoImpressao(empresaId, op.id) : null,
+    materiais: await materiaisDoItem(empresaId, item.id, op?.id ?? null),
   }
+}
+
+/**
+ * Materiais da OP: os da OP já gerada ou, antes de gerar, a mesma lista que a emissão vai gravar.
+ * Rótulo = descrição + quantidade. Falha não impede abrir o formulário. empresaId explícito.
+ */
+async function materiaisDoItem(empresaId: string, itemId: string, opId: string | null): Promise<Array<{ chave: string; rotulo: string }>> {
+  const fmt = (q: number, u: string) => `${q.toLocaleString('pt-BR', { maximumFractionDigits: u === 'KG' ? 2 : 0 })} ${u}`
+  const vistos = new Set<string>()
+  const out: Array<{ chave: string; rotulo: string }> = []
+  const add = (descricao: string, quantidade: number, unidade: string) => {
+    const chave = chaveAcabamento(descricao)
+    if (!chave || vistos.has(chave)) return
+    vistos.add(chave)
+    out.push({ chave, rotulo: `${descricao} (${fmt(quantidade, unidade)})` })
+  }
+  try {
+    if (opId) {
+      const itens = await prisma.itemOrdemProducao.findMany({
+        where: { ordemProducaoId: opId, ordemProducao: { empresaId } },
+        orderBy: { descricaoProduto: 'asc' },
+        select: { descricaoProduto: true, quantidade: true, unidadeMedida: true },
+      })
+      for (const i of itens) add(i.descricaoProduto, Number(i.quantidade), i.unidadeMedida)
+      if (out.length) return out
+    }
+    const item = await prisma.itemOrcamentoGrafico.findFirst({
+      where: { id: itemId, empresaId },
+      include: { planos: { where: { empresaId }, orderBy: { sequencia: 'asc' } } },
+    })
+    if (!item) return out
+    // Import dinâmico: a emissão da OP importa este serviço.
+    const { listarMateriaisDaOp } = await import('../../orcamento-grafico/orcamento-grafico-op.service')
+    const lista = await listarMateriaisDaOp(prisma as never, { empresaId, item: item as never, planos: item.planos as never })
+    for (const m of [...lista].sort((a, b) => a.descricao.localeCompare(b.descricao))) add(m.descricao, m.quantidade, m.unidade)
+  } catch (e) {
+    console.error('[dados-op] lista de materiais falhou (ignorado):', (e as Error)?.message)
+  }
+  return out
 }
 
 /** Linhas automáticas da folha da OP, sem o que foi digitado. Falha não impede abrir o formulário. */
@@ -301,6 +344,7 @@ export async function salvarDadosOp(empresaId: string, itemId: string, usuarioId
     obsAcabamentos: d.obsAcabamentos,
     obsMateriais: d.obsMateriais,
     obsPorAcabamento: d.obsPorAcabamento.length ? d.obsPorAcabamento : null,
+    obsPorMaterial: d.obsPorMaterial.length ? d.obsPorMaterial : null,
     atualizadoPorId: usuarioId,
   }
   const existente = await prisma.dadosProgramacaoOp.findFirst({ where: { empresaId, orcamentoItemId: itemId }, select: { id: true } })

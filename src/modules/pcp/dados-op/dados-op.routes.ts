@@ -65,6 +65,7 @@ const dadosSchema = z.object({
   obsAcabamentos: z.string().max(2000).nullable().optional(),
   obsMateriais: z.string().max(2000).nullable().optional(),
   obsPorAcabamento: z.array(z.object({ chave: z.string().max(300), texto: z.string().max(500) })).max(120).nullable().optional(),
+  obsPorMaterial: z.array(z.object({ chave: z.string().max(300), texto: z.string().max(500) })).max(120).nullable().optional(),
 })
 
 const idItem = z.object({ itemId: z.string().uuid() })

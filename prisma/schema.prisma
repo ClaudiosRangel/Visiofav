@@ -9301,6 +9301,8 @@ model DadosProgramacaoOp {
   obsMateriais        String?   @map("obs_materiais") @db.Text
   /// Observação por acabamento: [{ chave: "<plano> / <acabamento>", texto }]. Sai na linha do acabamento na folha da OP.
   obsPorAcabamento    Json?     @map("obs_por_acabamento")
+  /// Observação por material: [{ chave: "<descrição do material>", texto }]. Sai na linha do material na folha da OP.
+  obsPorMaterial      Json?     @map("obs_por_material")
   atualizadoPorId     String?   @map("atualizado_por_id")
   criadoEm            DateTime  @default(now()) @map("criado_em")
   atualizadoEm        DateTime  @default(now()) @updatedAt @map("atualizado_em")
