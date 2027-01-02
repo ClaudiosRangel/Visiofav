@@ -30,6 +30,17 @@ export class DadosOpError extends Error {
 
 export interface EntregaParcial { data: string; quantidade: number }
 
+/** Observação digitada para UM acabamento da OP. */
+export interface ObsAcabamento { chave: string; texto: string }
+
+/**
+ * Chave do acabamento: a descrição da etapa da OP ("<plano> / <acabamento>"), sem diferença de caixa e espaços.
+ * A mesma chave é usada no formulário e na folha da OP.
+ */
+export function chaveAcabamento(descricao: string | null | undefined): string {
+  return String(descricao ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 200)
+}
+
 export interface DadosOpEntrada {
   prioridade?: string
   dataEntrega?: string | null
@@ -50,6 +61,7 @@ export interface DadosOpEntrada {
   obsImpressao?: string | null
   obsAcabamentos?: string | null
   obsMateriais?: string | null
+  obsPorAcabamento?: Array<{ chave?: string; texto?: string }> | null
 }
 
 export interface DadosOp {
@@ -73,6 +85,7 @@ export interface DadosOp {
   obsImpressao: string | null
   obsAcabamentos: string | null
   obsMateriais: string | null
+  obsPorAcabamento: ObsAcabamento[]
 }
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/
@@ -173,7 +186,21 @@ export function normalizarDados(e: DadosOpEntrada): DadosOp {
     obsImpressao: texto(e.obsImpressao, 2000),
     obsAcabamentos: texto(e.obsAcabamentos, 2000),
     obsMateriais: texto(e.obsMateriais, 2000),
+    obsPorAcabamento: normalizarObsAcabamentos(e.obsPorAcabamento),
   }
+}
+
+/** Uma observação por chave (a última vale), sem textos vazios; no máximo 80. */
+export function normalizarObsAcabamentos(lista: Array<{ chave?: string; texto?: string }> | null | undefined): ObsAcabamento[] {
+  const porChave = new Map<string, ObsAcabamento>()
+  for (const x of Array.isArray(lista) ? lista : []) {
+    const chave = chaveAcabamento(x?.chave)
+    const t = texto(x?.texto, 500)
+    if (!chave) continue
+    if (t) porChave.set(chave, { chave, texto: t })
+    else porChave.delete(chave)
+  }
+  return [...porChave.values()].slice(0, 80)
 }
 
 /** Pendências que BLOQUEIAM a emissão da OP. */

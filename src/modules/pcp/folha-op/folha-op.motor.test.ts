@@ -118,6 +118,15 @@ describe('observação por atividade', () => {
     expect(observacaoDaAtividade({ ...d.etapas[2] }, d)).toBe('Faca nova')
     expect(observacaoDaAtividade({ descricao: 'Plano / Coladeira AFT70', planoNome: null, centro: 'AFT70', tipoProcesso: 'COLAGEM', fixoMin: 0, variavelMin: 0, infoComplementar: null }, d)).toBe('Colagem Lateral')
   })
+
+  it('observação digitada para o acabamento sai na linha dele, depois da automática', () => {
+    const d = base()
+    const bobst = d.etapas.find((e) => e.descricao.includes('Bobst'))!
+    const bimac = d.etapas.find((e) => e.descricao.includes('Bimac'))!
+    d.dados!.obsPorAcabamento = [{ chave: bobst.descricao.toLowerCase(), texto: 'Conferir vinco com a amostra' }]
+    expect(observacaoDaAtividade(bobst, d)).toBe('Matriz: 2316B - Conferir vinco com a amostra')
+    expect(observacaoDaAtividade(bimac, d)).toBe('33.000 folhas Micro Pardo Formato 245 72,5 x 57,5 cm')
+  })
 })
 
 describe('montarFolhaOp', () => {

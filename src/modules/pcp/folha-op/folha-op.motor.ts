@@ -7,6 +7,7 @@
  *
  * Spec: .kiro/specs/pcp-folha-op/
  */
+import { chaveAcabamento } from '../dados-op/dados-op.motor'
 
 export type Pasta = 'PADRAO' | 'CONTRATUAL' | 'AMOSTRA'
 
@@ -103,6 +104,8 @@ export interface FolhaOpDados {
     obsImpressao?: string | null
     obsAcabamentos?: string | null
     obsMateriais?: string | null
+    /** Observação digitada por acabamento (chave = descrição da etapa). */
+    obsPorAcabamento?: Array<{ chave: string; texto: string }>
   } | null
   /** Tipo do pedido (NOVO, REPETICAO, MOSTRUARIO, ALTERACAO), para o padrão da pasta. */
   tipoPedido: string | null
@@ -224,6 +227,7 @@ export function observacaoDaAtividade(e: EtapaFolha, d: FolhaOpDados): string {
   const primario = d.planos.find((p) => !p.micro) ?? d.planos[0]
   const micro = d.planos.find((p) => p.micro)
   if (e.infoComplementar?.trim()) partes.push(e.infoComplementar.trim())
+  const digitada = d.dados?.obsPorAcabamento?.find((o) => o.chave === chaveAcabamento(e.descricao))?.texto?.trim()
 
   if (/corte|vinco|bobst|cvm|dayuan/i.test(nome)) {
     // Corte e vinco (mesmo acoplado): a observação é a faca.
@@ -241,6 +245,7 @@ export function observacaoDaAtividade(e: EtapaFolha, d: FolhaOpDados): string {
     const v = d.materiais.find((m) => m.tipo === 'VERNIZ')
     if (v) partes.push(v.descricao)
   }
+  if (digitada) partes.push(digitada)
   return partes.filter((p) => p.trim()).join(' - ')
 }
 

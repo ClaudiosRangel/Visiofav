@@ -8,7 +8,7 @@ import { prisma } from '../../../lib/prisma'
 import { calcularSaldo } from '../analise-producao/verificacao-estoque.service'
 import { operacaoDoPedido } from '../../orcamento-grafico/fluxo-operacao/fluxo-operacao.motor'
 import {
-  DadosOpError, PASTAS, type Pasta, avisosNaoBloqueantes, normalizarDados, pendenciasBloqueantes, sugerirCartao,
+  DadosOpError, PASTAS, type Pasta, avisosNaoBloqueantes, chaveAcabamento, normalizarDados, normalizarObsAcabamentos, pendenciasBloqueantes, sugerirCartao,
   type DadosOp, type DadosOpEntrada, type SugestaoCartao, type TipoOp,
 } from './dados-op.motor'
 
@@ -28,7 +28,7 @@ export function linhaParaDados(r: {
   numeroMatriz: string | null; cartaoSituacao: string; cartaoDescricao: string | null
   cartaoKgEstoque: unknown; cartaoKgEncomendado: unknown; cartaoOrigem: string; excedentePerc: unknown
   opReserva: boolean; tipoColagem: string | null; pasta?: string | null; observacoes: string | null
-  obsImpressao?: string | null; obsAcabamentos?: string | null; obsMateriais?: string | null
+  obsImpressao?: string | null; obsAcabamentos?: string | null; obsMateriais?: string | null; obsPorAcabamento?: unknown
 }): DadosOp {
   const entregas = Array.isArray(r.entregas)
     ? (r.entregas as Array<{ data?: string; quantidade?: number }>)
@@ -55,6 +55,7 @@ export function linhaParaDados(r: {
     obsImpressao: r.obsImpressao ?? null,
     obsAcabamentos: r.obsAcabamentos ?? null,
     obsMateriais: r.obsMateriais ?? null,
+    obsPorAcabamento: normalizarObsAcabamentos(Array.isArray(r.obsPorAcabamento) ? (r.obsPorAcabamento as never) : []),
   }
 }
 
@@ -87,7 +88,7 @@ const PADRAO: DadosOp = {
   prioridade: 'NORMAL', dataEntrega: null, entregas: [], tipoOp: null, facaSituacao: 'NAO_INFORMADA', numeroMatriz: null,
   cartaoSituacao: 'NAO_INFORMADO', cartaoDescricao: null, cartaoKgEstoque: null, cartaoKgEncomendado: null,
   cartaoOrigem: 'MANUAL', excedentePerc: null, opReserva: false, tipoColagem: null, pasta: null, observacoes: null,
-  obsImpressao: null, obsAcabamentos: null, obsMateriais: null,
+  obsImpressao: null, obsAcabamentos: null, obsMateriais: null, obsPorAcabamento: [],
 }
 
 const TIPO_POR_OPERACAO: Record<string, TipoOp> = { NOVO: 'NOVO', REPETICAO: 'REPETICAO', ALTERACAO: 'ALTERACAO', MOSTRUARIO: 'PILOTO' }
@@ -109,6 +110,59 @@ export interface VisaoDadosOp {
     origens: string[]
   }
   op: { id: string; numero: number; status: string } | null
+  /** Acabamentos desta OP (ou que a OP vai ter), na ordem da folha, para a observação de cada um. */
+  acabamentos: Array<{ chave: string; rotulo: string }>
+}
+
+type ResAcab = { acabamentosCentros?: { detalhePorEtapa?: Array<{ etapa?: string | null }> } } | null
+
+/** Rótulo como sai na folha: "Acabamento (Plano)". */
+function rotuloAcabamento(descricao: string, planoNome: string | null): string {
+  const nome = descricao.includes(' / ') ? descricao.split(' / ').slice(1).join(' / ') : descricao
+  return planoNome ? `${nome} (${planoNome})` : nome
+}
+
+/**
+ * Acabamentos da OP: os da OP já gerada (etapas que não são impressão) ou, antes de gerar, os do cálculo do
+ * item (mesma descrição que a emissão grava: "<plano> / <acabamento>"). empresaId explícito.
+ */
+async function acabamentosDoItem(
+  empresaId: string,
+  item: { id: string; sequencia: number; descricao: string | null; resultadoCalculo: unknown },
+  opId: string | null,
+): Promise<Array<{ chave: string; rotulo: string }>> {
+  const vistos = new Set<string>()
+  const out: Array<{ chave: string; rotulo: string }> = []
+  const add = (descricao: string, planoNome: string | null) => {
+    const chave = chaveAcabamento(descricao)
+    if (!chave || vistos.has(chave)) return
+    vistos.add(chave)
+    out.push({ chave, rotulo: rotuloAcabamento(descricao, planoNome) })
+  }
+  if (opId) {
+    const etapas = await prisma.etapaOrdemProducao.findMany({
+      where: { ordemProducaoId: opId, ordemProducao: { empresaId } },
+      orderBy: { sequencia: 'asc' },
+      select: { descricao: true, plano: { select: { nome: true } }, centroProducao: { select: { tipoProcesso: { select: { codigo: true } } } } },
+    })
+    for (const e of etapas) {
+      const impressao = e.centroProducao?.tipoProcesso?.codigo === 'IMPRESSAO' || /impress/i.test(e.descricao.split(' / ').pop() ?? '')
+      if (!impressao) add(e.descricao, e.plano?.nome ?? null)
+    }
+    if (out.length) return out
+  }
+  const planos = await prisma.planoCalculoGrafico.findMany({
+    where: { empresaId, itemId: item.id }, orderBy: { sequencia: 'asc' }, select: { nome: true, resultadoCalculo: true },
+  })
+  const fontes = planos.length
+    ? planos.map((p) => ({ nome: p.nome, res: p.resultadoCalculo as ResAcab }))
+    : [{ nome: item.descricao ?? `Item ${item.sequencia}`, res: item.resultadoCalculo as ResAcab }]
+  for (const f of fontes) {
+    for (const et of f.res?.acabamentosCentros?.detalhePorEtapa ?? []) {
+      add(`${f.nome} / ${et.etapa ?? 'Acabamento'}`.slice(0, 200), planos.length ? f.nome : null)
+    }
+  }
+  return out
 }
 
 /** Texto de um campo do JSON da Ficha Master em rascunho (tolerante a ausência). */
@@ -199,6 +253,7 @@ export async function obterDadosOp(empresaId: string, itemId: string): Promise<V
       origens,
     },
     op: op ?? null,
+    acabamentos: await acabamentosDoItem(empresaId, item, op?.id ?? null),
   }
 }
 
@@ -226,6 +281,7 @@ export async function salvarDadosOp(empresaId: string, itemId: string, usuarioId
     obsImpressao: d.obsImpressao,
     obsAcabamentos: d.obsAcabamentos,
     obsMateriais: d.obsMateriais,
+    obsPorAcabamento: d.obsPorAcabamento.length ? d.obsPorAcabamento : null,
     atualizadoPorId: usuarioId,
   }
   const existente = await prisma.dadosProgramacaoOp.findFirst({ where: { empresaId, orcamentoItemId: itemId }, select: { id: true } })
